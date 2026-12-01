@@ -18,9 +18,9 @@
 // Diese Datei gehört NICHT in die Suite: Sie läuft in einem eigenen Image,
 // gebaut aus dem Playwright-Image des Projekts (.claude/design-scan.sh).
 
-import { test, expect } from '@playwright/test'
-import { mkdirSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { test, expect, request } from '@playwright/test'
+import { mkdirSync, existsSync, lstatSync } from 'node:fs'
+import { dirname, relative, isAbsolute } from 'node:path'
 
 const BASE_URL = process.env.PARLWIN_BASE_URL || 'http://nextcloud-nginx:8080'
 const AUS = process.env.PW_DESIGN_OUT || '/work/bilder'
@@ -29,6 +29,18 @@ const KENNWORT = process.env.PW_DESIGN_PASS || ''
 // Die Sitzung mit ihren Cookies liegt ausserhalb von AUS: tests/regression/stack.mjs
 // und .claude/design-scan.sh kopieren AUS mit den Bildern auf den Rechner.
 const SITZUNG = process.env.PW_DESIGN_SITZUNG || '/work/.anmeldung/design-review.json'
+
+async function designArtefakt(page, art, optionen) {
+  const datei = relative(AUS, optionen.path)
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)*\.(?:png|pdf)$/.test(datei)
+    || datei.includes('..') || isAbsolute(datei) || (art !== 'screenshot' && art !== 'pdf')) {
+    throw new Error('Ungültiger Dateiname der Aufnahme')
+  }
+  await page[art](optionen)
+  const stand = lstatSync(optionen.path)
+  if (!stand.isFile() || stand.isSymbolicLink() || stand.size < 1) throw new Error('Die Aufnahme wurde nicht als Datei geschrieben')
+  process.stdout.write('\nPARLWIN_DESIGN_ARTEFAKT ' + JSON.stringify({ datei, writtenAt: new Date().toISOString() }) + '\n')
+}
 
 // Der Katalog des webdesign-scanner, dazu die Teilbreiten, an denen ein
 // Layout zuerst bricht.
@@ -50,6 +62,15 @@ const FORMATE = [
   ['phone-medium', 390, 844],
   ['phone-large', 430, 932],
   ['phone-landscape', 844, 390],
+  ['desktop-4-3-half', 512, 768],
+  ['hd-half', 640, 720],
+  ['desktop-16-10-half', 720, 900],
+  ['desktop-16-9-half', 800, 900],
+  ['desktop-21-9-fhd-third', 853, 1080],
+  ['desktop-21-9-fhd-half', 1280, 1080],
+  ['desktop-21-9-fhd-two-thirds', 1706, 1080],
+  ['desktop-21-9-two-thirds', 2293, 1440],
+  ['uhd-half', 1920, 2160],
 ]
 
 // Die Ansichten, um die es in den Befunden geht: der Name des Eintrags in der
@@ -123,53 +144,52 @@ const ANSICHTEN = [
   }],
 ]
 
-/**
- * Legt im Tab «Globalbudgets» zwei Anträge an, damit die Antragsübersicht
- * etwas zeigt: einen mit Betrag und einen auf Zielwerte ohne Betrag. Die
- * Instanz des Laufs beginnt leer, und das Bild einer leeren Liste beantwortet
- * keine Frage über ihre Darstellung.
- *
- * Zweimal derselbe Antrag schadet nicht: Der Lauf fotografiert einen Zustand,
- * er pflegt keine Daten.
- */
+// Beide Aufnahme-Anträge werden anhand ihrer Begründung wiederverwendet.
 async function antraegeAnlegen(page) {
-  // Alle Tabs liegen im Dokument und werden nur ein- und ausgeblendet; ohne die
-  // Eingrenzung auf den Tab «Globalbudgets» trifft der Wähler auch unsichtbare
-  // Karten, und der Klick landet im Nichts (gemessen am 26.10.2026: die
-  // Antragsliste blieb leer).
-  // Nur Karten mit der Aktionszeile: Die erste Karte eines Departements ist
-  // sein Sekretariat und trägt keine (gemessen am 26.10.2026, der Klick lief in
-  // seine Zeitgrenze).
+  const jahre = await (await designApi(page, 'get', '/budget/jahre')).json()
+  expect(jahre.length, 'Budgetjahr für die Aufnahme fehlt').toBeGreaterThan(0)
+  const stand = await (await designApi(page, 'get', `/budget/${jahre[0].jahr}`)).json()
+  expect(Array.isArray(stand.antraege)).toBe(true)
+  const betragText = `${DESIGN_KENNUNG}: Verzicht auf den Ausbau der Architektur, solange die Sicherheit gedeckt bleibt.`
+  const zielText = `${DESIGN_KENNUNG}: Die bisherigen Zielwerte liegen deutlich unter den tatsächlich erzielten Nettorenditen.`
+  const finde = text => stand.antraege.find(a => String(a.begruendung).includes(text))
+  const vorhandenBetrag = finde(betragText)
+  const vorhandenZiel = finde(zielText)
+  for (const a of [vorhandenBetrag, vorhandenZiel].filter(Boolean)) designAntraege.add(a.id)
+  if (vorhandenBetrag && vorhandenZiel) return
   const karten = page.locator('.pw-budget-global .pw-data-card:has(.pw-budget-card-aktionen)')
-  await karten.first().waitFor({ state: 'visible', timeout: 30_000 })
-  if ((await karten.count()) < 2) { return }
-
-  // Ein Antrag mit Betrag, auf der ersten Karte.
-  await karten.nth(0).locator('.pw-budget-card-aktionen button', { hasText: '+ Antrag' }).click()
-  await page.waitForTimeout(600)
-  const erste = karten.nth(0).locator('.pw-antrag-form')
-  await erste.locator('input[type="number"]').first().fill('-250000')
-  await erste.locator('[aria-label="Begründung"]').fill('Verzicht auf den Ausbau der Architektur, solange die Sicherheit gedeckt bleibt.')
-  await erste.getByRole('button', { name: 'Antrag', exact: true }).click()
-  await page.waitForTimeout(1500)
-
-  // Ein Antrag auf Zielwerte: kein Betrag, dafür ein neuer Soll in der ersten
-  // Zielvorgabe. Genommen wird eine Karte, die überhaupt Zielvorgaben hat.
-  const mitZielen = page.locator('.pw-budget-global .pw-data-card:has(.pw-budget-card-aktionen)')
-  const zweite = mitZielen.nth(1)
-  await zweite.locator('.pw-budget-card-aktionen button', { hasText: '+ Antrag' }).click()
-  await page.waitForTimeout(600)
-  const ziele = zweite.locator('.pw-antrag-ziele')
-  if ((await ziele.count()) === 0) { return }
-  await ziele.locator('summary').click()
-  await page.waitForTimeout(400)
-  await zweite.locator('.pw-antrag-ziel-eingabe input').first().fill('4')
-  await zweite.locator('[aria-label="Begründung"]').fill('Die bisherigen Zielwerte liegen deutlich unter den tatsächlich erzielten Nettorenditen.')
-  await zweite.getByRole('button', { name: 'Antrag', exact: true }).click()
-  await page.waitForTimeout(1500)
+  await expect(karten.first()).toBeVisible({ timeout: 30_000 })
+  expect(await karten.count()).toBeGreaterThanOrEqual(2)
+  const speichern = async (formular, text) => {
+    await formular.locator('[aria-label="Begründung"]').fill(text)
+    const antwort = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith(`/budget/${jahre[0].jahr}/antraege`))
+    await formular.getByRole('button', { name: 'Antrag', exact: true }).click()
+    const ergebnis = await antwort
+    expect(ergebnis.ok()).toBe(true)
+    const antrag = await ergebnis.json()
+    expect(antrag.id).toBeGreaterThan(0)
+    designAntraege.add(antrag.id)
+    await expect(formular).toBeHidden()
+  }
+  if (!vorhandenBetrag) {
+    const karte = karten.nth(0)
+    await karte.locator('.pw-budget-card-aktionen button', { hasText: '+ Antrag' }).click()
+    const formular = karte.locator('.pw-antrag-form')
+    await formular.locator('input[type="number"]').first().fill('-250000')
+    await speichern(formular, betragText)
+  }
+  if (!vorhandenZiel) {
+    const karte = karten.nth(1)
+    await karte.locator('.pw-budget-card-aktionen button', { hasText: '+ Antrag' }).click()
+    const ziele = karte.locator('.pw-antrag-ziele')
+    await expect(ziele).toHaveCount(1)
+    await ziele.locator('summary').click()
+    await karte.locator('.pw-antrag-ziel-eingabe input').first().fill('4')
+    await speichern(karte.locator('.pw-antrag-form'), zielText)
+  }
 }
 
-const PAPIERE = [['A4', false], ['A4-quer', true], ['A3', false], ['A5', false], ['Letter', false]]
+const PAPIERE = [['A4', false], ['A4-quer', true], ['A3', false], ['A5', false], ['Letter', false], ['A3-quer', true], ['A5-quer', true], ['Letter-quer', true]]
 
 async function anmelden(page) {
   await page.goto(`${BASE_URL}/index.php/login`)
@@ -249,7 +269,7 @@ async function ansichtOeffnen(page, eintrag, warten, danach) {
   await page.waitForTimeout(600)
 }
 
-test.describe.configure({ mode: 'serial' })
+test.describe.configure({ mode: 'default' })
 
 test('anmelden', async ({ browser }) => {
   test.setTimeout(120_000)
@@ -275,9 +295,11 @@ for (const [format, breite, hoehe] of FORMATE) {
     // Neun Ansichten, jede einmal breit geöffnet und einmal verkleinert: Mit
     // drei Minuten je Format lief die Aufnahme am 24.10.2026 in ihre Zeit.
     test.setTimeout(300_000)
-    const kontext = await browser.newContext({ storageState: SITZUNG, viewport: BREIT })
+    const kontext = await designKontext(browser, { viewport: BREIT })
     const page = await kontext.newPage()
+    const fehler = []
     for (const [name, eintrag, warten, danach] of ANSICHTEN) {
+      await designVersuch(fehler, `${format} ${name}`, async () => {
       await page.setViewportSize(BREIT)
       await ansichtOeffnen(page, eintrag, warten, danach)
       await page.setViewportSize({ width: breite, height: hoehe })
@@ -285,9 +307,11 @@ for (const [format, breite, hoehe] of FORMATE) {
       // Beim Verkleinern legt Nextcloud die Leiste über den Inhalt, ohne sie
       // zuzuklappen: Das Bild zeigte beides übereinander (24.10.2026).
       await navigationSchliessen(page)
-      await page.screenshot({ path: `${AUS}/${format}--${name}.png`, fullPage: true })
+      await designArtefakt(page, 'screenshot', { path: `${AUS}/${format}--${name}.png`, fullPage: true })
+      })
     }
     await kontext.close()
+    designAbschluss(fehler)
   })
 }
 
@@ -301,7 +325,7 @@ test('Kästen messen', async ({ browser }) => {
   test.setTimeout(600_000)
   const WAHL = ['desktop-4-3', 'hd', 'full-hd', 'tablet-landscape']
   for (const [format, breite, hoehe] of FORMATE.filter(f => WAHL.includes(f[0]))) {
-    const kontext = await browser.newContext({ storageState: SITZUNG, viewport: { width: breite, height: hoehe } })
+    const kontext = await designKontext(browser, { viewport: { width: breite, height: hoehe } })
     const page = await kontext.newPage()
     await ansichtOeffnen(page, ...ANSICHTEN[0].slice(1))
     const kaesten = await page.evaluate(() => {
@@ -351,11 +375,14 @@ test('Filterliste aufnehmen', async ({ browser }) => {
     }, { timeout: 10_000, intervals: [100] }).toBeGreaterThanOrEqual(3)
   }
   const sichtbarX = async (link) => ((await link.boundingBox().catch(() => null)) || { x: -1 }).x
+  const fehler = []
   for (const [format, breite, hoehe] of FORMATE) {
     for (const zustand of ['geladen', 'spaet', 'tastatur']) {
-      const kontext = await browser.newContext({ storageState: SITZUNG, viewport: { width: breite, height: hoehe } })
+      await designVersuch(fehler, `${format} Filterliste ${zustand}`, async () => {
+      const kontext = await designKontext(browser, { viewport: { width: breite, height: hoehe } })
       const page = await kontext.newPage()
       let freigeben = () => {}
+      try {
       if (zustand === 'spaet') {
         const freigabe = new Promise((weiter) => { freigeben = weiter })
         await page.route((url) => budgetAnsicht(url.href), async (route) => {
@@ -391,10 +418,16 @@ test('Filterliste aufnehmen', async ({ browser }) => {
         await page.setViewportSize({ width: breite, height: Math.round(hoehe * 0.52) })
       }
       await ruhig(menu)
-      await page.screenshot({ path: `${AUS}/${format}--filterliste-${zustand}.png` })
-      await kontext.close()
+      await designArtefakt(page, 'screenshot', { path: `${AUS}/${format}--filterliste-${zustand}.png` })
+      } finally {
+        freigeben()
+        await page.unrouteAll({ behavior: 'wait' })
+        await kontext.close()
+      }
+      })
     }
   }
+  designAbschluss(fehler)
 })
 
 /**
@@ -405,7 +438,7 @@ test('Filterliste aufnehmen', async ({ browser }) => {
  */
 test('Griffe messen', async ({ browser }) => {
   test.setTimeout(300_000)
-  const kontext = await browser.newContext({ storageState: SITZUNG, viewport: BREIT })
+  const kontext = await designKontext(browser, { viewport: BREIT })
   const page = await kontext.newPage()
   await ansichtOeffnen(page, 'Budget', '.pw-budget-tabpanel')
   for (const zustand of ['offen', 'zu']) {
@@ -462,7 +495,7 @@ test('Überlauf messen', async ({ browser }) => {
   test.setTimeout(1_800_000)
   const befunde = []
   for (const [format, breite, hoehe] of FORMATE.filter(f => ENG.has(f[0]))) {
-    const kontext = await browser.newContext({ storageState: SITZUNG, viewport: BREIT })
+    const kontext = await designKontext(browser, { viewport: BREIT })
     const page = await kontext.newPage()
     for (const [name, eintrag, warten, danach] of ANSICHTEN) {
       // Breit öffnen, schmal messen: siehe den Kommentar bei den Formaten.
@@ -521,7 +554,7 @@ test('Druck messen', async ({ browser }) => {
   // Was im Druck wirklich gilt, steht hier: Ohne diese Messung kostet jede
   // Vermutung über eine Regel einen ganzen Lauf.
   test.setTimeout(120_000)
-  const kontext = await browser.newContext({ storageState: SITZUNG, viewport: { width: 1920, height: 1080 } })
+  const kontext = await designKontext(browser, { viewport: { width: 1920, height: 1080 } })
   const page = await kontext.newPage()
   await ansichtOeffnen(page, 'Geschäfte', '.pw-geschaefte')
   await page.emulateMedia({ media: 'print' })
@@ -586,24 +619,524 @@ test('Druck messen', async ({ browser }) => {
 })
 
 test('Papier', async ({ browser }) => {
-  test.setTimeout(300_000)
-  const kontext = await browser.newContext({
-    storageState: SITZUNG,
+  test.setTimeout(300_000 * PAPIERE.length / 5)
+  const kontext = await designKontext(browser, {
     viewport: { width: 1920, height: 1080 },
   })
   const page = await kontext.newPage()
+  const fehler = []
   for (const [name, eintrag, warten, danach] of ANSICHTEN) {
+    await designVersuch(fehler, `Papier ${name}`, async () => {
     await ansichtOeffnen(page, eintrag, warten, danach)
     for (const [papier, quer] of PAPIERE) {
-      await page.pdf({
+      await designVersuch(fehler, `${papier} ${name}`, async () => {
+      await designArtefakt(page, 'pdf', {
         path: `${AUS}/papier-${papier}--${name}.pdf`,
         format: papier.replace('-quer', ''),
         landscape: quer,
         printBackground: true,
         margin: { top: '10mm', bottom: '10mm', left: '10mm', right: '10mm' },
       })
+      })
     }
+    })
   }
   await kontext.close()
-  expect(true).toBe(true)
+  designAbschluss(fehler)
+})
+
+// Ergänzt dieselben Formate und Papierformate um die neuen Bedienzustände.
+const DESIGN_KENNUNG = process.env.PW_DESIGN_FIXTURE || 'parlwin-design-aufnahme'
+const DESIGN_APP = `${BASE_URL}/index.php/apps/parlwin`
+const designTypen = new Set()
+const designVorstoesse = new Set()
+const designAntraege = new Set()
+
+async function designApi(page, methode, pfad, data) {
+  const requesttoken = await page.evaluate(() => window.OC?.requestToken || '')
+  const antwort = await page.request[methode](`${DESIGN_APP}${pfad}`, {
+    headers: { requesttoken, 'OCS-APIRequest': 'true' }, data,
+  })
+  expect(antwort.ok(), `${methode} ${pfad}: HTTP ${antwort.status()}`).toBe(true)
+  return antwort
+}
+
+function designFreigabe() {
+  let weiter
+  const warten = new Promise(resolve => { weiter = resolve })
+  return { warten, weiter }
+}
+
+async function designTyp(page, name) {
+  const typen = await (await designApi(page, 'get', '/sitzungstypen')).json()
+  let typ = typen.find(t => t.name === name)
+  if (!typ) typ = await (await designApi(page, 'post', '/sitzungstypen', { name })).json()
+  designTypen.add(typ.id)
+  return typ
+}
+
+async function designSitzungen(page, aufnehmen, ziel) {
+  await ansichtOeffnen(page, 'Sitzungen', '.pw-sitzungen')
+  const a = await designTyp(page, `${DESIGN_KENNUNG}: Fraktionssitzung`)
+  const b = await designTyp(page, `${DESIGN_KENNUNG}: Vorbereitung der Kommissionssitzung`)
+  await ansichtOeffnen(page, 'Sitzungen', '.pw-sitzungen')
+  const oeffnen = async name => {
+    await page.getByRole('button', { name: /Neue Sitzung/ }).click()
+    await page.locator('.v-popper__popper:visible').getByRole('menuitem', { name, exact: true }).click()
+    await expect(page.locator('.pw-neue-sitzung-form')).toBeVisible()
+  }
+  const maske = page.locator('.pw-neue-sitzung-form')
+  const titel = maske.locator('.pw-sitzung-titel-input')
+  const text = 'Vorbereitung der Fraktionssitzung zur Beratung von Budget und Investitionsplanung'
+  await oeffnen(a.name)
+  await titel.fill(text)
+  await aufnehmen('sitzung-neu')
+  if (ziel === 'sitzung-neu') return
+  await page.locator('.pw-neue-sitzung-overlay').click({ position: { x: 2, y: 2 } })
+  await titel.press('Escape')
+  await expect(titel).toHaveValue(text)
+  await maske.getByRole('button', { name: 'Dialog schliessen' }).click()
+  await oeffnen(b.name)
+  await titel.fill('Vorbereitung der Sachkommission Bildung, Sport und Kultur')
+  await maske.getByRole('button', { name: 'Dialog schliessen' }).click()
+  await oeffnen(a.name)
+  await expect(titel).toHaveValue(text)
+  await aufnehmen('sitzung-entwurf')
+  await maske.getByRole('button', { name: 'Abbrechen', exact: true }).click()
+  await oeffnen(a.name)
+  await expect(titel).toHaveValue(a.name)
+  await maske.getByRole('button', { name: 'Abbrechen', exact: true }).click()
+}
+
+async function designBeschluesse(page, aufnehmen, ziel) {
+  await page.goto(`${DESIGN_APP}/`)
+  await expect(page.locator('.pw-view-title')).toBeVisible()
+  const vorhanden = await (await designApi(page, 'get', '/stadtratsbeschluesse')).json()
+  expect(vorhanden.length).toBeGreaterThan(0)
+  const notizenVorher = await (await designApi(page, 'get', `/stadtratsbeschluesse/${vorhanden[0].id}/notizen`)).json()
+  for (const notiz of notizenVorher.filter(n => n.text === `${DESIGN_KENNUNG}: Beratung in der nächsten Fraktionssitzung vorbereiten.`)) {
+    await designApi(page, 'delete', `/stadtratsbeschluesse/${vorhanden[0].id}/notizen/${notiz.id}`)
+  }
+  const verbunden = designFreigabe()
+  const websocket = socket => socket.on('framereceived', frame => {
+    if (String(frame.payload).includes('realtime.connected')) verbunden.weiter()
+  })
+  page.on('websocket', websocket)
+  const antworten = []
+  const route = '**/apps/parlwin/stadtratsbeschluesse'
+  let notizId = 0
+  let beschlussId = 0
+  await page.route(route, async anfrage => {
+    const antwort = await anfrage.fetch()
+    expect(antwort.ok()).toBe(true)
+    const frei = designFreigabe()
+    antworten.push({ antwort, ...frei })
+    await frei.warten
+    await anfrage.fulfill({ response: antwort })
+  })
+  try {
+    await page.goto(`${DESIGN_APP}/#stadtratsbeschluesse`)
+    await expect(page.locator('.pw-view-title')).toHaveText('Stadtratsbeschlüsse')
+    await verbunden.warten
+    await expect.poll(() => antworten.length).toBe(1)
+    const daten = await antworten[0].antwort.json()
+    expect(daten.length).toBeGreaterThan(0)
+    beschlussId = daten[0].id
+    notizId = (await (await designApi(page, 'post', `/stadtratsbeschluesse/${beschlussId}/notizen`, {
+      text: `${DESIGN_KENNUNG}: Beratung in der nächsten Fraktionssitzung vorbereiten.`,
+    })).json()).id
+    await expect.poll(() => antworten.length, { timeout: 30_000 }).toBe(2)
+    const erste = page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/apps/parlwin/stadtratsbeschluesse'))
+    antworten[0].weiter()
+    await (await erste).finished()
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    await expect(page.locator('.pw-stadtratsbeschluesse .pw-laden')).toBeVisible()
+    await navigationSchliessen(page)
+    await aufnehmen('stadtratsbeschluesse-erstladung')
+    if (ziel === 'stadtratsbeschluesse-erstladung') return
+    antworten[1].weiter()
+    const karte = page.locator('.pw-srb-karte').first()
+    await expect(karte.locator('h3')).toHaveText(daten[0].titel)
+    await karte.locator('.pw-srb-notizen-kopf').click()
+    await expect(karte.getByText(`${DESIGN_KENNUNG}: Beratung in der nächsten Fraktionssitzung vorbereiten.`, { exact: true })).toBeVisible()
+    await aufnehmen('stadtratsbeschluesse-geladen')
+  } finally {
+    for (const antwort of antworten) antwort.weiter()
+    await page.unrouteAll({ behavior: 'wait' })
+    page.off('websocket', websocket)
+    if (notizId) await designApi(page, 'delete', `/stadtratsbeschluesse/${beschlussId}/notizen/${notizId}`)
+  }
+}
+
+async function designVerknuepfen(page, aufnehmen, zielZustand) {
+  await page.goto(`${DESIGN_APP}/`)
+  await expect(page.locator('.pw-view-title')).toBeVisible()
+  const frei = designFreigabe()
+  const route = '**/apps/parlwin/geschaefte?*'
+  let vorstossId = 0
+  let offen = false
+  const name = `${DESIGN_KENNUNG}: Finanzierung und Umsetzung der Investitionsplanung`
+  const vorher = await (await designApi(page, 'get', '/vorstoesse')).json()
+  for (const eintrag of vorher.filter(v => v.titel === name)) {
+    await designApi(page, 'delete', `/vorstoesse/${eintrag.id}`)
+    designVorstoesse.delete(eintrag.id)
+  }
+  await page.route(route, async anfrage => {
+    await frei.warten
+    const anonym = await request.newContext()
+    try {
+      const antwort = await anonym.get(anfrage.request().url(), { headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, maxRedirects: 0 })
+      expect(antwort.status()).toBe(401)
+      const headers = { ...antwort.headers() }
+      delete headers['set-cookie']
+      await anfrage.fulfill({ response: antwort, headers })
+    } finally {
+      await anonym.dispose()
+    }
+  })
+  try {
+    // Der gemeinsame Bestand beginnt seinen Abruf beim Öffnen der App.
+    await page.goto(`${DESIGN_APP}/#vorstoesse`)
+    await expect(page.locator('.pw-view-title')).toHaveText('Vorstösse')
+    await navigationSchliessen(page)
+    await page.getByRole('button', { name: /Neuer Vorstoss/ }).click()
+    const modal = page.locator('.pw-modal').first()
+    await modal.locator('input.pw-input').first().fill(name)
+    const gespeichert = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/vorstoesse'))
+    await modal.getByRole('button', { name: 'Speichern', exact: true }).click()
+    vorstossId = (await (await gespeichert).json()).id
+    designVorstoesse.add(vorstossId)
+    await expect(modal.locator('h3')).toHaveText('Vorstoss bearbeiten')
+    const verknuepfen = modal.locator('button', { hasText: 'Mit Geschäft verknüpfen' })
+    await verknuepfen.click()
+    offen = true
+    const dialog = page.locator('.pw-modal', { has: page.locator('.pw-verknuepfen-liste') })
+    await expect(dialog.getByRole('status')).toContainText('Geschäfte werden geladen')
+    await aufnehmen('verknuepfen-laden')
+    if (zielZustand === 'verknuepfen-laden') return
+    frei.weiter()
+    await expect(dialog.getByRole('alert')).toHaveText('Die Geschäfte liessen sich nicht laden. Schliesse den Dialog und versuche es erneut.', { timeout: 30_000 })
+    await aufnehmen('verknuepfen-fehler')
+    if (zielZustand === 'verknuepfen-fehler') return
+    await dialog.getByRole('button', { name: 'Dialog schliessen' }).click()
+    offen = false
+    await page.unrouteAll({ behavior: 'wait' })
+    await verknuepfen.click()
+    offen = true
+    const ziel = dialog.locator('.pw-verknuepfen-eintrag').first()
+    await expect(ziel).toBeVisible()
+    await aufnehmen('verknuepfen-auswahl')
+    if (zielZustand === 'verknuepfen-auswahl') return
+    await ziel.click()
+    offen = false
+    await expect(modal.getByText(/verknüpft/i).first()).toBeVisible()
+    const stand = await (await designApi(page, 'get', `/vorstoesse/${vorstossId}`)).json()
+    expect(stand.geschaeftId).toBeGreaterThan(0)
+    await aufnehmen('verknuepfen-erfolg')
+  } finally {
+    frei.weiter()
+    await page.unrouteAll({ behavior: 'wait' })
+    if (offen) await page.locator('.pw-modal', { has: page.locator('.pw-verknuepfen-liste') }).getByRole('button', { name: 'Dialog schliessen' }).click()
+    if (vorstossId) {
+      await designApi(page, 'delete', `/vorstoesse/${vorstossId}`)
+      designVorstoesse.delete(vorstossId)
+    }
+  }
+}
+
+async function designVorstossAenderungen(page, aufnehmen) {
+  await ansichtOeffnen(page, 'Vorstösse', '.pw-vorstoesse')
+  const marker = DESIGN_KENNUNG + ': Änderungsverlauf des Vorstosses'
+  const vorher = await (await designApi(page, 'get', '/vorstoesse')).json()
+  for (const v of vorher.filter(v => String(v.titel).startsWith(marker))) {
+    await designApi(page, 'delete', '/vorstoesse/' + v.id)
+    designVorstoesse.delete(v.id)
+  }
+  const titel = marker + ' zur Finanzierung der Investitionsplanung'
+  const nachher = marker + ' nach Beratung in der Fraktion'
+  const notiz = DESIGN_KENNUNG + ': Die finanziellen Auswirkungen der Investitionsplanung prüfen.'
+  let id = 0
+  try {
+    const v = await (await designApi(page, 'post', '/vorstoesse', { titel, herkunft: 'eigene' })).json()
+    id = v.id
+    expect(id).toBeGreaterThan(0)
+    designVorstoesse.add(id)
+    await designApi(page, 'post', '/vorstoesse/' + id + '/notizen', { text: notiz })
+    await ansichtOeffnen(page, 'Vorstösse', '.pw-vorstoesse')
+    await page.locator('#pw-search-slot input').fill(titel)
+    await page.getByText(titel, { exact: true }).first().click()
+    const maske = page.locator('.pw-modal').first()
+    await expect(maske.locator('h3')).toHaveText('Vorstoss bearbeiten')
+    const gespeichert = page.waitForResponse(r => r.request().method() === 'PUT' && new URL(r.url()).pathname.endsWith('/vorstoesse/' + id))
+    const feld = maske.locator('input.pw-input').first()
+    await feld.fill(nachher)
+    await feld.press('Tab')
+    const antwort = await gespeichert
+    expect(antwort.ok()).toBe(true)
+    const daten = await antwort.json()
+    expect(daten.aktionen.some(a => a.aktionTyp === 'aenderung' && a.aktionCode === 'angaben_geaendert' && a.titel === 'Angaben geändert')).toBe(true)
+    await expect(maske.locator('.pw-notizen-liste')).toContainText(notiz)
+    const zeitleiste = maske.locator('.pw-detail-abschnitt', { has: page.getByRole('heading', { name: 'Aktionszeitleiste', exact: true }) })
+    await expect(zeitleiste.getByText('Angaben geändert', { exact: true })).toBeVisible()
+    await expect(zeitleiste).toContainText(nachher)
+    await zeitleiste.scrollIntoViewIfNeeded()
+    await aufnehmen('vorstoss-aenderungsverlauf')
+  } finally {
+    if (id) {
+      await designApi(page, 'delete', '/vorstoesse/' + id)
+      designVorstoesse.delete(id)
+    }
+  }
+}
+
+async function designGeschaefteLadefehler(page, aufnehmen, ziel) {
+  const name = ziel === 'geschaefte-ladefehler' ? 'Geschäfte' : ziel === 'kommissionen-ladefehler' ? 'Kommissionen' : 'Sitzungen'
+  const bereich = ziel === 'geschaefte-ladefehler' ? '.pw-geschaefte' : ziel === 'kommissionen-ladefehler' ? '.pw-kommissionen' : '.pw-sitzungen'
+  const route = '**/apps/parlwin/geschaefte?*'
+  await page.route(route, async r => {
+    const anonym = await request.newContext()
+    try {
+      const antwort = await anonym.get(r.request().url(), { headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, maxRedirects: 0 })
+      expect(antwort.status()).toBe(401)
+      const headers = { ...antwort.headers() }
+      delete headers['set-cookie']
+      await r.fulfill({ response: antwort, headers })
+    } finally { await anonym.dispose() }
+  })
+  try {
+    await ansichtOeffnen(page, name, bereich)
+    if (name === 'Sitzungen') {
+      const zukuenftig = page.locator('#pw-filter-slot .checkbox-radio-switch').filter({ hasText: 'Nur zukünftige Sitzungen' })
+      if (await zukuenftig.locator('input').isChecked()) await zukuenftig.locator('.checkbox-radio-switch__text').click()
+      await navigationSchliessen(page)
+      await page.locator('.pw-sitzung-kopf').first().click()
+    }
+    const meldung = page.locator(bereich).getByRole('alert').filter({ hasText: 'Die Geschäfte liessen sich nicht laden.' })
+    await expect(meldung).toBeVisible({ timeout: 30_000 })
+    await expect(meldung.getByRole('button', { name: 'Erneut versuchen', exact: true })).toBeEnabled()
+    await aufnehmen(ziel)
+    await page.unroute(route)
+    const geladen = page.waitForResponse(r => r.status() === 200 && new URL(r.url()).pathname.endsWith('/apps/parlwin/geschaefte'))
+    await meldung.getByRole('button', { name: 'Erneut versuchen', exact: true }).click()
+    expect((await geladen).ok()).toBe(true)
+    await expect(meldung).toHaveCount(0)
+    await expect(page.locator(bereich)).toBeVisible()
+  } finally {
+    await page.unrouteAll({ behavior: 'wait' })
+  }
+}
+
+async function designFilterAusschalten(page, name) {
+  const filter = page.locator('#pw-filter-slot')
+  const schalter = filter.getByRole('checkbox', { name, exact: true })
+  await expect(schalter).toBeAttached()
+  if (await schalter.isChecked()) {
+    await filter.locator('.checkbox-radio-switch', { hasText: name })
+      .locator('.checkbox-radio-switch__content').first().click()
+  }
+  await expect(schalter).not.toBeChecked()
+}
+
+async function designSitzungsuebersicht(page, aufnehmen) {
+  await ansichtOeffnen(page, 'Sitzungen', '.pw-sitzungen')
+  const sitzungen = await (await designApi(page, 'get', '/sitzungen?limit=100')).json()
+  expect(Array.isArray(sitzungen)).toBe(true)
+  expect(sitzungen.length).toBeGreaterThan(0)
+  await designFilterAusschalten(page, 'Nur zukünftige Sitzungen')
+  await expect(page.locator('.pw-sitzungen .pw-laden')).toHaveCount(0)
+  await expect(page.locator('.pw-sitzung-karte')).toHaveCount(sitzungen.length)
+  await expect(page.locator(`#pw-sitzung-${sitzungen[0].id}`)).toBeVisible()
+  await aufnehmen('sitzungen-geladen')
+}
+
+async function designKommissionenMitgliedern(page, aufnehmen) {
+  await ansichtOeffnen(page, 'Kommissionen', '.pw-kommissionen')
+  const kommissionen = await (await designApi(page, 'get', '/kommissionen')).json()
+  expect(Array.isArray(kommissionen)).toBe(true)
+  expect(kommissionen.length).toBeGreaterThan(0)
+  await designFilterAusschalten(page, 'Nur aktive Kommissionen')
+  await expect(page.locator('.pw-kommission-karte')).toHaveCount(kommissionen.length)
+  const inaktive = page.locator('.pw-kommission-karte.ist-inaktiv')
+  await expect(inaktive.first()).toBeVisible()
+  for (const karte of await inaktive.all()) {
+    await expect(karte.getByRole('button', { name: 'Neues Geschäft', exact: true })).toHaveCount(0)
+  }
+  const schalter = page.locator('.pw-kommission-mitglieder-kopf')
+  expect(await schalter.count()).toBeGreaterThan(0)
+  for (const knopf of await schalter.all()) {
+    if (await knopf.getAttribute('aria-expanded') !== 'true') await knopf.click()
+    await expect(knopf).toHaveAttribute('aria-expanded', 'true')
+  }
+  await expect(page.locator('.pw-kommission-mitglied-liste')).toHaveCount(await schalter.count())
+  await page.locator('.pw-view-content').evaluateAll(bereiche => {
+    for (const bereich of bereiche) bereich.scrollTop = 0
+  })
+  await aufnehmen('kommissionen-mitglieder')
+}
+
+async function designNeueZustaende(page, aufnehmen, ziel) {
+  const nurZiel = async name => {
+    if (name === ziel) await aufnehmen(name)
+  }
+  if (['geschaefte-ladefehler', 'kommissionen-ladefehler', 'sitzungen-ladefehler'].includes(ziel)) return designGeschaefteLadefehler(page, nurZiel, ziel)
+  if (ziel === 'sitzungen-geladen') return designSitzungsuebersicht(page, nurZiel)
+  if (ziel === 'kommissionen-mitglieder') return designKommissionenMitgliedern(page, nurZiel)
+  if (ziel === 'vorstoss-aenderungsverlauf') return designVorstossAenderungen(page, nurZiel)
+  if (ziel.startsWith('sitzung-')) return designSitzungen(page, nurZiel, ziel)
+  if (ziel.startsWith('stadtratsbeschluesse-')) return designBeschluesse(page, nurZiel, ziel)
+  return designVerknuepfen(page, nurZiel, ziel)
+}
+
+async function designBildfolge(page, name) {
+  await designArtefakt(page, 'screenshot', { path: `${AUS}/${name}.png`, fullPage: true })
+  const bereiche = page.locator('.pw-neue-sitzung-form, .pw-verknuepfen-liste, .pw-modal-body, .pw-view-content')
+  for (let index = 0; index < await bereiche.count(); index++) {
+    const bereich = bereiche.nth(index)
+    if (!await bereich.isVisible()) continue
+    const masse = await bereich.evaluate(el => ({ hoehe: el.clientHeight, gesamt: el.scrollHeight, vorher: el.scrollTop }))
+    if (masse.hoehe <= 0 || masse.gesamt <= masse.hoehe) continue
+    try {
+      let bild = 1
+      for (let oben = 0; oben < masse.gesamt; oben += masse.hoehe) {
+        await bereich.evaluate((el, ziel) => { el.scrollTop = ziel }, oben)
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)))
+        await designArtefakt(page, 'screenshot', { path: `${AUS}/${name}--bereich-${index + 1}-${bild++}.png` })
+      }
+    } finally {
+      await bereich.evaluate((el, ziel) => { el.scrollTop = ziel }, masse.vorher)
+    }
+  }
+}
+
+
+async function designKontext(browser, optionen) {
+  if (!existsSync(SITZUNG)) {
+    mkdirSync(AUS, { recursive: true })
+    mkdirSync(dirname(SITZUNG), { recursive: true })
+    const anmeldung = await browser.newContext()
+    try {
+      const page = await anmeldung.newPage()
+      await anmelden(page)
+      await anmeldung.storageState({ path: SITZUNG })
+    } finally {
+      await anmeldung.close()
+    }
+  }
+  return browser.newContext({ ...optionen, storageState: SITZUNG })
+}
+
+async function designVersuch(fehler, name, aufnahme) {
+  try {
+    await aufnahme()
+  } catch (ursache) {
+    fehler.push(new Error(name, { cause: ursache }))
+    console.error(`[design] ${name}: ${ursache.stack || ursache.message || ursache}`)
+  }
+}
+
+function designAbschluss(fehler) {
+  if (fehler.length) throw new AggregateError(fehler, `${fehler.length} Aufnahmen oder Aufräumvorgänge fehlgeschlagen`)
+}
+
+const DESIGN_ZUSTAENDE = [
+  'sitzungen-geladen', 'kommissionen-mitglieder',
+  'geschaefte-ladefehler', 'kommissionen-ladefehler', 'sitzungen-ladefehler',
+  'vorstoss-aenderungsverlauf',
+  'sitzung-neu', 'sitzung-entwurf',
+  'stadtratsbeschluesse-erstladung', 'stadtratsbeschluesse-geladen',
+  'verknuepfen-laden', 'verknuepfen-fehler', 'verknuepfen-auswahl', 'verknuepfen-erfolg',
+]
+
+for (const [format, breite, hoehe] of FORMATE) {
+  for (const zustand of DESIGN_ZUSTAENDE) {
+    test(`Neue Bedienzustände ${format}: ${zustand}`, async ({ browser }) => {
+      test.setTimeout(300_000)
+      const kontext = await designKontext(browser, { viewport: BREIT })
+      try {
+        const page = await kontext.newPage()
+        await designNeueZustaende(page, async name => {
+          await page.setViewportSize({ width: breite, height: hoehe })
+          await navigationSchliessen(page)
+          await designBildfolge(page, `${format}--${name}`)
+        }, zustand)
+      } finally {
+        await kontext.close()
+      }
+    })
+  }
+}
+
+for (const zustand of DESIGN_ZUSTAENDE) {
+  test(`Neue Bedienzustände Papier: ${zustand}`, async ({ browser }) => {
+    test.setTimeout(300_000 * PAPIERE.length / 5)
+    const fehler = []
+    const kontext = await designKontext(browser, { viewport: BREIT })
+    try {
+      const page = await kontext.newPage()
+      await designNeueZustaende(page, async name => {
+        for (const [papier, quer] of PAPIERE) {
+          await designVersuch(fehler, `${papier} ${name}`, async () => {
+            await designArtefakt(page, 'pdf', {
+              path: `${AUS}/papier-${papier}--${name}.pdf`,
+              format: papier.replace('-quer', ''), landscape: quer,
+              printBackground: true,
+              margin: { top: '10mm', bottom: '10mm', left: '10mm', right: '10mm' },
+            })
+          })
+        }
+      }, zustand)
+    } finally {
+      await kontext.close()
+    }
+    designAbschluss(fehler)
+  })
+}
+
+test.afterAll(async ({ browser }) => {
+  const fehler = []
+  const kontext = await designKontext(browser, { viewport: BREIT })
+  try {
+    const page = await kontext.newPage()
+    await page.goto(`${DESIGN_APP}/`)
+    await expect(page.locator('.pw-view-title')).toBeVisible()
+    // API-Daten erhalten die Zuordnung auch nach einem Worker-Neustart.
+    await designVersuch(fehler, 'Vorstoss-Fixtures finden', async () => {
+      const alle = await (await designApi(page, 'get', '/vorstoesse')).json()
+      for (const v of alle.filter(v => String(v.titel).startsWith(`${DESIGN_KENNUNG}: `))) designVorstoesse.add(v.id)
+    })
+    await designVersuch(fehler, 'Antrags-Fixtures finden', async () => {
+      const jahre = await (await designApi(page, 'get', '/budget/jahre')).json()
+      if (!jahre.length) return
+      const stand = await (await designApi(page, 'get', `/budget/${jahre[0].jahr}`)).json()
+      for (const a of stand.antraege.filter(a => String(a.begruendung).includes(`${DESIGN_KENNUNG}: `))) designAntraege.add(a.id)
+    })
+    await designVersuch(fehler, 'Sitzungstyp-Fixtures finden', async () => {
+      const typen = await (await designApi(page, 'get', '/sitzungstypen')).json()
+      for (const typ of typen.filter(t => String(t.name).startsWith(`${DESIGN_KENNUNG}: `))) designTypen.add(typ.id)
+    })
+    await designVersuch(fehler, 'Notiz-Fixtures entfernen', async () => {
+      const beschluesse = await (await designApi(page, 'get', '/stadtratsbeschluesse')).json()
+      if (!beschluesse.length) return
+      const id = beschluesse[0].id
+      const notizen = await (await designApi(page, 'get', `/stadtratsbeschluesse/${id}/notizen`)).json()
+      for (const notiz of notizen.filter(n => n.text === `${DESIGN_KENNUNG}: Beratung in der nächsten Fraktionssitzung vorbereiten.`)) {
+        await designApi(page, 'delete', `/stadtratsbeschluesse/${id}/notizen/${notiz.id}`)
+      }
+    })
+    for (const id of designVorstoesse) await designVersuch(fehler, `Vorstoss ${id} entfernen`, async () => {
+      await designApi(page, 'delete', `/vorstoesse/${id}`)
+      designVorstoesse.delete(id)
+    })
+    for (const id of designAntraege) await designVersuch(fehler, `Antrag ${id} entfernen`, async () => {
+      await designApi(page, 'delete', `/budget/antraege/${id}`)
+      designAntraege.delete(id)
+    })
+    for (const id of designTypen) await designVersuch(fehler, `Sitzungstyp ${id} entfernen`, async () => {
+      await designApi(page, 'delete', `/sitzungstypen/${id}`)
+      designTypen.delete(id)
+    })
+  } finally {
+    await kontext.close()
+  }
+  designAbschluss(fehler)
 })
