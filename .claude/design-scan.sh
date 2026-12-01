@@ -43,7 +43,8 @@ trap aufraeumen EXIT
 # Ende des Laufs: Exit 1, wenn die Aufnahme nicht mit 0 endet oder kein Bild liefert.
 ende_mit_bildern() {
   local rc="$1" bilder="$2"
-  [[ "$rc" -eq 0 && "$bilder" -gt 0 ]] || { echo "[design] FEHLER: die Aufnahme endete mit ${rc} und lieferte ${bilder} Bilder" >&2; exit 1; }
+  # Die Messung der Anmeldung (PARLWIN_DESIGN_GREP=anmelden) nimmt kein Bild auf: Sie gilt als gelungen, wenn der Test endet.
+  [[ "$rc" -eq 0 && ( "$bilder" -gt 0 || "${PARLWIN_DESIGN_GREP:-}" == "anmelden" ) ]] || { echo "[design] FEHLER: die Aufnahme endete mit ${rc} und lieferte ${bilder} Bilder" >&2; exit 1; }
   exit 0
 }
 
