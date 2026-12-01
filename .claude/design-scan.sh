@@ -21,6 +21,14 @@ export NEXTCLOUD_HTTP_PORT="$PORT"
 export HOST="localhost:${PORT}"
 
 cd "$PROJEKT"
+
+# Passwörter und Geheimnisse des Wegwerf-Stacks: dieselben synthetischen Werte, die der
+# E2E-Lauf dem Stack gibt (docker-compose.yml liest sie als Secrets aus der Umgebung).
+while IFS='=' read -r name wert; do
+  case "$name" in
+    NEXTCLOUD_DB_PASSWORD|NEXTCLOUD_ADMIN_PASSWORD|NEXTCLOUD_SIGNALING_SECRET|NEXTCLOUD_TURN_SECRET|TURN_HOST) export "$name=$wert" ;;
+  esac
+done < <(bash tests/e2e/run-compose-e2e.sh --umgebung)
 mkdir -p "$ZIEL"
 
 occ() { docker compose exec -T nextcloud-php-fpm php /app/occ --no-ansi "$@"; }
