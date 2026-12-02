@@ -77,6 +77,8 @@ const FORMATE = [
 // Seitenleiste und ein Element, das nur diese Ansicht hat.
 const ANSICHTEN = [
   ['geschaefte', 'Geschäfte', '.pw-geschaefte'],
+  // F36: die Sitzungen mit ihren Filtern und der Suche.
+  ['sitzungen', 'Sitzungen', '.pw-sitzungen'],
   ['vorstoesse', 'Vorstösse', '.pw-vorstoesse'],
   ['kommissionen', 'Kommissionen', '.pw-kommissionen'],
   // F144: die Beschlüsse des Stadtrats, als Karten mit Dokumenten und Notizen.
