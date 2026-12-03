@@ -61,19 +61,19 @@
 import { generateUrl } from '@nextcloud/router'
 import { showSuccess, showError } from '@nextcloud/dialogs'
 import axios from '@nextcloud/axios'
-import { markdownZuHtml } from '../utils'
+import { markdownZuHtml, formatiereDatum, formatiereUhrzeit } from '../utils'
 
-// Geteilte Aktionszeitleiste für Geschäft UND Vorstoss — eine Komponente, keine
-// Duplikation. Die Umsortierung per Drag-and-Drop ist rein lokal (kein Backend).
+// Gemeinsame Aktionszeitleiste für Geschäft und Vorstoss. Eine Änderung der
+// Reihenfolge per Drag-and-Drop bleibt lokal und wird nicht gespeichert.
 export default {
   name: 'Aktionszeitleiste',
+  inject: { maske: { from: 'parlwinGeschaeftMaske', default: null } },
   props: {
     // Aktionen des Objekts (Geschäft: geschaeft.aktionen, Vorstoss: bearbeitung.aktionen).
     aktionen: { type: Array, required: true },
     // Nur das Geschäft übergibt einen Traktandum-Kontext; der Vorstoss lässt ihn weg.
     traktandumKontext: { type: Object, default: null },
-    // API-Basis OHNE führenden Slash, z.B. `geschaefte/123` — für das
-    // Wiederherstellen einer gelöschten Notiz.
+    // API-Basis ohne führenden Schrägstrich, etwa geschaefte/123, zur Wiederherstellung.
     basisUrl: { type: String, default: '' },
     // UID des angemeldeten Nutzers (für «nur der Autor darf wiederherstellen»).
     aktuelleUid: { type: String, default: '' },
@@ -84,7 +84,11 @@ export default {
       zeitleisteReihenfolge: [],
       dragZeitleisteVonIdx: -1,
       dragZeitleisteUeberIdx: -1,
+      notizAbgehaengt: false,
     }
+  },
+  beforeUnmount() {
+    this.notizAbgehaengt = true
   },
   computed: {
     zeitleisteAktionen() {
@@ -92,8 +96,8 @@ export default {
       return alle.filter(a => {
         if (a.aktionTyp === 'votum' && a.entscheidGueltig) return false
         const istNotiz = a.aktionTyp === 'notiz' || a.aktionTyp === 'sitzungsnotiz'
-        // AKTIVE Notizen leben in ihrer eigenen Liste (NotizenListe); GELÖSCHTE
-        // erscheinen hier als Lösch-Vermerk mit Wiederherstellen.
+        // Aktive Notizen stehen in NotizenListe. Gelöschte Notizen erscheinen
+        // hier als Vermerk mit einer Wiederherstellungsaktion für den Autor.
         if (istNotiz && !a.geloescht) return false
         return true
       })
@@ -150,18 +154,21 @@ export default {
       const uid = (this.aktuelleUid || '').toLowerCase()
       return !!uid && (a.autorUid || '').toLowerCase() === uid
     },
-    /** Macht das Löschen einer Notiz rückgängig — nur der Autor. */
+    /** Stellt die gelöschte Notiz wieder her; den Knopf sieht ihr Autor. */
     async notizWiederherstellen(a) {
       if (!this.basisUrl) return
+      const basisUrl = this.basisUrl
       const kat = encodeURIComponent(a.aktionTyp || 'notiz')
       try {
         const { data } = await axios.post(
-          generateUrl(`/apps/parlwin/${this.basisUrl}/notizen/${a.id}/wiederherstellen`) + `?kategorie=${kat}`
+          generateUrl(`/apps/parlwin/${basisUrl}/notizen/${a.id}/wiederherstellen`) + `?kategorie=${kat}`
         )
-        this.$emit('notiz-wiederhergestellt', data)
+        if (!this.notizAbgehaengt && this.basisUrl === basisUrl) this.$emit('notiz-wiederhergestellt', data)
+        const id = /^geschaefte\/(\d+)$/.exec(basisUrl)?.[1]
+        if (id) this.maske?.melden('gespeichert', Number(id))
         showSuccess('Notiz wiederhergestellt')
       } catch (e) {
-        showError('Notiz konnte nicht wiederhergestellt werden')
+        showError('Die Notiz konnte nicht wiederhergestellt werden')
       }
     },
     tlDragStart(event, idx) {
@@ -190,20 +197,10 @@ export default {
       this.dragZeitleisteUeberIdx = -1
     },
     formatieredatum(datum) {
-      if (!datum) return ''
-      try {
-        return new Date(datum).toLocaleDateString('de-CH')
-      } catch {
-        return datum
-      }
+      return formatiereDatum(datum)
     },
     formatiereUhrzeit(wert) {
-      if (!wert) return ''
-      try {
-        return new Date(wert).toLocaleTimeString('de-CH', { hour: '2-digit', minute: '2-digit' })
-      } catch {
-        return ''
-      }
+      return formatiereUhrzeit(wert)
     },
   },
 }

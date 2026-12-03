@@ -103,6 +103,21 @@ class GeschaeftWorkflow {
         return array_values(array_unique($basis));
     }
 
+    /**
+     * Geschäftsarten der Webseite, die der Stadtrat dem Parlament vorlegt:
+     * seine Weisungen und Berichte. Parlamentseigene Vorlagen, Referenden,
+     * Initiativen und Vorstösse kommen nicht vom Stadtrat.
+     */
+    private const STADTRAT_GESCHAEFTSARTEN = [
+        'kreditantrag', 'budget', 'beschlussantrag', 'verordnung_rechtserlass', 'vertrag_vereinbarung',
+        'rechtsmittel', 'bericht', 'jahresrechnung', 'kreditabrechnung',
+    ];
+
+    /** Ob ein Geschäft dieser Geschäftsart ein Antrag des Stadtrats ist. */
+    public static function istStadtratsantrag(string $geschaeftsart): bool {
+        return in_array(self::normalisiereKategorie($geschaeftsart), self::STADTRAT_GESCHAEFTSARTEN, true);
+    }
+
     public static function kanonischeKategorie(string $kategorieLabel): string {
         $normalisiert = self::normalisiereKategorie($kategorieLabel);
         if ($normalisiert === '') {

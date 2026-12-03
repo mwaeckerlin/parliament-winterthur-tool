@@ -46,7 +46,10 @@ on:
         type: boolean
         default: false
 
-concurrency: docker-${{ inputs.ref || github.ref_name }}
+# one run per branch at a time; a push cancels the running pipeline of an earlier commit of the same branch, never a run started by hand
+concurrency:
+  group: docker-${{ inputs.ref || github.ref_name }}${{ github.event_name == 'workflow_dispatch' && github.actor != 'github-actions[bot]' && format('-manual-{0}', github.run_id) || '' }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
   docker:
@@ -63,12 +66,16 @@ jobs:
       # the image), so the plain `npm test` cannot start the PHP suites.
       # `test:ci` fetches both out of the build stage php-vendor first.
       test: npm run test:ci
-    secrets: inherit
+    secrets:
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
   release:
     if: inputs.ref != ''
+    permissions:
+      contents: read
     uses: mwaeckerlin/scratch/.github/workflows/docker-image.yml@master
     with:
       branch-tags: '[{"tag": "(nc[0-9]+-v[0-9.]+)", "suffix": "-\\1"}, {"tag": "(v[0-9.]+)-[0-9]+", "suffix": "-\\1"}]'
       ref: ${{ inputs.ref }}
       test: npm run test:image
-    secrets: inherit
+    secrets:
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}

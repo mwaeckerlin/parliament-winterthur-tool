@@ -84,6 +84,19 @@ class VorstossControllerTest extends TestCase
         $this->assertSame(Http::STATUS_NOT_FOUND, $response->getStatus());
     }
 
+    public function testUpdateLiefertDenAktuellenVerlaufMitErhaltenenFeldern(): void {
+        $v = new Vorstoss();
+        $v->setId(7);
+        $v->setTitel('Neuer Titel');
+        $daten = $v->jsonSerialize();
+        $daten['aktionen'] = [['aktionTyp' => 'aenderung', 'text' => 'Titel geändert']];
+        $service = $this->createMock(VorstossService::class);
+        $service->expects(self::once())->method('aktualisiere')->with(7, ['titel' => 'Neuer Titel'])->willReturn($v);
+        $service->expects(self::once())->method('mitNotizen')->with([$v])->willReturn([$daten]);
+        $antwort = $this->controller($this->makeRequest(['titel' => 'Neuer Titel']), $service)->update(7);
+        self::assertSame($daten, $antwort->getData());
+    }
+
     public function testAddNotizOhneTextGibt400(): void
     {
         // Leerer Text wird — wie beim Geschäft — im geteilten NotizService
@@ -109,11 +122,12 @@ class VorstossControllerTest extends TestCase
         $vorstoss->setStatus('erledigt');
         $service = $this->createStub(VorstossService::class);
         $service->method('verknuepfen')->willReturn($vorstoss);
+        $service->method('mitNotizen')->willReturn([$vorstoss->jsonSerialize() + ['aktionen' => []]]);
 
         $request = $this->makeRequest(['geschaeftId' => 42]);
         $response = $this->controller($request, $service)->verknuepfen(5);
 
-        $this->assertSame('erledigt', $response->getData()->getStatus());
+        $this->assertSame('erledigt', $response->getData()['status']);
     }
 
     /**
@@ -127,6 +141,7 @@ class VorstossControllerTest extends TestCase
         $vorstoss->setId(5);
         $service = $this->createStub(VorstossService::class);
         $service->method('verknuepfen')->willReturn($vorstoss);
+        $service->method('mitNotizen')->willReturn([$vorstoss->jsonSerialize() + ['aktionen' => []]]);
         $meldungen = [];
         $realtime = $this->createMock(RealtimePublisherService::class);
         $realtime->expects($this->exactly(2))

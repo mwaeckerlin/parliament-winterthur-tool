@@ -4,10 +4,7 @@
 ?>
 <div id="parlwin-root"></div>
 <?php
-// CSP-Nonce für das Inline-Script. Nextcloud 34 hat den Getter
-// \OC::$server->getContentSecurityPolicyNonceManager() entfernt; die Klasse
-// selbst existiert weiter und ist über den DI-Container erreichbar (funktioniert
-// in NC 33 und 34).
+// Die CSP-Nonce für das Inline-Script über den Nextcloud-DI-Container beziehen.
 $parlwinNonce = \OCP\Server::get(\OC\Security\CSP\ContentSecurityPolicyNonceManager::class)->getNonce();
 ?>
 <script nonce="<?php p($parlwinNonce); ?>">
@@ -21,5 +18,6 @@ $parlwinNonce = \OCP\Server::get(\OC\Security\CSP\ContentSecurityPolicyNonceMana
             'version' => (string) ($_['version'] ?? ''),
             'fraktion' => (string) ($_['fraktion'] ?? ''),
             'statusKuerzel' => is_array($kuerzelArr) ? $kuerzelArr : [],
+            'sitzungenAutomatischOffenMax' => (int) ($_['sitzungen_automatisch_offen_max'] ?? 25),
         ], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT)); ?>;
 </script>

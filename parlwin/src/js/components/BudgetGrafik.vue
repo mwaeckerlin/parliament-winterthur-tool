@@ -106,53 +106,31 @@ const BESCHRIFTUNG_HOCH = 0.45
 // lesen, über der grössten sprengt der Text kleine Kreise.
 const SCHRIFT_MIN = 13
 const SCHRIFT_MAX = 40
-// Mittlere Zeichenbreite im Verhältnis zur Schriftgrösse — daraus folgt, wie
-// viele Zeichen in einen Kreis passen.
+// Geschätzte mittlere Zeichenbreite für die Zeilenaufteilung.
 const ZEICHENBREITE = 0.55
-// Die Kräfte, mit denen die Kreise ihren Platz finden: Der Zug zum Ziel bringt
-// sie dorthin, die Kollision hält sie auseinander. Der Zug muss KRÄFTIGER sein
-// als die Kollision, sonst schiebt diese die Kreise nach aussen und sie bleiben
-// verstreut liegen, statt zusammenzufinden.
-//
-// Die Stärke des Zugs bestimmt die DAUER der Reise, und sie WÄCHST über die
-// Reise: Anfangs zieht es sanft, damit die Kreise mehrere Sekunden unterwegs
-// sind, einander beiseiteschieben und sich einschwingen; gegen Ende zieht es
-// kräftig, damit jeder wirklich auf seinem Platz ankommt. Ein durchgehend
-// kräftiger Zug (0.4) setzte jeden Kreis in einem halben Dutzend Bildern ab, und
-// vom Zusammenfinden war nichts zu sehen; ein durchgehend sanfter liess die
-// kleinen Kreise draussen liegen, weil die Kollision stärker drückt als er zieht.
+// Die Positionskräfte wachsen während der Simulation, damit die Kreise
+// zunächst sichtbar bewegt werden und sich anschliessend ihren Zielorten nähern.
 const ZUG_ANFANG = 0.012
 const ZUG_ENDE = 0.45
 // Über wie viele Bilder der Zug von seinem Anfangs- auf seinen Endwert wächst.
 const ZUG_DAUER = 260
-// Die Kollision umgekehrt: Auf der Reise schiebt sie die Kreise kräftig
-// auseinander, am Ziel lässt sie nach. Anders als der Zug hängt ihre Kraft nicht
-// an der abklingenden Energie der Simulation — bliebe sie stark, drückte sie
-// einen kleinen Kreis dauerhaft von seinem Platz weg, und er bliebe draussen
-// liegen. Auf den gepackten Plätzen überlappt ohnehin keiner den anderen.
+// Gleichzeitig nimmt die Kollisionskraft ab, damit sie die Annäherung an
+// die bereits gepackten Zielorte weniger beeinflusst.
 const STOSS_ANFANG = 0.9
 const STOSS_ENDE = 0.15
-// Reibung: Wie stark ein Kreis bei jedem Bild abgebremst wird (d3 nennt es
-// velocityDecay). Weniger Reibung als die üblichen 0.4 lässt ihn gleiten, statt
-// zu stocken.
+// Geschwindigkeitsabnahme je Simulationsschritt, als d3 velocityDecay gesetzt.
 const REIBUNG = 0.28
-// Wie schnell die Simulation ihre Energie verliert (d3s alphaDecay). Der übliche
-// Wert erschöpft sie in gut fünf Sekunden — zusammen mit dem sanfteren Zug wäre
-// die Reise dann zu Ende, bevor die Kreise angekommen sind.
+// Abnahme des Simulationsparameters alpha je Schritt.
 const ENERGIE_ZERFALL = 0.008
-// Damit das Bild nie ganz erstarrt, bleibt ein Rest Energie im System: die
-// Kreise justieren sich weiter, ohne dass es unruhig wird.
+// Das positive alphaTarget hält die Simulation nach der ersten Anordnung aktiv.
 const REST_ENERGIE = 0.006
-// Wo die Kreise beim Aufbau starten: auf einem Ring um die Mitte, im Abstand
-// dieses Anteils der Zeichenfläche. Sie kommen damit von weit aussen und aus
-// allen Richtungen herein — das Bild, das gemeint ist. Vorher starteten sie
-// dicht neben ihrem Platz und waren in einem Wimpernschlag dort.
+// Neue Kreise beginnen auf einem Ring um die Mitte, mit zufälliger Streuung.
 const START_RING = 0.52
 const START_RING_STREUUNG = 0.12
 
 /**
  * Der Betrag, aus dem die Fläche eines Kreises entsteht. Bei Blättern steht er
- * in den Daten, bei Eltern ist es die Summe ihrer Blätter — d3 rechnet sie in
+ * in den Daten, bei Eltern berechnet d3 die Summe ihrer Blätter in
  * `value`. Beide Wege führen zum selben Wert, weil die Produkte einer Gruppe auf
  * deren Budget normiert sind; wo ein Zweig gar nichts beisteuert, gilt der
  * eigene Betrag.
@@ -164,8 +142,8 @@ const betragVon = (knoten) => Math.max(
 
 /**
  * F111: Das Budget als geschachtelte Kreise. Einnahmen und Ausgaben haben je
- * ihre eigene Zeichenfläche — nebeneinander füllen sie die Breite, auf schmalen
- * Seiten stehen sie untereinander. Beide zeigen IMMER denselben Ausschnitt: ein
+ * ihre eigene Zeichenfläche. Auf schmalen Seiten stehen sie untereinander.
+ * Beide verwenden denselben gewählten Ausschnitt: Ein
  * Klick auf ein Departement zoomt beide Seiten dorthin, so lassen sich Aufwand
  * und Ertrag derselben Einheit vergleichen. Die Grössenrelation zwischen den
  * Seiten bleibt dabei erhalten (die kleinere Summe bekommt den kleineren Kreis).
@@ -176,32 +154,23 @@ export default {
     // Die Produktegruppen der Budgetansicht, bereits gefiltert (F76).
     produktegruppen: { type: Array, default: () => [] },
     jahr: { type: Number, default: 0 },
-    // F123: Was die Kreisfläche misst — «franken» das Budget (Einnahmen und
-    // Ausgaben nebeneinander), «stellen» den Stellenplan (eine Fläche, die
-    // Farbe sagt Aufbau oder Abbau).
+    // F123: franken zeigt Einnahmen und Ausgaben, stellen den Stellenplan
+    // mit Farben für Aufbau, Abbau und unveränderten Bestand.
     masseinheit: { type: String, default: 'franken' },
   },
   data() {
-    // `schwebt`: der Kreis unter dem Zeiger. Er wächst leicht an, und die Namen
-    // seiner Kinder erscheinen — so sieht man vor dem Klick, was drin steckt.
-    // `lagen`: wo die Kreise der aktuellen Ebene GERADE stehen. Die Packung sagt,
-    // wohin sie gehören; dorthin schiebt sie die Kraftsimulation, und dabei
-    // stossen sie aneinander.
-    // `simulationen`: je Seite eine Kraftsimulation. Sie sind kein Anzeigezustand
-    // und stehen deshalb ausserhalb der Reaktivität.
+    // schwebt bezeichnet den Kreis unter dem Zeiger; lagen enthält die
+    // simulierten Positionen. Die Simulationsobjekte bleiben ausserhalb
+    // der Vue-Reaktivität, getrennt nach Zeichenfläche.
     this.simulationen = []
-    // Wie viele Bilder jede Simulation gelaufen ist — daraus folgt, wie fest der
-    // Zug zum Zielplatz gerade anzieht.
+    // Die Schrittzahl steuert Positions- und Kollisionskräfte.
     this.tickZaehler = new Map()
     return { pfadNamen: [this.masseinheit === 'stellen' ? 'Stellenplan' : 'Budget'], schwebt: '', lagen: {} }
   },
   mounted() {
     this.simulationNeu()
-    // Die Grafik ist ein Tab unter mehreren und steht von Anfang an im DOM, nur
-    // ausgeblendet. Ohne dieses Signal war die Simulation längst ausgelaufen,
-    // wenn jemand den Tab öffnete, und alle Kreise standen schon still. Der
-    // IntersectionObserver sagt, wann die Fläche zu sehen ist; dann finden die
-    // Kreise ihre Plätze vor den Augen des Betrachters.
+    // Beim Sichtbarwerden beginnt die Anordnung erneut, auch wenn die Grafik
+    // vorher bereits in einem ausgeblendeten Tab vorhanden war.
     if (typeof IntersectionObserver === 'function') {
       this.sichtbarkeit = new IntersectionObserver(([eintrag]) => {
         if (eintrag && eintrag.isIntersecting) { this.neuAnordnen() }
@@ -214,10 +183,9 @@ export default {
     if (this.sichtbarkeit) { this.sichtbarkeit.disconnect() }
   },
   watch: {
-    // Ein neuer Ausschnitt oder neue Daten: die Kreise suchen ihre Plätze neu.
-    // Sie starten dort, wo sie stehen, und wandern an die neuen Stellen.
-    // Der Auslöser sind die Daten selbst, nie das gerechnete Bild — sonst setzte
-    // jeder Schritt der Simulation sie wieder auf Anfang.
+    // Neue Daten und Navigationsschritte erneuern die Simulation. Bestehende
+    // Positionen bleiben als Startorte erhalten. Einzelne Simulationstakte
+    // lösen diesen Neuaufbau nicht aus.
     pfadNamen() {
       this.simulationNeu()
     },
@@ -257,20 +225,16 @@ export default {
     layout() {
       const fokusse = this.baeume.map(b => ({ ...b, fokus: this.fokusVon(b.wurzel) }))
       // Der grösste Ausschnitt füllt seine Fläche; die andere Seite wird im
-      // Verhältnis der Wurzeln dazu gezeichnet — sonst wirkten 1 Mio Einnahmen
-      // gleich gross wie 14 Mio Ausgaben.
+      // Verhältnis ihrer Beträge dazu gezeichnet.
       const groesster = Math.max(...fokusse.map(f => (f.fokus ? betragVon(f.fokus) : 0)), 1)
       return fokusse.map(f => {
         if (!f.fokus) {
           return { name: f.name, fokus: null, kreise: [], beschriftet: [] }
         }
         const radius = AUSSEN * Math.sqrt(betragVon(f.fokus) / groesster)
-        // Die aktuelle Ebene wird EIGENS gepackt, mit ihren Einheiten als
-        // Blätter: Nur so folgt jeder Radius der Wurzel seines Betrags. Ein
-        // pack() über den ganzen Baum macht einen Elternkreis so gross, wie
-        // seine Kinder samt Abständen es verlangen — ein Departement mit vielen
-        // kleinen Gruppen wurde dadurch grösser gezeichnet als eines mit mehr
-        // Geld (Soziales 615 Mio erschien kleiner als Schule und Sport 465 Mio).
+        // Die aktuelle Ebene wird getrennt gepackt, ihre Einheiten zählen als
+        // Blätter. Damit bestimmt der Betrag die Kreisfläche unabhängig davon,
+        // wie viele untergeordnete Kreise und Abstände eine Einheit enthält.
         const platzierung = pack().size([2 * radius, 2 * radius]).padding(radius / 40)(
           hierarchy({ children: (f.fokus.children || []).map(k => ({ knoten: k })) })
             .sum(d => (d.knoten ? betragVon(d.knoten) : 0))
@@ -311,7 +275,7 @@ export default {
           // Die Schrift folgt dem Kreis, bleibt aber lesbar. Beschriftet wird auf
           // der Höhe BESCHRIFTUNG_HOCH über der Mitte; dort ist der Kreis noch
           // fast so breit wie in der Mitte, aber die grossen Kindkreise liegen
-          // weiter unten. Der Name wird auf die dortige Breite gekürzt.
+          // weiter unten. Der Name wird anhand der dortigen Breite auf Zeilen verteilt.
           const schrift = Math.min(SCHRIFT_MAX, r / 3.6)
           const halbbreite = r * Math.sqrt(1 - BESCHRIFTUNG_HOCH * BESCHRIFTUNG_HOCH)
           const platz = Math.floor((halbbreite * 1.9) / (schrift * ZEICHENBREITE))
@@ -329,14 +293,11 @@ export default {
             richtung: this.stellenModus ? (knoten.data.richtung || 'gleich') : '',
             zeilen,
             schrift,
-            // Der Text sitzt über der Mitte: In der Mitte liegen die Kindkreise,
-            // und zwei Beschriftungen übereinander sind keine. Mehrere Zeilen
-            // wachsen nach unten, also rückt der Block um seine halbe Höhe hoch
-            // und bleibt um dieselbe Stelle zentriert wie eine einzelne Zeile.
+            // Der Textblock liegt oberhalb der Mitte; seine Zeilenzahl fliesst
+            // in die vertikale Zentrierung ein.
             textY: eintrag.y - r * BESCHRIFTUNG_HOCH - ((zeilen.length - 1) * 1.15 * schrift) / 2,
             platz,
-            // Der Kreis, in dem dieser hier liegt — daran hängt, wessen Kinder
-            // beim Überfahren ihre Namen zeigen.
+            // Der Elternname ordnet die beim Überfahren angezeigten Kinder zu.
             elter: eintrag.elter,
             // Die Einheit der aktuellen Ebene, mit der dieser Kreis mitwandert,
             // und der Platz, den die Packung ihr zugewiesen hat.
@@ -364,19 +325,15 @@ export default {
         return {
           ...seite,
           kreise,
-          // NUR die aktuelle Ebene wird beschriftet. Beschriftet man auch die
-          // tieferen, liegen die Texte übereinander — ein Kind sitzt immer IN
-          // seinem Elternkreis, und beide Beschriftungen treffen sich in der
-          // Mitte. Was tiefer liegt, sagt der Titel beim Überfahren, und ein
-          // Klick holt die Ebene nach vorn.
+          // Die aktuelle Ebene wird beschriftet, beim Überfahren zusätzlich
+          // geeignete Kinder. Weitere Angaben stehen im Hinweistext.
           beschriftet: this.beschriftungen(kreise),
         }
       })
     },
     /**
-     * Ein Farbton je Departement, gleichmässig über den Kreis verteilt — so bleibt
-     * beim Hineinzoomen erkennbar, in welchem Departement man ist, und dieselbe
-     * Einheit hat auf beiden Seiten dieselbe Farbe.
+     * Verteilt die Farbtöne über die Departemente. Dasselbe Departement
+     * erhält auf beiden Zeichenflächen denselben Farbton.
      */
     farbtoene() {
       const namen = []
@@ -398,7 +355,7 @@ export default {
       return this.stellenModus ? this.stellenFormat(betrag) : this.fr(betrag)
     },
     /**
-     * F123: Im Stellen-Modus trägt die Farbe die Aussage — Aufbau rot, Abbau
+     * F123: Der Stellenmodus zeigt Aufbau rot, Abbau
      * grün, unverändert grau (der Farbton ist dort gleichgültig, die Sättigung
      * nimmt ihn im Stylesheet zurück). Im Franken-Modus bleibt es beim Farbton
      * des Departements, der beim Hineinzoomen die Herkunft zeigt.
@@ -410,29 +367,19 @@ export default {
       return this.farbtoene.get(this.departementVon(knoten)) ?? 210
     },
     /**
-     * Die Kreise finden ihren Platz: d3s Kraftsimulation zieht jede Einheit an
-     * die Stelle, die ihr die Packung zuweist (`forceX`/`forceY`), und hält sie
-     * dabei auseinander (`forceCollide`). Das ergibt das Bild, das gemeint ist —
-     * die Kugeln schieben einander beiseite und rücken zusammen, bis alles passt.
-     *
-     * Simuliert wird die aktuelle Ebene; ihr Inhalt wandert mit seiner Einheit.
-     * Die Simulation kommt nie ganz zur Ruhe (`alphaTarget`), damit das Bild
-     * lebt, statt nach ein paar Sekunden zu erstarren.
+     * Simuliert die aktuelle Ebene mit Positionskräften zu den gepackten
+     * Zielorten und einer Kollisionskraft. Untergeordnete Kreise bewegen sich
+     * mit ihrer Einheit. Das positive alphaTarget hält die Simulation aktiv.
      */
     simulationNeu() {
       this.simulationEnde()
-      // JE SEITE eine eigene Simulation: Beide Zeichenflächen haben dasselbe
-      // Koordinatensystem, und in einer gemeinsamen Simulation stiessen sich die
-      // Kreise der Einnahmen und der Ausgaben gegenseitig weg — sie klebten
-      // verstreut in den Ecken, statt zusammenzufinden.
+      // Getrennte Simulationen verhindern Kollisionen zwischen Einnahmen und Ausgaben.
       this.simulationen = this.layout.map(seite => {
         const eigene = seite.kreise.filter(k => k.ebene === 1)
         const knoten = eigene.map((k, i) => {
           const schluessel = seite.name + '§' + k.einheit
           const alt = this.lagen[schluessel]
-          // Beim Aufbau kommen sie von aussen: gleichmässig über den Ring
-          // verteilt, damit sie aus allen Richtungen hereinwandern und nicht als
-          // Pulk. Danach starten sie dort, wo sie gerade stehen.
+          // Vorhandene Kreise starten an ihrer letzten Position, neue auf dem Ring.
           const winkel = (i / Math.max(1, eigene.length)) * 2 * Math.PI + Math.random() * 0.6
           const weite = SEITE * (START_RING + Math.random() * START_RING_STREUUNG)
           return {
@@ -462,17 +409,15 @@ export default {
       }).filter(Boolean)
     },
     /**
-     * Alles von vorn: Die Kreise vergessen, wo sie standen, starten versetzt und
-     * suchen ihre Plätze neu. So sieht das Zusammenfinden, wer die Fläche gerade
-     * zu Gesicht bekommt.
+     * Verwirft die bisherigen Positionen und beginnt die Anordnung erneut.
      */
     neuAnordnen() {
       this.lagen = {}
       this.simulationNeu()
     },
     /**
-     * Zieht den Zug zum Zielplatz mit jedem Bild ein Stück fester an. Quadratisch,
-     * damit der Anfang der Reise sanft bleibt und das Ankommen bestimmt ist.
+     * Ändert die Positions- und Kollisionskräfte quadratisch mit dem Anteil
+     * der bereits ausgeführten Schritte bis ZUG_DAUER.
      */
     zugNachziehen(sim) {
       const bilder = (this.tickZaehler.get(sim) || 0) + 1
@@ -500,7 +445,7 @@ export default {
       this.tickZaehler.clear()
     },
     /**
-     * Rechnet die Simulationen um n Bilder weiter — für Tests ohne Zeitgeber.
+     * Rechnet die Simulationen für Tests ohne Zeitgeber um n Schritte weiter.
      * Gerechnet wird Bild für Bild, weil der Zug mit jedem Bild fester anzieht;
      * d3s eigener Sprung über mehrere Bilder löst keine Ereignisse aus.
      */
@@ -528,8 +473,7 @@ export default {
       if (!zeiger) {
         return oben
       }
-      // Die Kinder des angezeigten Kreises dürfen kleiner beschriftet werden als
-      // die aktuelle Ebene — sie erscheinen nur, solange der Zeiger dort steht.
+      // Kinder unter dem Zeiger dürfen kleinere Beschriftungen als die Hauptebene haben.
       const kinder = kreise.filter(k => k.ebene === zeiger.ebene + 1
         && k.elter === zeiger.knoten.data.name
         && k.platz >= 4)
@@ -551,11 +495,8 @@ export default {
       return weg.length > 1 ? weg[1].data.name : ''
     },
     /**
-     * Der Name auf mehrere Zeilen verteilt, umgebrochen an seinen Leerzeichen.
-     * Gekürzt wird nie: Vier Produkte «Bewirtschaftung …» standen als viermal
-     * «Bewirtscha…» nebeneinander und waren nicht mehr zu unterscheiden. Ein
-     * einzelnes Wort, das breiter ist als der Kreis, bleibt ganz — es ragt dann
-     * über den Rand, was immer noch lesbar ist.
+     * Verteilt den vollständigen Namen an Leerzeichen auf mehrere Zeilen.
+     * Einzelne längere Wörter bleiben vollständig, auch über der geschätzten Breite.
      *
      * @param {string} name
      * @param {number} platz Zeichen, die in eine Zeile passen
@@ -594,7 +535,7 @@ export default {
       }
       // Die Produkte im Budgetbuch erklären das Budget ihrer Gruppe nicht immer
       // vollständig. Weil die Kreisflächen der Produkte auf die Gruppe normiert
-      // sind, wäre die Lücke sonst unsichtbar — hier steht sie.
+      // sind, nennt der Hinweistext zusätzlich den ausgewiesenen Anteil.
       const deckung = knoten.data.produktDeckung
       if (typeof deckung === 'number' && deckung < 99.5) {
         teile.push('Produkte weisen ' + Math.round(deckung) + '% aus')
@@ -603,8 +544,7 @@ export default {
     },
     /**
      * F123: Der Hinweistext im Stellen-Modus nennt die Stellen des Jahres, den
-     * Wert des Vorjahres und die Veränderung mit ihrem Vorzeichen — die Zahl,
-     * die hinter der Farbe steht.
+     * Vorjahreswert und Veränderung mit Vorzeichen zusätzlich zur Farbe.
      */
     stellenBeschreibung(knoten) {
       const daten = knoten.data
@@ -624,16 +564,14 @@ export default {
       return teile.join(' · ')
     },
     oeffne(knoten) {
-      // Ein Kreis mit Kindern öffnet sich selbst. Ein Blatt hat nichts zu
-      // öffnen — und es liegt ÜBER den grossen Kreisen, die es umschliessen, und
-      // fängt deren Klicks ab. Ein Departement wäre sonst nur dort zu treffen,
-      // wo zufällig kein Produkt liegt. Ein Klick auf ein Blatt gilt deshalb dem
-      // nächsten Schritt hinein: dem Kreis eine Ebene unter dem Ausschnitt.
+      // Ein Kreis mit Kindern öffnet sich direkt. Bei einem Blatt wird der
+      // nächste Vorfahr unterhalb des aktuellen Ausschnitts geöffnet, damit
+      // innenliegende Blätter die Navigation in ihre Eltern nicht verhindern.
       const ziel = knoten.children
         ? knoten
         : (knoten.ancestors().reverse()[this.pfadNamen.length] || knoten)
       if (!ziel.children) { return }
-      // Der Weg gilt für BEIDE Seiten — die Namen ab der Seitenebene.
+      // Beide Zeichenflächen verwenden die Namen unterhalb der Seitenebene.
       this.pfadNamen = ['Budget', ...ziel.ancestors().reverse().slice(1).map(k => k.data.name)]
     },
     zurueck() {
@@ -674,8 +612,7 @@ export default {
   padding-block-end: 0.25rem;
 }
 .pw-grafik-seite-titel { font-weight: bold; }
-/* Die Summe der Seite ist die Zahl, um die es geht: Sie steht grösser und
-   kräftiger als alles andere im Kopf. */
+/* Die Summe der Zeichenfläche wird im Kopf hervorgehoben. */
 .pw-grafik-seite-betrag {
   font-variant-numeric: tabular-nums;
   font-size: 1.35rem;
@@ -687,10 +624,7 @@ export default {
 .pw-grafik-flaeche:focus-visible { outline: 0.15rem solid var(--color-primary-element); }
 
 /* Farbe: der Farbton kommt je Departement aus den Daten, Sättigung und Helligkeit
-   stehen hier — je tiefer die Ebene, desto kräftiger der Kreis. */
-/* Die Bewegung kommt aus der Kraftsimulation, nicht aus einem Übergang: jeder
-   Schritt setzt die Position neu, und ein Übergang darüber würde sie verschmieren.
-   Nur die GRÖSSE bekommt einen Übergang, für den Wechsel der Ebene. */
+   stehen hier. Tiefere Ebenen erhalten einen dunkleren Farbwert. */
 .pw-bubble {
   --pw-bubble-saettigung: 55%;
   --pw-bubble-helligkeit: 92%;
@@ -699,26 +633,22 @@ export default {
 .pw-bubble-e3 { --pw-bubble-helligkeit: 74%; }
 .pw-bubble-e4 { --pw-bubble-helligkeit: 64%; }
 
-/* F123: Im Stellen-Modus trägt die Farbe die Aussage — rot, wo Stellen
-   dazukommen, grün, wo welche wegfallen. Den Farbton setzt die Komponente aus
-   der Richtung; hier steht, wie kräftig er auftritt. Wo sich nichts bewegt hat,
-   nimmt die Sättigung 0 die Farbe zurück: Grau behauptet nichts. */
+/* F123: Der Stellenmodus verwendet gesättigte Farben für Auf- und Abbau.
+   Unveränderte Bestände werden mit Sättigung 0 grau dargestellt. */
 .pw-bubble-aufbau,
 .pw-bubble-abbau { --pw-bubble-saettigung: 68%; }
 .pw-bubble-gleich { --pw-bubble-saettigung: 0%; }
 
 /* Jeder Kreis nimmt den Zeiger an, auch der kleinste: Beim Überfahren nennt er
    seinen Namen und seinen Betrag, und gerade die kleinen tragen keine
-   Beschriftung mehr. Der Klick trifft trotzdem die richtige Ebene — darum
-   kümmert sich `oeffne()`, nicht das Abschalten der Zeiger. */
+   Beschriftung mehr. oeffne() bestimmt die passende Navigationsebene. */
 
 .pw-bubble circle {
   fill: hsl(var(--pw-bubble-farbton) var(--pw-bubble-saettigung) var(--pw-bubble-helligkeit));
   stroke: var(--color-main-background);
   stroke-width: 0.1rem;
   /* Der Kreis hat den Radius 1 und wird von seiner Gruppe skaliert; ein eigener
-     Übergang gilt deshalb relativ zu seiner Grösse — er trägt nur das Anwachsen
-     unter dem Zeiger. */
+     Übergang gilt relativ zu seiner Grösse für das Anwachsen unter dem Zeiger. */
   transform-box: fill-box;
   transform-origin: center;
   transition: transform 0.25s ease-out;
@@ -726,9 +656,7 @@ export default {
 .pw-bubble:not(.pw-bubble-blatt) circle { cursor: pointer; }
 .pw-bubble circle:hover { filter: brightness(0.94); }
 
-/* Der Kreis unter dem Zeiger tritt hervor: Er wächst ein Stück und legt sich mit
-   einer kräftigeren Kante über seine Nachbarn — so ist vor dem Klick zu sehen,
-   was gemeint ist. */
+/* Der Kreis unter dem Zeiger wird vergrössert und stärker umrandet. */
 .pw-bubble-wach > circle {
   transform: scale(1.05);
   stroke-width: 0.2rem;
@@ -743,7 +671,7 @@ export default {
   font-weight: 600;
   /* Der Name steht über den Kindkreisen, die hinter ihm liegen. Ein Rand in der
      Hintergrundfarbe, VOR der Füllung gezeichnet, hält ihn auf jedem Untergrund
-     lesbar — ohne einen Kasten, der die Kreise verdeckt. */
+     lesbar. */
   stroke: var(--color-main-background);
   stroke-width: 0.28em;
   stroke-linejoin: round;
@@ -764,9 +692,8 @@ export default {
   to { opacity: 1; }
 }
 
-/* Wer Bewegung abgeschaltet hat, bekommt kein Einblenden und keine Übergänge.
-   Die Kreise finden ihren Platz trotzdem — das ist die Anordnung selbst, keine
-   Zierde; die Simulation läuft dann bis zur Ruhe und bleibt dort stehen. */
+/* Reduzierte Bewegung deaktiviert die CSS-Animationen und Übergänge.
+   Die JavaScript-Kraftsimulation läuft davon unabhängig weiter. */
 @media (prefers-reduced-motion: reduce) {
   .pw-bubble-titel { transition: none; }
   .pw-bubble circle { transition: none; }

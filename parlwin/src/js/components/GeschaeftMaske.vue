@@ -1,8 +1,6 @@
 <template>
   <Teleport to="body">
-    <!-- Dieselbe Maske für Anlegen und Bearbeiten (F8): Beim Anlegen ist die ID
-         0, die Maske sammelt dann nur die Eingaben und schliesst nur über
-         «Abbrechen»; ein Klick daneben verwirft nichts. -->
+    <!-- F8: Beim Anlegen schliesst nur die ausdrückliche Abbruchaktion die Maske. -->
     <div v-if="geschaeftId !== null" class="pw-modal-overlay" @click.self="daneben">
       <div class="pw-modal">
         <div v-if="!neu" class="pw-modal-kopf pw-modal-kopf-leer">
@@ -28,14 +26,7 @@
 import GeschaeftDetail, { MASKE_SCHLUESSEL } from './GeschaeftDetail.vue'
 import { BESTAND_SCHLUESSEL } from '../geschaefte-bestand.js'
 
-/**
- * Die Maske eines Geschäfts in «Geschäfte», «Kommissionen» und «Sitzungen».
- *
- * Sie bleibt in der Ansicht eingehängt, auch wenn sie zu ist. Darum kommt bei
- * ihr an, was `GeschaeftDetail` gespeichert hat, auch wenn ✕ die Maske vor der
- * Antwort des Servers geschlossen hat: Sie lädt das Geschäft in der Liste der
- * Ansicht nach und meldet es der Ansicht (F150).
- */
+// F150: Die eingehängte Maske empfängt Speicherantworten auch nach dem Schliessen und aktualisiert den Geschäftsbestand.
 export default {
   name: 'GeschaeftMaske',
   components: { GeschaeftDetail },

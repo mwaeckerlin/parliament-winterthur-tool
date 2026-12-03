@@ -28,6 +28,8 @@ export const ALLEIN = new Set([
   'restliche-features-e2e.spec.js',
   // Kürzel, Fraktionssitzungsmodus, zählt die Anfragen nach einem Ereignis
   'geschaefte-datenfluss.spec.js',
+  // setzt den globalen Quellenschalter und den gespeicherten Novemberbrief-Stand
+  'budget-datenfluss.spec.js',
   // Kürzel, liest den Fraktionssitzungsmodus, vergleicht Zähler ganzer Ansichten
   'navigation-kuerzel-layout.spec.js',
   // löscht alle Sitzungstypen, zählt die Anfragen des Lesers
@@ -38,6 +40,10 @@ export const ALLEIN = new Set([
   'mitglieder-kommissionen.spec.js',
   // setzt die Priorität eines synchronisierten Geschäfts und stellt sie danach zurück
   'geschaefte-nachladen.spec.js',
+  // zählt zwei SRB-Listenanfragen und schreibt eine Notiz an einen bestehenden Beschluss
+  'ladezustand-und-entwuerfe.spec.js',
+  // setzt die Zuständigkeit eines synchronisierten Geschäfts und stellt sie danach zurück
+  'sitzungen-filter-suche.spec.js',
 ])
 
 const SPERR_DIR = process.env.PW_SPERR_DIR || '/tmp/parlwin-sperre'

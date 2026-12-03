@@ -74,6 +74,7 @@ class BudgetSitzungsantraegeTest extends TestCase {
         $clientService->method('newClient')->willReturn($client);
 
         return new BudgetImportService(
+            $this->createStub(\OCP\IConfig::class),
             $this->createStub(BudgetJahrMapper::class),
             $this->createStub(BudgetProduktegruppeMapper::class),
             $this->createStub(BudgetInvestitionMapper::class),

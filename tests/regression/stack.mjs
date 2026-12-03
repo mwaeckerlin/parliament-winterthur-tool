@@ -16,12 +16,16 @@
 //               `npx playwright test` darin über `docker exec`.
 //
 // Kommandozeile: node tests/regression/stack.mjs <auf|ab|status|bild> [--browser <name>]
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { ABLAGE, LaufFehler, WURZEL, atomarSchreiben, ausfuehren, dauerText, lesen, melden, warte } from './hilfen.mjs'
+import { ABLAGE, LaufFehler, WURZEL, atomarSchreiben, ausfuehren, dauerText, lesen, melden, warte, ablagePruefen } from './hilfen.mjs'
 import { bildHash, bildId } from './hash.mjs'
-import { Waechter } from './speicher.mjs'
+import { Waechter, vorStart } from './speicher.mjs'
+import { buildBudget, stackBudget, testLimits } from './ressourcen.mjs'
+import { sperreNehmen } from './journal.mjs'
+import { kopiePruefen, dateiUnter } from './kopie.mjs'
+import { janusAufzeichnen, janusStartPruefen } from './janus.mjs'
 
 const REPO = 'mwaeckerlin/parliament-winterthur-tool'
 const SEED = '/usr/local/share/nextcloud/seed/custom_apps/parlwin'
@@ -30,7 +34,7 @@ const OVERRIDE = path.join(ABLAGE, 'compose.regression.yml')
 
 // Jeder Prozess, den dieses Modul startet, geht über diese beiden Funktionen;
 // die Komponententests setzen hier ihre eigenen ein.
-export const werkzeug = { ausfuehren, lesen }
+export const werkzeug = { ausfuehren, lesen, randomBytes }
 
 // Die Eingaben jedes Image, aus den COPY-Zeilen seines Dockerfile.
 export const BILDER = {
@@ -67,12 +71,69 @@ function ablage(browser) {
 }
 
 function standLesen(browser) {
-  const datei = path.join(ablage(browser), 'stack.json')
+  const datei = ablagePruefen(path.join(ablage(browser), 'stack.json'))
   return fs.existsSync(datei) ? JSON.parse(fs.readFileSync(datei, 'utf8')) : {}
 }
 
 function standSchreiben(browser, stand) {
   atomarSchreiben(path.join(ablage(browser), 'stack.json'), JSON.stringify(stand, null, 2))
+}
+
+function ressourcenNamen() {
+  const namen = { network: new Set(), volume: new Set() }
+  for (const datei of ['docker-compose.yml', 'tests/e2e/docker-compose.e2e.yml']) {
+    const quelle = fs.readFileSync(path.join(WURZEL, datei), 'utf8')
+    for (const [art, abschnitt] of [['network', 'networks'], ['volume', 'volumes']]) {
+      const block = quelle.split(new RegExp(`^${abschnitt}:\\s*\\n`, 'm'))[1]?.split(/^\S/m)[0] || ''
+      for (const treffer of block.matchAll(/^  ([a-z][a-z0-9-]*):\s*$/gm)) namen[art].add(treffer[1])
+    }
+  }
+  return namen
+}
+
+function erstellerPruefen(browser, { anlegen = false, leer = false } = {}) {
+  const projekt = projektName(browser)
+  const stand = standLesen(browser)
+  const queue = process.env.PACTA_LOCK_HOLDER_MACHINE || ''
+  const lokal = stand.local_creator
+  let aufrufer = queue || stand.owner || ''
+  if (!queue && aufrufer && (!/^local-e2e-[a-f0-9]{32}$/.test(aufrufer) || lokal?.id !== aufrufer || lokal?.uid !== process.getuid())) {
+    throw new LaufFehler(`${projekt}: der gespeicherte lokale Ersteller gehört nicht diesem Benutzer`)
+  }
+  const pruefen = (art, id, gefunden) => {
+    const args = art === 'container' ? ['inspect', '--format', '{{json .Config.Labels}}', id] : [art, 'inspect', '--format', '{{json .Labels}}', id]
+    const r = werkzeug.lesen('docker', args)
+    if (r.code !== 0) {
+      if (!gefunden && /no such (?:network|volume)|not found/i.test(r.stderr || '')) return
+      throw new LaufFehler(`${projekt}: ${art} ${id} konnte nicht geprüft werden (${r.code}): ${r.stderr}`, { argumente: args, ...r })
+    }
+    if (leer) throw new LaufFehler(`${projekt}: nach docker compose down steht noch ${art} ${id}`)
+    let labels
+    try { labels = JSON.parse(r.stdout) } catch { throw new LaufFehler(`${projekt}: ${art} ${id} hat keine lesbare Erstellerzuordnung`, { ...r }) }
+    if (!aufrufer || labels?.['claude.machine-run'] !== aufrufer || labels?.['com.docker.compose.project'] !== projekt || (art === 'container' && labels?.['com.docker.compose.project.working_dir'] !== WURZEL)) {
+      throw new LaufFehler(`${projekt}: ${art} ${id} gehört keinem nachgewiesenen eigenen Ersteller`)
+    }
+  }
+  const namen = ressourcenNamen()
+  for (const art of ['container', 'network', 'volume']) {
+    const args = art === 'container' ? ['ps', '--all', '--quiet', '--filter', `label=com.docker.compose.project=${projekt}`] : [art, 'ls', '--quiet', '--filter', `label=com.docker.compose.project=${projekt}`]
+    const r = werkzeug.lesen('docker', args)
+    if (r.code !== 0) throw new LaufFehler(`${projekt}: ${art} konnte nicht ermittelt werden (${r.code}): ${r.stderr}`, { argumente: args, ...r })
+    const gefunden = new Set(r.stdout.trim().split(/\s+/).filter(Boolean))
+    if (leer && gefunden.size) throw new LaufFehler(`${projekt}: nach docker compose down stehen noch ${art === 'container' ? 'Container des Projekts' : art}: ${[...gefunden].join(', ')}`)
+    for (const id of gefunden) pruefen(art, id, true)
+    if (art !== 'container') for (const name of namen[art]) {
+      const id = `${projekt}_${name}`
+      if (!gefunden.has(id)) pruefen(art, id, false)
+    }
+  }
+  if (!aufrufer && anlegen) aufrufer = 'local-e2e-' + randomUUID().replaceAll('-', '')
+  if (aufrufer && anlegen && stand.owner !== aufrufer) {
+    stand.owner = aufrufer
+    if (!queue) stand.local_creator = { uid: process.getuid(), id: aufrufer }
+    standSchreiben(browser, stand)
+  }
+  return aufrufer
 }
 
 // Die Umgebung, mit der run-compose-e2e.sh den Stack beschreibt (Passwörter
@@ -81,7 +142,7 @@ function standSchreiben(browser, stand) {
 let umgebungCache = null
 export function e2eUmgebung() {
   if (umgebungCache) return umgebungCache
-  const r = werkzeug.lesen('bash', [E2E_SKRIPT, '--umgebung'], { env: { PARLWIN_COMPOSE_ZUSATZ: OVERRIDE } })
+  const r = werkzeug.lesen('bash', [E2E_SKRIPT, '--umgebung'], { env: { PARLWIN_COMPOSE_ZUSATZ: OVERRIDE, PARLWIN_REGRESSION_INTERN: '1' } })
   if (r.code !== 0) throw new LaufFehler(`run-compose-e2e.sh --umgebung endete mit ${r.code}: ${r.stderr.trim()}`)
   umgebungCache = Object.fromEntries(r.stdout.split('\n').filter((z) => z.includes('=')).map((z) => [z.slice(0, z.indexOf('=')), z.slice(z.indexOf('=') + 1)]))
   return umgebungCache
@@ -91,6 +152,7 @@ function env(browser, zusatz = {}) {
   const projekt = projektName(browser)
   return {
     ...e2eUmgebung(),
+    PARLWIN_REGRESSION_INTERN: '1',
     COMPOSE_PROJECT_NAME: projekt,
     PARLWIN_COMPOSE_ZUSATZ: OVERRIDE,
     PARLWIN_ZUSTAND_DIR: path.join(ablage(browser), 'zustand'),
@@ -119,29 +181,53 @@ export function markenBestimmen() {
 }
 
 /** Schreibt die Zusatzdatei für Compose: Marken je Dienst, Werkzeug-Dienste. */
-export function overrideSchreiben(marken, nutzer = '') {
+export function overrideSchreiben(marken, nutzer = '', aufrufer = process.env.PACTA_LOCK_HOLDER_MACHINE || '') {
+  if (nutzer) sicherungsNutzerPruefen(nutzer)
   const zeilen = ['# Erzeugt von tests/regression/stack.mjs. Nicht von Hand ändern.', 'services:']
+  const limits = testLimits()
+  const limitZeilen = (dienst) => {
+    if (!limits[dienst]) throw new LaufFehler(`Dem Testdienst fehlt seine Speichergrenze: ${dienst}`)
+    return [`    mem_limit: ${limits[dienst]}`, `    memswap_limit: ${limits[dienst]}`]
+  }
+  const zuordnung = aufrufer ? ['    labels:', `      claude.machine-run: ${JSON.stringify(aufrufer)}`] : []
   for (const [dienst, marke] of Object.entries(marken)) {
-    zeilen.push(`  ${dienst}:`, `    image: ${marke}`)
+    zeilen.push(`  ${dienst}:`, `    image: ${marke}`, ...limitZeilen(dienst))
     // Der Container der Tests wartet den ganzen Lauf über, bis eine Phase
     // `npx playwright test` darin startet. Die Tests stecken im Image.
     if (dienst === 'playwright') zeilen.push('    command: ["node", "-e", "setInterval(() => {}, 1 << 30)"]')
+    zeilen.push(...zuordnung)
   }
-  zeilen.push(
+  {
+    const dienste = new Set()
+    for (const datei of ['docker-compose.yml', 'tests/e2e/docker-compose.e2e.yml']) {
+      const quelle = fs.readFileSync(path.join(WURZEL, datei), 'utf8')
+      const services = quelle.split(/^services:\s*\n/m)[1]?.split(/^\S/m)[0] || ''
+      for (const treffer of services.matchAll(/^  ([a-z][a-z0-9-]*):\s*$/gm)) dienste.add(treffer[1])
+    }
+    for (const dienst of dienste) {
+      if (!(dienst in marken)) zeilen.push(`  ${dienst}:`, ...limitZeilen(dienst), ...zuordnung)
+    }
+  }
+  if (nutzer) zeilen.push(
     // Sichert und spielt das Volume `data` zurück: tar schreibt nach stdout
     // und liest von stdin, die Datei liegt in tests/.regression. Der Dienst
     // läuft als der Nutzer von php-fpm, dem die Dateien im Volume gehören;
     // ein zweites Volume für die Sicherung gehörte root und war für ihn
     // nicht beschreibbar.
     '  sicherung:',
+    ...limitZeilen('sicherung'),
+    ...zuordnung,
     '    image: mwaeckerlin/very-base',
     '    profiles: ["werkzeug"]',
     '    network_mode: none',
-    ...(nutzer ? [`    user: "${nutzer}"`] : []),
+    `    user: "${nutzer}"`,
     '    volumes:',
     '      - data:/daten',
+  )
+  zeilen.push(
     // Baut nur die Oberfläche (Stufe app-build), für einen Schalter in parlwin/src.
     '  app-bau:',
+    ...zuordnung,
     '    build:',
     '      context: .',
     '      dockerfile: Dockerfile.php-fpm',
@@ -150,13 +236,21 @@ export function overrideSchreiben(marken, nutzer = '') {
     '    profiles: ["werkzeug"]',
     '',
   )
+  if (aufrufer) {
+    const namen = ressourcenNamen()
+    for (const [art, abschnitt] of [['network', 'networks'], ['volume', 'volumes']]) {
+      zeilen.push(`${abschnitt}:`)
+      for (const name of namen[art]) zeilen.push(`  ${name}:`, ...zuordnung)
+    }
+  }
   atomarSchreiben(OVERRIDE, zeilen.join('\n'))
 }
 
 /** Baut jedes Image, dessen Marke fehlt; gibt die Marken zurück. */
 export async function imagesBauen(browser) {
   const marken = markenBestimmen()
-  overrideSchreiben(marken, standLesen(browser).nutzer || '')
+  const aufrufer = erstellerPruefen(browser, { anlegen: true })
+  overrideSchreiben(marken, standLesen(browser).nutzer || '', aufrufer)
   for (const [dienst, marke] of Object.entries(marken)) {
     if (bildId(marke)) {
       melden(`[bau] ${dienst}: ${marke} vorhanden, kein Bau`)
@@ -164,6 +258,7 @@ export async function imagesBauen(browser) {
     }
     const beginn = Date.now()
     melden(`[bau] ${dienst}: ${marke} fehlt, baue`)
+    await vorStart(`Bau ${dienst}`, buildBudget())
     const r = await compose(browser, ['build', dienst])
     if (r.code !== 0) throw new LaufFehler(`Bau von ${dienst} endete mit ${r.code}`)
     melden(`[bau] ${dienst}: gebaut in ${dauerText(Date.now() - beginn)}`)
@@ -174,13 +269,25 @@ export async function imagesBauen(browser) {
 // -------------------------------------------------------- Abschnitte ---
 
 /**
- * Führt Abschnitte von run-compose-e2e.sh aus. Jede Zeile «##INT {json}» geht an
- * `ereignis`; zurück kommen die Ergebnisse je Abschnitt.
+ * Prüft den erfassten privaten Quellstand vor seiner tatsächlichen Ausführung.
  */
-export async function abschnitte(browser, ids, ereignis = () => {}, zusatzEnv = {}) {
+function integrationsSkript(variante) {
+  if (!variante) return E2E_SKRIPT
+  const wurzel = ablagePruefen(variante.wurzel)
+  if (!Array.isArray(variante.manifest) || !variante.manifest.some((d) => d.datei === 'tests/e2e/run-compose-e2e.sh')) throw new LaufFehler('Der Integrationsvariante fehlt das erfasste Abschnittsskript')
+  for (const stand of variante.manifest) {
+    if (stand.wurzel !== wurzel || stand.geladen !== dateiUnter(wurzel, stand.datei) || stand.quelle !== dateiUnter(WURZEL, stand.datei)) throw new LaufFehler('Die Integrationsvariante enthält eine fremde Quellzuordnung')
+  }
+  kopiePruefen(variante.manifest)
+  return dateiUnter(wurzel, 'tests/e2e/run-compose-e2e.sh')
+}
+
+/** Führt die gewählten Abschnitte aus und meldet ihre tatsächlichen Ereignisse. */
+export async function abschnitte(browser, ids, ereignis = () => {}, zusatzEnv = {}, variante = null) {
+  const skript = integrationsSkript(variante)
   const ergebnisse = {}
-  const r = await werkzeug.ausfuehren('bash', [E2E_SKRIPT, '--nur', ids.join(',')], {
-    env: { ...env(browser), PARLWIN_STACK_VORHANDEN: ids.includes('aufbau:start') ? '0' : '1', ...zusatzEnv },
+  const r = await werkzeug.ausfuehren('bash', [skript, '--nur', ids.join(',')], {
+    env: { ...env(browser), PARLWIN_STACK_VORHANDEN: ids.includes('aufbau:start') ? '0' : '1', ...zusatzEnv, PARLWIN_STACK_WURZEL: WURZEL, PARLWIN_STACK_OWNER: erstellerPruefen(browser) },
     protokoll: path.join(ablage(browser), 'abschnitte.log'),
     zeile: (z) => {
       if (!z.startsWith('##INT ')) return
@@ -189,11 +296,12 @@ export async function abschnitte(browser, ids, ereignis = () => {}, zusatzEnv = 
       ereignis(e)
     },
   })
+  if (variante) kopiePruefen(variante.manifest)
   return { code: r.code, ergebnisse }
 }
 
 export function abschnittListe() {
-  const r = werkzeug.lesen('bash', [E2E_SKRIPT, '--liste'])
+  const r = werkzeug.lesen('bash', [E2E_SKRIPT, '--liste'], { env: { PARLWIN_REGRESSION_INTERN: '1' } })
   if (r.code !== 0) throw new LaufFehler(`run-compose-e2e.sh --liste endete mit ${r.code}: ${r.stderr.trim()}`)
   return r.stdout.split('\n').filter(Boolean).map((z) => {
     const [id, art, abhaengig, gesamtlauf] = z.split('\t')
@@ -234,6 +342,7 @@ async function bereit(browser) {
 }
 
 async function sichern(browser, name) {
+  sicherungsNutzerPruefen(standLesen(browser).nutzer)
   const beginn = Date.now()
   const dump = path.join(ablage(browser), `${name}.sql`)
   const r = await compose(browser, ['exec', '-T', '-e', 'MYSQL_PWD', 'nextcloud-db', 'mariadb-dump', '-unextcloud', '--single-transaction', '--skip-lock-tables', 'nextcloud'], { ausgabe: dump })
@@ -251,6 +360,9 @@ async function sichern(browser, name) {
  * dafür aus dem Image neu angelegt; ein Tausch der vorigen Phase ist damit weg.
  */
 export async function zustandHerstellen(browser, name, tausch = []) {
+  sicherungsNutzerPruefen(standLesen(browser).nutzer)
+  if (tausch.some((t) => t.dienst && (t.dienst !== 'parlwin-realtime' || t.ziel !== 'server.js'))) throw new LaufFehler('Der Diensttausch erlaubt ausschliesslich realtime-server/server.js')
+  const appTausch = tausch.filter((t) => !t.dienst)
   const beginn = Date.now()
   const projekt = projektName(browser)
   melden(`[stack] ${projekt}: stelle Stand ${name} her${tausch.length ? `, tausche ${tausch.map((t) => t.ziel).join(', ')}` : ''}`)
@@ -262,7 +374,7 @@ export async function zustandHerstellen(browser, name, tausch = []) {
   const erstellt = await compose(browser, ['create', 'nextcloud-php-fpm'])
   if (erstellt.code !== 0) throw new LaufFehler(`${projekt}: nextcloud-php-fpm liess sich nicht neu anlegen`)
   const id = containerId(browser, 'nextcloud-php-fpm')
-  for (const t of tausch) {
+  for (const t of appTausch) {
     // Ein Verzeichnis geht mit «/.» hinein, sonst legt docker cp es als
     // Unterverzeichnis in das bestehende (js/js).
     const quelle = fs.statSync(t.quelle).isDirectory() ? `${t.quelle}/.` : t.quelle
@@ -271,12 +383,72 @@ export async function zustandHerstellen(browser, name, tausch = []) {
   }
   await compose(browser, ['start', 'nextcloud-php-fpm'])
   await bereit(browser)
-  if (tausch.length) await tauschMessen(browser, tausch)
+  if (appTausch.length) await tauschMessen(browser, appTausch)
+  for (const t of tausch.filter((t) => t.dienst === 'parlwin-realtime')) await realtimeTauschen(browser, t.quelle)
   const stand = standLesen(browser)
   stand.zuletzt = { name, tausch: tausch.map((t) => t.ziel), zeit: new Date().toISOString(), dauer_ms: Date.now() - beginn }
   standSchreiben(browser, stand)
   melden(`[stack] ${projekt}: Stand ${name} steht nach ${dauerText(Date.now() - beginn)}`)
   return Date.now() - beginn
+}
+
+/** Tauscht nur die bekannte Node-Quelle im eigenen Dienst der aktuellen Warteschlange. */
+export async function realtimeTauschen(browser, quelle) {
+  ablagePruefen(quelle)
+  const projekt = projektName(browser)
+  const stand = standLesen(browser)
+  const aufrufer = process.env.PACTA_LOCK_HOLDER_MACHINE
+  const id = containerId(browser, 'parlwin-realtime')
+  if (!stand.s1 || !stand.marken?.['parlwin-realtime'] || !id || !aufrufer) throw new LaufFehler(`${projekt}: Realtime-Tausch benötigt den eigenen aufgebauten Stack des aktuellen Laufs`)
+  const etiketten = werkzeug.lesen('docker', ['inspect', '--format', '{{json .Config.Labels}}', id])
+  let labels
+  try { labels = JSON.parse(etiketten.stdout) } catch { throw new LaufFehler(`${projekt}: Zugehörigkeit des Realtime-Containers konnte nicht gelesen werden`) }
+  if (etiketten.code !== 0 || labels?.['com.docker.compose.project'] !== projekt || labels?.['com.docker.compose.service'] !== 'parlwin-realtime' || labels?.['claude.machine-run'] !== aufrufer) throw new LaufFehler(`${projekt}: Realtime-Container gehört nicht zum aktuellen Lauf`)
+  const sha = createHash('sha256').update(fs.readFileSync(quelle)).digest('hex')
+  const kopie = await werkzeug.ausfuehren('docker', ['cp', quelle, `${id}:/app/server.js`], { still: true })
+  if (kopie.code !== 0) throw new LaufFehler(`${projekt}: Kopieren der Realtime-Variante endete mit ${kopie.code}`)
+  const neustart = await compose(browser, ['restart', 'parlwin-realtime'])
+  if (neustart.code !== 0) throw new LaufFehler(`${projekt}: Neustart von parlwin-realtime endete mit ${neustart.code}`)
+  const code = `const fs = require('node:fs')
+const path = require('node:path')
+const crypto = require('node:crypto')
+const argv = fs.readFileSync('/proc/1/cmdline', 'utf8').split('\\0').filter(Boolean)
+if (!['node', 'nodejs'].includes(path.basename(argv[0] || ''))) throw new Error('PID1 ist kein Node-Hauptprozess')
+const pfad = path.resolve(fs.realpathSync('/proc/1/cwd'), argv[1] || '')
+const sha = crypto.createHash('sha256').update(fs.readFileSync(pfad)).digest('hex')
+const node = fs.realpathSync('/proc/1/exe')
+const nodeSha = crypto.createHash('sha256').update(fs.readFileSync(node)).digest('hex')
+let bereit = false
+try {
+  const r = await fetch('http://127.0.0.1:' + (process.env.PORT || 3001) + '/health', { signal: AbortSignal.timeout(2000) })
+  bereit = r.ok && (await r.json()).ok === true
+} catch {}
+console.log(JSON.stringify({ pfad, sha, node, nodeSha, argv, uid: fs.statSync('/proc/1').uid, bereit }))`
+  for (let versuch = 0; versuch < 20; versuch++) {
+    let ausgabe = ''
+    let fehler = ''
+    const probe = await compose(browser, ['exec', '-T', 'parlwin-realtime', '/proc/1/exe', '--input-type=commonjs', '-e', `(async () => {${code}})().catch(e => {
+console.error(e.message)
+process.exitCode = 1
+})`], {
+      still: true,
+      zeile: (z, kanal) => {
+        if (kanal === 'stdout') ausgabe += z
+        else if (kanal === 'stderr') fehler += `${z}\n`
+      },
+    })
+    if (probe.code !== 0) throw new LaufFehler(`${projekt}: Realtime-Hauptprozess konnte nicht gemessen werden (${probe.code})${fehler.trim() ? `: ${fehler.trim()}` : ''}`)
+    let messung
+    try { messung = JSON.parse(ausgabe) } catch { throw new LaufFehler(`${projekt}: Realtime-Hauptprozess lieferte keine gültige Quellenmessung`) }
+    if (messung.pfad !== '/app/server.js' || messung.sha !== sha || !(messung.uid > 0)) throw new LaufFehler(`${projekt}: Realtime-Hauptprozess führt eine andere Quelle oder einen anderen Benutzer aus`, messung)
+    if (messung.bereit) {
+      standSchreiben(browser, { ...standLesen(browser), realtimeQuelle: { ...messung, quelle, container: id, aufrufer, zeit: new Date().toISOString() } })
+      melden(`[messung] ${projekt}: Realtime-Hauptprozess lädt ${messung.pfad}, SHA256 ${sha}, uid ${messung.uid}`)
+      return
+    }
+    await warte(250)
+  }
+  throw new LaufFehler(`${projekt}: Realtime-Hauptprozess antwortet nach dem Quellentausch nicht auf /health`)
 }
 
 /** Misst, was der Tausch im laufenden Container bewirkt hat: Besitz, Rechte, Inhalt. */
@@ -314,9 +486,14 @@ async function messen(browser, waechter) {
   })
   melden(`[messung] ${projekt} opcache im php-fpm: ${opcache || 'keine Zeile opcache.* in php-fpm -i'}`)
   const ids = await phpAusfuehren(browser, 'echo posix_getuid(), ":", posix_getgid();')
+  sicherungsNutzerPruefen(ids)
   melden(`[messung] ${projekt} Nutzer von php-fpm: ${ids}`)
   waechter.bedarfMessen(projekt)
   return { opcache, nutzer: ids }
+}
+
+function sicherungsNutzerPruefen(nutzer) {
+  if (typeof nutzer !== 'string' || !/^[1-9]\d*:[1-9]\d*$/.test(nutzer)) throw new LaufFehler('Der Sicherungsdienst benötigt eine gültig gemessene UID und GID ohne root')
 }
 
 // ---------------------------------------------------------- Playwright ---
@@ -335,6 +512,7 @@ function pwContainerId(browser) {
 export async function pwContainerStarten(browser) {
   const laeuft = pwContainerId(browser)
   if (laeuft) return laeuft
+  await vorStart('Playwright-Container', testLimits().playwright)
   const r = await compose(browser, ['--profile', 'tools', 'up', '-d', '--no-deps', 'playwright'])
   if (r.code !== 0) throw new LaufFehler(`Container der Tests von ${projektName(browser)} startete nicht (${r.code})`)
   const id = pwContainerId(browser)
@@ -372,9 +550,30 @@ export function abbrechen() {
  * (tests/e2e/playwright.config.js). `auswahl` ist eine Liste von Titelpfaden
  * ([datei, describe…, titel]) oder null für alle Tests der Projekte.
  */
-export async function playwright(browser, { projekte, auswahl = null, phase, workers = 1, ereignis = () => {} }) {
+export function playwrightArgumente(argumente, inventar = false) {
+  const ergebnis = []
+  let reporter = null
+  for (let i = 0; i < argumente.length; i++) {
+    const arg = argumente[i]
+    if (arg === '--list') continue
+    if (arg === '--reporter' || arg.startsWith('--reporter=')) {
+      reporter = arg === '--reporter' ? argumente[++i] : arg.slice('--reporter='.length)
+      if (!reporter) throw new LaufFehler('--reporter braucht einen Wert')
+      continue
+    }
+    if (!inventar && ['--grep', '-g', '--grep-invert', '--project'].includes(arg)) { i++; continue }
+    if (!inventar && /^(--grep|--grep-invert|--project)=/.test(arg)) continue
+    if (!inventar && /^-g.+/.test(arg)) continue
+    ergebnis.push(arg)
+  }
+  if (inventar) ergebnis.push('--reporter=json')
+  else if (reporter) ergebnis.push('--reporter', [...new Set([...reporter.split(','), 'junit', './journal-reporter.js'])].join(','))
+  return ergebnis
+}
+
+export async function playwright(browser, { projekte, auswahl = null, phase, workers = 1, ereignis = () => {}, argumente = [] }) {
   const name = await pwContainerStarten(browser)
-  const zusatz = ['-e', `PW_WORKERS=${workers}`]
+  const zusatz = ['-e', `PW_WORKERS=${workers}`, '-e', 'PLAYWRIGHT_JUNIT_OUTPUT_FILE=/work/.junit/e2e.xml']
   if (auswahl) {
     const datei = path.join(ablage(browser), `auswahl-${phase}.json`)
     fs.writeFileSync(datei, JSON.stringify(auswahl))
@@ -384,7 +583,7 @@ export async function playwright(browser, { projekte, auswahl = null, phase, wor
     zusatz.push('-e', 'PW_AUSWAHL=')
   }
   const zaehler = { worker: 0, anmeldungen: [], sperren: [] }
-  const r = await imContainer(name, () => werkzeug.ausfuehren('docker', ['exec', ...zusatz, name, 'npx', 'playwright', 'test', '--config', 'playwright.config.js', ...projekte.flatMap((p) => ['--project', p])], {
+  const r = await imContainer(name, () => werkzeug.ausfuehren('docker', ['exec', ...zusatz, name, 'npx', 'playwright', 'test', '--config', 'playwright.config.js', ...projekte.flatMap((p) => ['--project', p]), ...playwrightArgumente(argumente)], {
     protokoll: path.join(ablage(browser), `playwright-${phase}.log`),
     // Der Reporter «list» schreibt die Ergebniszeile eines Tests ohne
     // Zeilenende, die Marke des Journals steht dann hinter ihr auf derselben
@@ -421,14 +620,38 @@ export async function playwright(browser, { projekte, auswahl = null, phase, wor
  * aufbaut, nennt dessen Titel als Annotation `braucht`; daraus werden seine
  * Voraussetzungen.
  */
-export async function playwrightInventar(browser, projekte) {
-  const name = await pwContainerStarten(browser)
+export async function playwrightInventar(browser, projekte, { ohneStack = false, argumente = [] } = {}) {
   let json = ''
-  const r = await imContainer(name, () => werkzeug.ausfuehren('docker', ['exec', '-e', 'PW_AUSWAHL=', '-e', 'PW_OHNE_ANMELDUNG=1', name, 'npx', 'playwright', 'test', '--config', 'playwright.config.js', '--list', '--reporter=json', ...projekte.flatMap((p) => ['--project', p])], {
-    still: true,
-    zeile: (z, kanal) => { if (kanal === 'stdout') json += `${z}\n` },
-  }))
-  if (r.code !== 0) throw new LaufFehler(`Playwright --list endete mit ${r.code}`)
+  const projektArgumente = argumente.some((a) => a === '--project' || a.startsWith('--project=')) ? [] : projekte.flatMap((p) => ['--project', p])
+  const umgebung = ['-e', 'PW_AUSWAHL=', '-e', 'PW_GREP=', '-e', 'PW_OHNE_ANMELDUNG=1']
+  const liste = ['npx', 'playwright', 'test', '--config', 'playwright.config.js', '--list', ...projektArgumente, ...playwrightArgumente(argumente, true)]
+  const meldungen = []
+  const ausgabe = { still: true, zeile: (z, kanal) => { if (kanal === 'stdout') json += `${z}\n`; else if (meldungen.length < 80) meldungen.push(z) } }
+  let r
+  if (ohneStack) {
+    // Ohne Stack listet ein eigener Container ohne Netz; Stack und Ersteller bleiben unberührt.
+    const marke = markenBestimmen().playwright
+    if (!bildId(marke)) {
+      await vorStart('Bau playwright', buildBudget())
+      const bau = await werkzeug.ausfuehren('docker', ['build', '--file', path.join(WURZEL, 'tests', 'e2e', 'Dockerfile.playwright'), '--tag', marke, path.join(WURZEL, 'tests', 'e2e')])
+      if (bau.code !== 0) throw new LaufFehler(`Bau des Inventars von Playwright endete mit ${bau.code}`)
+    }
+    const grenze = testLimits().playwright
+    await vorStart('Playwright-Inventar', grenze)
+    const name = `parlwin-inventar-${werkzeug.randomBytes(8).toString('hex')}`
+    const queue = process.env.PACTA_LOCK_HOLDER_MACHINE || ''
+    const zuordnung = queue ? ['--label', `claude.machine-run=${queue}`] : []
+    r = await imContainer(name, () => werkzeug.ausfuehren('docker', ['run', '--rm', '--init', '--name', name, '--network', 'none', '--memory', String(grenze), '--memory-swap', String(grenze), ...zuordnung, ...umgebung, marke, ...liste], ausgabe))
+  } else {
+    const name = await pwContainerStarten(browser)
+    r = await imContainer(name, () => werkzeug.ausfuehren('docker', ['exec', ...umgebung, name, ...liste], ausgabe))
+  }
+  if (r.code !== 0) {
+    // Ladefehler einer Testdatei stehen im JSON-Bericht; ohne lesbaren Bericht bleibt stderr.
+    let fehler = []
+    try { fehler = (JSON.parse(json).errors || []).map((e) => String(e.message || '').split('\n')[0]).filter(Boolean) } catch { fehler = [] }
+    throw new LaufFehler(`Playwright --list endete mit ${r.code}${fehler.length ? `: ${fehler.join('; ')}` : ''}`, { ausgabe: meldungen })
+  }
   const bericht = JSON.parse(json)
   const tests = []
   const kennung = (projekt, titelPfad) => `pw:${projekt}:${titelPfad[0]}::${titelPfad.slice(1).join(' › ')}`
@@ -446,7 +669,7 @@ export async function playwrightInventar(browser, projekte) {
   const ids = new Set(tests.map((t) => t.id))
   for (const t of tests) {
     const fehlt = t.braucht.filter((titel, i) => !ids.has(t.requires[i]))
-    if (fehlt.length) throw new LaufFehler(`${t.id} braucht «${fehlt.join('», «')}», und diesen Test gibt es in seiner Datei nicht`)
+    if (fehlt.length && !argumente.length) throw new LaufFehler(`${t.id} braucht «${fehlt.join('», «')}», und diesen Test gibt es in seiner Datei nicht`)
     delete t.braucht
   }
   return tests
@@ -454,7 +677,7 @@ export async function playwrightInventar(browser, projekte) {
 
 // ------------------------------------------------------------ Aufbau ---
 
-const AUFBAU_S0 = ['aufbau:start', 'aufbau:nextcloud', 'aufbau:app', 'aufbau:benutzer', 'aufbau:abgleich', 'aufbau:budget']
+const AUFBAU_S0 = ['aufbau:start', 'int:janus', 'aufbau:nextcloud', 'aufbau:app', 'aufbau:benutzer', 'aufbau:abgleich', 'aufbau:budget']
 const AUFBAU_S1 = ['aufbau:rollen', 'int:fraktionsraum', 'aufbau:firstrun', 'aufbau:modus-aus', 'int:testdaten']
 // Woraus s1 besteht. Steht im Stand des Stacks; ein Stack mit einem anderen
 // s1 wird neu aufgebaut.
@@ -490,17 +713,22 @@ export async function aufbauen(browser, waechter, ereignis = () => {}) {
   const laeuft = containerId(browser, 'nextcloud-db') && werkzeug.lesen('docker', ['ps', '-q', '--filter', `label=com.docker.compose.project=${projekt}`]).stdout.trim()
   if (laeuft && JSON.stringify(stand.marken) === JSON.stringify(marken) && stand.s1 && stand.s1Art === S1_ART) {
     melden(`[stack] ${projekt} läuft mit denselben Marken, wird weiter benutzt`)
+    try {
+      janusStartPruefen(await janusAufzeichnen(werkzeug, { env: { ...env(browser), PARLWIN_STACK_OWNER: erstellerPruefen(browser) }, anlass: 'start' }))
+    } catch (e) { melden(`[stack] ${projekt}: Janus-Startprüfung rot: ${e.message}`) }
     await pwContainerStarten(browser)
     return { wiederverwendet: true, dauer_ms: Date.now() - beginn }
   }
+  await vorStart(`Stack ${projekt}`, stackBudget() + waechter.restBudget(projekt))
   fs.rmSync(path.join(ablage(browser), 'zustand'), { recursive: true, force: true })
-  standSchreiben(browser, { marken, nutzer: stand.nutzer || '' })
+  standSchreiben(browser, { ...stand, marken, nutzer: stand.nutzer || '' })
   const s0 = await abschnitte(browser, AUFBAU_S0, ereignis)
-  const rot0 = AUFBAU_S0.filter((id) => s0.ergebnisse[id]?.ergebnis !== 'bestanden')
+  const rot0 = AUFBAU_S0.filter((id) => id !== 'int:janus' && s0.ergebnisse[id]?.ergebnis !== 'bestanden')
+  if (s0.ergebnisse['int:janus']?.ergebnis !== 'bestanden') melden(`[stack] ${projekt}: Janus-Startprüfung ${s0.ergebnisse['int:janus']?.ergebnis || 'ohne Ergebnis'}`)
   if (rot0.length) throw new LaufFehler(`${projekt}: Aufbau nicht bestanden: ${rot0.join(', ')}`, { ergebnisse: s0.ergebnisse })
   const messung = await messen(browser, waechter)
-  overrideSchreiben(marken, messung.nutzer)
-  standSchreiben(browser, { marken, nutzer: messung.nutzer, opcache: messung.opcache })
+  overrideSchreiben(marken, messung.nutzer, stand.owner)
+  standSchreiben(browser, { ...standLesen(browser), marken, nutzer: messung.nutzer, opcache: messung.opcache })
   await sichern(browser, 's0')
   const s1 = await abschnitte(browser, abschnitteVorPlaywright(), ereignis)
   const rot1 = AUFBAU_S1.filter((id) => s1.ergebnisse[id]?.ergebnis !== 'bestanden')
@@ -524,32 +752,117 @@ export async function aufbauen(browser, waechter, ereignis = () => {}) {
  */
 export async function abbauen(browser) {
   const projekt = projektName(browser)
-  await compose(browser, ['--profile', 'werkzeug', '--profile', 'tools', 'down', '-v', '--remove-orphans'])
-  const uebrig = werkzeug.lesen('docker', ['ps', '-aq', '--filter', `label=com.docker.compose.project=${projekt}`]).stdout.trim()
-  if (uebrig) throw new LaufFehler(`${projekt}: nach docker compose down stehen noch Container des Projekts: ${uebrig.split('\n').join(', ')}`)
+  const aufrufer = erstellerPruefen(browser)
+  let diagnose = { datei: 'kein vorhandener Stack', fehler: [] }, diagnoseFehler
+  if (aufrufer) {
+    try {
+      diagnose = await janusAufzeichnen(werkzeug, { env: { ...env(browser), PARLWIN_STACK_OWNER: aufrufer }, anlass: 'abbau' })
+      if (diagnose.zuordnungUnsicher) throw new LaufFehler(`Janus-Zuordnung vor Abbau unklar. Diagnose: ${diagnose.datei}`, { zuordnungUnsicher: true })
+    } catch (e) {
+      if (!e.details?.zuordnungGeprueft) throw e
+      diagnoseFehler = e
+    }
+  }
+  const ergebnis = await compose(browser, ['--profile', 'werkzeug', '--profile', 'tools', 'down', '-v', '--remove-orphans'])
+  if (ergebnis.code !== 0) throw new LaufFehler(`${projekt}: docker compose down endete mit ${ergebnis.code}`, ergebnis)
+  erstellerPruefen(browser, { leer: true })
   fs.rmSync(ablage(browser), { recursive: true, force: true })
-  melden(`[stack] ${projekt} abgebaut`)
+  melden(`[stack] ${projekt} abgebaut; Janus-Diagnose: ${diagnoseFehler?.details.datei || diagnose.datei}`)
+  if (diagnoseFehler) throw diagnoseFehler
+  if (diagnose.fehler.length) throw new LaufFehler(`Janus-Diagnose vor Abbau fehlgeschlagen: ${diagnose.fehler.join(' / ')}. Diagnose: ${diagnose.datei}`)
 }
 
 // ------------------------------------------------------- Oberfläche bauen ---
 
 /** Baut die Oberfläche aus dem Arbeitsbaum (Stufe app-build) und holt js/ und css/ heraus. */
-export async function oberflaecheBauen(browser, ziel) {
+export async function oberflaecheBauen(browser, ziel, quelle = WURZEL) {
   const beginn = Date.now()
-  const r = await compose(browser, ['--profile', 'werkzeug', 'build', 'app-bau'])
+  await vorStart('Bau der Oberfläche', buildBudget())
+  const r = quelle === WURZEL
+    ? await compose(browser, ['--profile', 'werkzeug', 'build', 'app-bau'])
+    : await werkzeug.ausfuehren('docker', ['build', '--file', path.join(quelle, 'Dockerfile.php-fpm'), '--target', 'app-build', '--tag', 'parlwin-app-bau:lokal', quelle])
   if (r.code !== 0) throw new LaufFehler(`Bau der Oberfläche endete mit ${r.code}`)
   const name = `parlwin-app-bau-${process.pid}`
-  fs.rmSync(ziel, { recursive: true, force: true })
-  fs.mkdirSync(ziel, { recursive: true })
-  await werkzeug.ausfuehren('docker', ['create', '--name', name, 'parlwin-app-bau:lokal'], { still: true })
-  try {
-    for (const teil of ['js', 'css']) {
-      const c = await werkzeug.ausfuehren('docker', ['cp', `${name}:/build/parlwin/${teil}`, path.join(ziel, teil)], { still: true })
-      if (c.code !== 0) throw new LaufFehler(`parlwin/${teil} liess sich aus dem Bau nicht holen`)
-    }
-  } finally {
-    await werkzeug.ausfuehren('docker', ['rm', '-f', name], { still: true })
+  const verzeichnis = fs.mkdtempSync(ablagePruefen(path.join(ABLAGE, 'app-bau-')))
+  const cid = ablagePruefen(path.join(verzeichnis, 'container.id'))
+  const datei = ablagePruefen(path.join(verzeichnis, 'resource.json'))
+  const token = randomUUID()
+  const owner = process.env.PACTA_LOCK_HOLDER_MACHINE || `local-e2e-${token.replaceAll('-', '')}`
+  const labels = { 'claude.machine-run': owner, 'parlwin.app-build': token, 'parlwin.source': WURZEL }
+  const stand = { name, owner, token, root: WURZEL, uid: process.getuid(), state: 'creating' }
+  const speichern = () => atomarSchreiben(datei, JSON.stringify(stand, null, 2))
+  const docker = async (args) => {
+    let stderr = ''
+    const r = await werkzeug.ausfuehren('docker', args, { still: true,
+      zeile: (text, kanal) => { if (kanal === 'stderr') stderr += text + '\n' },
+    })
+    return { ...r, stderr: r.stderr || stderr.trim() }
   }
+  speichern()
+  let erstellt
+  try {
+    erstellt = await docker(['create', '--cidfile', cid, '--name', name,
+      ...Object.entries(labels).flatMap(([key, value]) => ['--label', `${key}=${value}`]), 'parlwin-app-bau:lokal'])
+  } catch (error) {
+    Object.assign(stand, { state: 'cleanup_failed', error: error.message })
+    speichern()
+    throw new LaufFehler(`${error.message}. Erstellungsnachweis bleibt erhalten: ${datei}`, { datei, cause: error })
+  }
+  stand.create_code = erstellt.code
+  if (erstellt.code !== 0) {
+    Object.assign(stand, { state: 'create_failed', error: erstellt.stderr || '' })
+    speichern()
+    throw new LaufFehler(`Oberflächencontainer konnte nicht erstellt werden (${erstellt.code}): ${erstellt.stderr || ''}. Nachweis: ${datei}`, { datei, ...erstellt })
+  }
+  const zuordnung = () => {
+    const r = werkzeug.lesen('docker', ['inspect', '--type', 'container', stand.id])
+    if (r.code !== 0) throw new LaufFehler(`Ersteller des Oberflächencontainers konnte nicht geprüft werden (${r.code}): ${r.stderr || ''}`, r)
+    const containers = JSON.parse(r.stdout)
+    const container = containers.length === 1 ? containers[0] : null
+    if (container?.Id !== stand.id || Object.entries(labels).some(([key, value]) => container?.Config?.Labels?.[key] !== value)) {
+      throw new LaufFehler('Der Oberflächencontainer gehört keinem nachgewiesenen eigenen Ersteller')
+    }
+  }
+  try {
+    const stat = fs.lstatSync(cid)
+    if (!stat.isFile() || stat.uid !== process.getuid() || stat.size > 128) throw new LaufFehler('Der eigene Erstellungsnachweis des Oberflächencontainers fehlt')
+    stand.id = fs.readFileSync(cid, 'utf8').trim()
+    if (!/^[a-f0-9]{64}$/.test(stand.id)) throw new LaufFehler('Der eigene Erstellungsnachweis enthält keine gültige Container-ID')
+    stand.state = 'created'
+    speichern()
+    zuordnung()
+  } catch (error) {
+    Object.assign(stand, { state: 'cleanup_failed', error: error.message })
+    speichern()
+    throw new LaufFehler(`${error.message}. Erstellungsnachweis bleibt erhalten: ${datei}`, { datei, cause: error })
+  }
+  let fehler
+  try {
+    fs.rmSync(ziel, { recursive: true, force: true })
+    fs.mkdirSync(ziel, { recursive: true })
+    for (const teil of ['js', 'css']) {
+      const c = await docker(['cp', `${stand.id}:/build/parlwin/${teil}`, path.join(ziel, teil)])
+      if (c.code !== 0) {
+        stand.copy_code = c.code
+        throw new LaufFehler(`parlwin/${teil} liess sich aus dem Bau nicht holen (${c.code}): ${c.stderr || ''}`, c)
+      }
+    }
+  } catch (error) { fehler = error; stand.error = error.message }
+  try {
+    zuordnung()
+    const cleanup = await docker(['rm', '-f', stand.id])
+    stand.cleanup_code = cleanup.code
+    if (cleanup.code !== 0) throw new LaufFehler(`Cleanup des Oberflächencontainers endete mit ${cleanup.code}: ${cleanup.stderr || ''}`, cleanup)
+    const rest = werkzeug.lesen('docker', ['inspect', '--type', 'container', stand.id])
+    if (rest.code !== 1 || !/no such (?:object|container)/i.test(rest.stderr || '')) throw new LaufFehler(`Die Entfernung des Oberflächencontainers ist nicht bestätigt (${rest.code}): ${rest.stderr || ''}`, rest)
+    stand.state = 'cleaned'
+    speichern()
+  } catch (error) {
+    Object.assign(stand, { state: 'cleanup_failed', cleanup_error: error.message })
+    speichern()
+    throw new LaufFehler(`${fehler ? fehler.message + '. ' : ''}${error.message}. Nachweis: ${datei}`, { datei, cause: error, copy_error: fehler })
+  }
+  if (fehler) throw fehler
   melden(`[bau] Oberfläche aus dem Arbeitsbaum gebaut in ${dauerText(Date.now() - beginn)}`)
 }
 
@@ -570,7 +883,7 @@ export async function bild(ziel) {
   const browser = 'chromium'
   await zustandHerstellen(browser, 's0')
   const name = await pwContainerStarten(browser)
-  const passwort = Array.from({ length: 24 }, () => 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 56)]).join('')
+  const passwort = werkzeug.randomBytes(24).toString('base64url')
   const occ = (...a) => compose(browser, ['exec', '-T', 'nextcloud-php-fpm', 'php', '/app/occ', '--no-ansi', ...a])
   await compose(browser, ['exec', '-T', '-e', 'OC_PASS', 'nextcloud-php-fpm', 'php', '/app/occ', '--no-ansi', 'user:add', '--password-from-env', '--display-name=Design Review', 'design-review'], { env: { OC_PASS: passwort } })
   await occ('app:disable', 'firstrunwizard')
@@ -600,6 +913,11 @@ export async function bild(ziel) {
 // ------------------------------------------------------- Kommandozeile ---
 
 async function haupt() {
+  const freigeben = process.argv[2] === 'status' ? null : await sperreNehmen()
+  try { await stackKommando() } finally { await freigeben?.() }
+}
+
+async function stackKommando() {
   const [befehl, ...rest] = process.argv.slice(2)
   const browser = rest.includes('--browser') ? rest[rest.indexOf('--browser') + 1] : null
   const browsers = browser ? [browser] : ['chromium', 'firefox']

@@ -75,7 +75,7 @@ describe('Dokumente am Budgetantrag', () => {
   })
 
   it('legt die Dateien im Ordner des Budgetjahres ab, mit der Antragsnummer am Namen', () => {
-    expect(CONTROLLER).toContain("'Fraktion/50_Budget/' . \$jahr")
-    expect(CONTROLLER).toContain("'Antrag-' . \$id . '-'")
+    expect(CONTROLLER).toContain("'Fraktion/50_Budget/' . $jahr")
+    expect(CONTROLLER).toContain("'Antrag-' . $id . '-'")
   })
 })

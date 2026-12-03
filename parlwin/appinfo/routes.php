@@ -6,6 +6,7 @@ return [
     'routes' => [
         // Hauptseite
         ['name' => 'page#index', 'url' => '/', 'verb' => 'GET'],
+        ['name' => 'realtime#auth', 'url' => '/realtime/auth', 'verb' => 'GET'],
 
         // Geschäfte
         ['name' => 'geschaeft#index', 'url' => '/geschaefte', 'verb' => 'GET'],
@@ -36,6 +37,7 @@ return [
         ['name' => 'geschaeft#dokumente', 'url' => '/geschaefte/{id}/dokumente', 'verb' => 'GET'],
         ['name' => 'geschaeft#amtlicheDokumente', 'url' => '/geschaefte/{id}/amtliche-dokumente', 'verb' => 'GET', 'requirements' => ['id' => '\d+']],
         ['name' => 'geschaeft#amtlichesDokument', 'url' => '/geschaefte/{id}/amtliche-dokumente/{dokumentId}', 'verb' => 'GET', 'requirements' => ['id' => '\d+', 'dokumentId' => '\d+']],
+        ['name' => 'geschaeft#amtlichesDokumentOriginal', 'url' => '/geschaefte/{id}/amtliche-dokumente/{dokumentId}/original', 'verb' => 'GET', 'requirements' => ['id' => '\d+', 'dokumentId' => '\d+']],
         ['name' => 'geschaeft#dokumentErstellen', 'url' => '/geschaefte/{id}/dokumente', 'verb' => 'POST'],
         ['name' => 'geschaeft#dokumentHochladen', 'url' => '/geschaefte/{id}/dokumente/upload', 'verb' => 'POST'],
         ['name' => 'geschaeft#create', 'url' => '/geschaefte', 'verb' => 'POST'],
@@ -45,6 +47,9 @@ return [
         // Sitzungen
         ['name' => 'sitzung#index', 'url' => '/sitzungen', 'verb' => 'GET'],
         ['name' => 'sitzung#create', 'url' => '/sitzungen', 'verb' => 'POST'],
+        // Vor der {id}-Route: sonst schluckt sie den Pfad als Sitzungs-ID.
+        ['name' => 'sitzung_suche#traktanden', 'url' => '/sitzungen/traktanden', 'verb' => 'GET'],
+        ['name' => 'sitzung_suche#suche', 'url' => '/sitzungen/suche', 'verb' => 'GET'],
         ['name' => 'sitzung#show', 'url' => '/sitzungen/{id}', 'verb' => 'GET'],
         ['name' => 'sitzung#update', 'url' => '/sitzungen/{id}', 'verb' => 'PUT'],
         ['name' => 'sitzung#verknuepft', 'url' => '/sitzungen/{id}/verknuepft', 'verb' => 'GET', 'requirements' => ['id' => '\d+']],
@@ -105,6 +110,7 @@ return [
 
         // Vorstösse
         ['name' => 'vorstoss#index', 'url' => '/vorstoesse', 'verb' => 'GET'],
+        ['name' => 'vorstoss_suche#dokumentsuche', 'url' => '/vorstoesse/dokumentsuche', 'verb' => 'GET'],
         ['name' => 'vorstoss#fuerGeschaeft', 'url' => '/vorstoesse/geschaeft/{geschaeftId}', 'verb' => 'GET', 'requirements' => ['geschaeftId' => '\d+']],
         ['name' => 'vorstoss#create', 'url' => '/vorstoesse', 'verb' => 'POST'],
         ['name' => 'vorstoss#update', 'url' => '/vorstoesse/{id}', 'verb' => 'PUT', 'requirements' => ['id' => '\d+']],

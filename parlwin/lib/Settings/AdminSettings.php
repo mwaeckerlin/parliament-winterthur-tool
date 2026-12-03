@@ -6,6 +6,8 @@ namespace OCA\ParliamentWinterthur\Settings;
 
 use OCA\ParliamentWinterthur\AppInfo\Application;
 use OCA\ParliamentWinterthur\Db\FraktionMapper;
+use OCA\ParliamentWinterthur\Service\EinstellungsQuelle;
+use OCA\ParliamentWinterthur\Service\EreignisService;
 use OCP\AppFramework\Http\TemplateResponse;
 use OCP\IConfig;
 use OCP\IGroupManager;
@@ -48,6 +50,9 @@ class AdminSettings implements ISettings
             'nextcloud_gruppe' => $nextcloudGruppe,
             'absender_email' => $absenderEmail,
             'absender_name' => $absenderName,
+            'protokoll_aufbewahrung_tage' => $this->config->getAppValue(Application::APP_ID, EreignisService::AUFBEWAHRUNG_EINSTELLUNG, ''),
+            'protokoll_aufbewahrung_variable' => (string) (EinstellungsQuelle::positiveZahlAusVariable(EreignisService::AUFBEWAHRUNG_VARIABLE) ?? ''),
+            'einstellungen_gesperrt' => EinstellungsQuelle::dialogAus(),
             'letzte_synchronisation' => $letzteSync,
             'fraktion_optionen' => $fraktionsOptionen,
             'nextcloud_gruppen_optionen' => $gruppenOptionen,

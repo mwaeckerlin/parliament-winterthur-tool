@@ -1,7 +1,6 @@
 <template>
-  <!-- Vollbild-Detail einer Produktegruppe (F110): oben die Zielvorgaben, darin die
-       Produkte als Karten, dann die Erläuterungen mit erhaltener Formatierung.
-       Rein informativ — Anträge stellt man im Antragsformular der Karte. -->
+  <!-- F110: Die Detailansicht zeigt Zielvorgaben, Produkte und Erläuterungen.
+       Anträge werden im Formular der Budgetkarte erfasst. -->
   <div class="pw-pg-detail">
     <header class="pw-pg-detail-kopf">
       <!-- F129: auch im Vollbild steht die Seite des Budgetbuchs dabei. -->
@@ -20,8 +19,6 @@
       <h3>Parlamentarische Zielvorgaben</h3>
       <div v-for="ziel in zieleGruppiert" :key="ziel.nummer" class="pw-zielvorgabe">
         <h4>{{ ziel.titel }}</h4>
-        <!-- Breite 7-Spalten-Tabelle scrollt auf schmalen Screens in ihrem eigenen
-             Container, statt die Seite waagrecht zu sprengen oder zu quetschen. -->
         <div class="pw-zv-scroll">
           <table class="pw-zielvorgabe-tabelle">
             <thead>
@@ -43,7 +40,7 @@
 
     <section v-if="gruppe.produkte && gruppe.produkte.length" class="pw-pg-abschnitt">
       <h3>Produkte</h3>
-      <div class="pw-card-grid">
+      <div v-card-grid class="pw-card-grid">
         <article v-for="(p, i) in gruppe.produkte" :key="i" class="pw-data-card pw-produkt-karte">
           <div class="pw-data-card-header">
             <div>
@@ -95,16 +92,18 @@
 
 <script>
 import { frankenFormat } from '../utils'
+import cardGrid from './card-grid'
 
 export default {
   name: 'BudgetPgDetail',
+  directives: { cardGrid },
   props: {
     gruppe: { type: Object, required: true },
     jahr: { type: Number, default: 0 },
   },
   computed: {
-    // Spaltentitel der Zielvorgaben relativ zum Budgetjahr (Ist Vorjahr, Soll Vorjahr,
-    // Soll aktuell = entscheidbar, drei Planjahre).
+    // Die Ist-Spalte liegt zwei Jahre vor dem Budgetjahr; danach folgen
+    // das Vorjahresbudget, das aktuelle Budget und drei Planjahre.
     spalten() {
       const j = this.jahr
       return [`Ist ${j - 2}`, `Soll ${j - 1}`, `Soll ${j}`, `Plan ${j + 1}`, `Plan ${j + 2}`, `Plan ${j + 3}`]

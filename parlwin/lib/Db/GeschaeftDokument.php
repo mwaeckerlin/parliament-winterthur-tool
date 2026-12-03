@@ -41,6 +41,8 @@ use OCP\AppFramework\Db\Entity;
  * @method void   setGelesenAm(string $v)
  * @method string getFehler()
  * @method void   setFehler(string $v)
+ * @method string|null getOriginalHash()
+ * @method void   setOriginalHash(?string $v)
  */
 class GeschaeftDokument extends Entity implements JsonSerializable
 {
@@ -57,6 +59,11 @@ class GeschaeftDokument extends Entity implements JsonSerializable
     protected ?string $quelleHash = '';
     protected ?string $gelesenAm = '';
     protected ?string $fehler = '';
+    /** Prüfsumme des gespeicherten Original-PDF; leer, solange es fehlt. */
+    protected ?string $originalHash = '';
+
+    /** So steht ein Original, dessen Abruf scheiterte; der stündliche Auftrag holt es erst nach `--auch-gescheiterte` wieder. */
+    public const ORIGINAL_FEHLT = 'fehlt';
 
     public function __construct()
     {
@@ -73,6 +80,13 @@ class GeschaeftDokument extends Entity implements JsonSerializable
     {
         $roh = json_decode((string) ($this->getStruktur() ?? ''), true);
         return \is_array($roh) ? $roh : [];
+    }
+
+    /** Ob das Original-PDF gespeichert ist. */
+    public function hatOriginal(): bool
+    {
+        $hash = (string) ($this->getOriginalHash() ?? '');
+        return $hash !== '' && $hash !== self::ORIGINAL_FEHLT;
     }
 
     /**
@@ -93,6 +107,7 @@ class GeschaeftDokument extends Entity implements JsonSerializable
             'seiten' => $this->getSeiten(),
             'gelesenAm' => $this->getGelesenAm() ?? '',
             'fehler' => $this->getFehler() ?? '',
+            'hatOriginal' => $this->hatOriginal(),
         ];
     }
 }

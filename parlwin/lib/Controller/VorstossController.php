@@ -91,7 +91,7 @@ class VorstossController extends Controller
             return new DataResponse(['fehler' => 'Vorstoss nicht gefunden'], Http::STATUS_NOT_FOUND);
         }
         $this->realtimePublisher->publish('vorstoesse.updated', ['id' => $id]);
-        return new DataResponse($vorstoss);
+        return new DataResponse($this->service->mitNotizen([$vorstoss])[0]);
     }
 
     #[NoAdminRequired]
@@ -215,7 +215,7 @@ class VorstossController extends Controller
         $this->realtimePublisher->publish('vorstoesse.updated', ['id' => $id]);
         // Das Geschäft trägt jetzt die Priorität und die Verknüpfung des Vorstosses.
         $this->realtimePublisher->publish('geschaefte.updated', ['id' => $geschaeftId, 'grund' => 'verknuepft']);
-        return new DataResponse($vorstoss);
+        return new DataResponse($this->service->mitNotizen([$vorstoss])[0]);
     }
 
     /**

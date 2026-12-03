@@ -3,6 +3,7 @@ import { shallowMount, flushPromises } from '@vue/test-utils'
 import axios from '@nextcloud/axios'
 import { BUENDEL_MS, FENSTER } from '../nachladen'
 import { BESTAND_SCHLUESSEL, SEITE, erzeugeBestand, istErledigt } from '../geschaefte-bestand.js'
+import { BESCHLUSS_OFFEN, BESCHLUSS_NEU } from '../geschaeft-filter.js'
 import Kommissionsliste from '../components/Kommissionsliste.vue'
 import Geschaeftsliste from '../components/Geschaeftsliste.vue'
 
@@ -174,11 +175,11 @@ describe('Geteilte Liste der Geschäfte', () => {
   })
 
   // Fehler vom 2026-11-04: Im Fraktionssitzungsmodus setzt «Geschäfte» beim
-  // Öffnen «Nur Entscheid nötig» und lud danach nichts, die Tabelle blieb leer.
+  // Öffnen den Entscheidungsbedarf und lud danach nichts, die Tabelle blieb leer.
   it('«Geschäfte» lädt die Liste auch, wenn der Fraktionssitzungsmodus den Filter vorgibt', async () => {
     server = [
-      { id: 5, nummer: '2026.5', titel: 'Offen', status: 'In Kommission', datum: '2026-05-05', entscheidungsbedarf: true },
-      { id: 6, nummer: '2026.6', titel: 'Entschieden', status: 'In Kommission', datum: '2026-06-06', entscheidungsbedarf: false },
+      { id: 5, nummer: '2026.5', titel: 'Offen', status: 'In Kommission', datum: '2026-05-05', entscheidungsbedarf: true, fraktionsstatus: 'offen' },
+      { id: 6, nummer: '2026.6', titel: 'Entschieden', status: 'In Kommission', datum: '2026-06-06', entscheidungsbedarf: false, fraktionsstatus: 'entschieden' },
     ]
     axios.get.mockImplementation((url, config) => (String(url).includes('/settings/fraktionssitzung')
       ? Promise.resolve({ data: { modusAktiv: true } })
@@ -187,8 +188,8 @@ describe('Geteilte Liste der Geschäfte', () => {
     await flushPromises()
     await vi.advanceTimersByTimeAsync(0)
     await flushPromises()
-    expect(geschaefte.vm.filterEntscheidungsbedarf).toBe('1')
-    expect(geschaefte.vm.geschaefte.map((g) => g.id)).toEqual([5])
+    expect(geschaefte.vm.filterBeschluss).toEqual([BESCHLUSS_OFFEN, BESCHLUSS_NEU])
+    expect(geschaefte.vm.gefilterteGeschaefte.map((g) => g.id)).toEqual([5])
   })
 
   // Fehler vom 2026-11-04: Mit «Erledigte anzeigen» zeichnete die Ansicht alle

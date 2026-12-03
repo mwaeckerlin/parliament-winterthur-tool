@@ -2,16 +2,28 @@
 # php-deps von Dockerfile.php-fpm: Sie bringt composer mit und hält in /deps
 # composer.json und composer.lock der App. composer audit fragt bei jedem Start
 # die Datenbank der Sicherheitshinweise von Packagist und braucht darum Netz.
-name: parlwin-composer-audit
+# Das Projekt gehört dem Checkout: E2E_OWNER ist der Hash seines Pfads
+# (tests/stack.sh); jeder Aufrufer setzt ihn, und ohne ihn bricht Compose ab.
+name: parlwin-composer-audit-${E2E_OWNER:?E2E_OWNER fehlt, der Aufrufer setzt den Hash des Checkouts}
+
+networks:
+  default:
+    labels:
+      parlwin.e2e-owner: "${E2E_OWNER}"
 
 services:
   composer-audit:
+    labels:
+      parlwin.e2e-owner: "${E2E_OWNER}"
     build:
       context: ../..
       dockerfile: Dockerfile.php-fpm
       target: php-deps
-    image: parlwin-composer-audit:lokal
+    image: parlwin-composer-audit:${E2E_OWNER}
     user: somebody
+    mem_limit: ${PARLWIN_PHP_TEST_MEMORY_LIMIT:-3g}
+    memswap_limit: ${PARLWIN_PHP_TEST_MEMORY_LIMIT:-3g}
+    cpus: ${PARLWIN_PHP_TEST_CPUS:-1}
     working_dir: /deps
     environment:
       COMPOSER_HOME: /tmp/composer

@@ -11,6 +11,7 @@ use OCA\ParliamentWinterthur\Service\FraktionsarbeitService;
 use OCA\ParliamentWinterthur\Service\GeschaeftDokumentService;
 use OCA\ParliamentWinterthur\Service\GeschaeftService;
 use OCA\ParliamentWinterthur\Service\RealtimePublisherService;
+use OCP\AppFramework\Http;
 use OCP\Files\IRootFolder;
 use OCP\IRequest;
 use OCP\IUserSession;
@@ -629,6 +630,32 @@ class GeschaeftControllerTest extends TestCase
         $geschaeft = new Geschaeft();
         $geschaeft->setId($id);
         return $geschaeft;
+    }
+
+    /**
+     * F26: Wer für das Geschäft nicht zuständig ist, erhält vom Endpunkt «voten»
+     * die Antwort 403 mit dem Grund, und es wird nichts veröffentlicht.
+     */
+    public function testEinVotumVonEinerNichtZustaendigenPersonAntwortetMit403(): void
+    {
+        $fraktionsarbeit = $this->createMock(FraktionsarbeitService::class);
+        $fraktionsarbeit->expects(self::once())->method('votumHinzufuegen')->with(7, 'Fremder Wortlaut')
+            ->willThrowException(new \RuntimeException('Nur die zuständige Person darf das Votum bearbeiten'));
+        $antwort = $this->controllerMit(['text' => 'Fremder Wortlaut'], fraktionsarbeit: $fraktionsarbeit)->addVotum(7);
+        self::assertSame(Http::STATUS_FORBIDDEN, $antwort->getStatus());
+        self::assertSame(['fehler' => 'Nur die zuständige Person darf das Votum bearbeiten'], $antwort->getData());
+    }
+
+    public function testDokumentAblageLiestNurDasGeschaeftOhneAnreicherung(): void
+    {
+        $geschaeft = $this->geschaeftMitId(42);
+        $geschaeft->setNummer('2026.42');
+        $mapper = $this->createMock(GeschaeftMapper::class);
+        $mapper->expects(self::once())->method('find')->with(42)->willReturn($geschaeft);
+        $fraktionsarbeit = $this->createMock(FraktionsarbeitService::class);
+        $fraktionsarbeit->expects(self::never())->method('angereichertesGeschaeft');
+        $antwort = $this->controllerMit([], mapper: $mapper, fraktionsarbeit: $fraktionsarbeit)->dokumente(42);
+        self::assertSame(Http::STATUS_UNAUTHORIZED, $antwort->getStatus());
     }
 
     /**

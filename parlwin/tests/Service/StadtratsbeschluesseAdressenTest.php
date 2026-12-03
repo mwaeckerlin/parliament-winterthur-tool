@@ -28,15 +28,92 @@ class StadtratsbeschluesseAdressenTest extends TestCase
     /** @var resource|null */
     private $server = null;
     private string $verzeichnis = '';
+    private string|false $parlamentsBasis = false;
+
+    public function testParallelerAbrufGibtAbbruchAusDemFortschrittUnveraendertWeiter(): void
+    {
+        $this->pruefeAbbruchDesAbrufs(2);
+    }
+
+    public function testSequenziellerAbrufGibtAbbruchAusDemFortschrittUnveraendertWeiter(): void
+    {
+        $this->pruefeAbbruchDesAbrufs(1);
+    }
+
+    public function testSequenziellerFallbackBeachtetAbbruchUndZaehltDenAbschlussNurEinmal(): void
+    {
+        $port = $this->starteServer();
+        $clientService = new class($this->dateiClientService()) implements IClientService {
+            public function __construct(private IClientService $basis) {}
+            public function newClient(): IClient
+            {
+                return new class($this->basis->newClient()) implements IClient {
+                    public function __construct(private IClient $basis) {}
+                    public function get(string $uri, array $options = [])
+                    {
+                        return $this->basis->get(str_replace('/kaputt/', '/', $uri), $options);
+                    }
+                    public function post(string $uri, array $options = []) { throw new \LogicException('post wird nicht gebraucht'); }
+                };
+            }
+        };
+        $dienst = new ScraperService($clientService, $this->createStub(LoggerInterface::class));
+        $urls = array_map(static fn (int $id): string => 'http://127.0.0.1:' . $port . '/kaputt/stadtratsbeschluesse/2026-10-21/' . $id, [20261280, 20261281]);
+        $abbruch = new \RuntimeException('Abbruch beim Wiederholungsabruf');
+        $meldungen = [];
+        try {
+            (new \ReflectionMethod(ScraperService::class, 'ladeHtmlParallel'))->invoke(
+                $dienst, $urls, 2, true,
+                static function (string $url, bool $erfolg, int $erledigt, int $gesamt) use (&$meldungen, $abbruch): void {
+                    $meldungen[] = [$url, $erfolg, $erledigt, $gesamt];
+                    if ($erfolg) throw $abbruch;
+                },
+            );
+            self::fail('Der Wiederholungsabruf hat den Abbruch verschluckt');
+        } catch (\RuntimeException $e) {
+            self::assertSame($abbruch, $e);
+        }
+        self::assertCount(1, $meldungen, 'Ein URL meldete seinen Abschluss vor dem Wiederholungsabruf');
+        self::assertTrue($meldungen[0][1]);
+        self::assertSame(1, $meldungen[0][2]);
+        self::assertSame(2, $meldungen[0][3]);
+    }
+
+    private function pruefeAbbruchDesAbrufs(int $parallel): void
+    {
+        $port = $this->starteServer();
+        $dienst = new ScraperService($this->dateiClientService(), $this->createStub(LoggerInterface::class));
+        $urls = array_map(static fn (int $id): string => 'http://127.0.0.1:' . $port . '/stadtratsbeschluesse/2026-10-21/' . $id, [20261280, 20261281, 20261282]);
+        $abbruch = new \RuntimeException('Synchronisation wurde manuell abgebrochen');
+        $meldungen = [];
+        try {
+            (new \ReflectionMethod(ScraperService::class, 'ladeHtmlParallel'))->invoke(
+                $dienst, $urls, $parallel, true,
+                static function (string $url, bool $erfolg, int $erledigt, int $gesamt) use (&$meldungen, $abbruch): void {
+                    $meldungen[] = [$url, $erfolg, $erledigt, $gesamt];
+                    throw $abbruch;
+                },
+            );
+            self::fail('Der Abruf hat den Abbruch verschluckt');
+        } catch (\RuntimeException $e) {
+            self::assertSame($abbruch, $e);
+        }
+        self::assertCount(1, $meldungen, 'Nach dem Abbruch wurden weitere Abschlüsse gemeldet');
+        self::assertTrue($meldungen[0][1]);
+        self::assertSame(1, $meldungen[0][2]);
+        self::assertSame(3, $meldungen[0][3]);
+    }
 
     protected function setUp(): void
     {
+        $this->parlamentsBasis = getenv('PARLWIN_QUELLE_BASE_URL');
         putenv('PARLWIN_STADT_BASE_URL');
         putenv('PARLWIN_SRB_SEITEN=1');
     }
 
     protected function tearDown(): void
     {
+        putenv($this->parlamentsBasis === false ? 'PARLWIN_QUELLE_BASE_URL' : 'PARLWIN_QUELLE_BASE_URL=' . $this->parlamentsBasis);
         if (is_resource($this->server)) {
             proc_terminate($this->server);
             proc_close($this->server);
@@ -90,6 +167,31 @@ class StadtratsbeschluesseAdressenTest extends TestCase
     {
         putenv('PARLWIN_STADT_BASE_URL=http://parlwin-quelle:8080/stadt/');
         self::assertSame('http://parlwin-quelle:8080/stadt', ScraperService::stadtBasisUrl());
+    }
+
+    #[DataProvider('ungueltigeBasen')]
+    public function testEineUngueltigeParlamentsBasisWirdVorDerErstenAnfrageAbgewiesen(string $basis, string $grund): void
+    {
+        putenv('PARLWIN_QUELLE_BASE_URL=' . $basis);
+        $client = $this->createMock(IClientService::class);
+        $client->expects(self::never())->method('newClient');
+        $dienst = new ScraperService($client, $this->createStub(LoggerInterface::class));
+        try {
+            $dienst->ladeGeschaefte();
+            self::fail('Eine ungültige Quelle muss vor dem Abruf scheitern');
+        } catch (\RuntimeException $e) {
+            self::assertStringContainsString('PARLWIN_QUELLE_BASE_URL', $e->getMessage());
+            self::assertStringContainsString($grund, $e->getMessage());
+            self::assertStringNotContainsString('geheim', $e->getMessage());
+        }
+    }
+
+    public function testEineGueltigeParlamentsBasisMitPfadUndPortBleibtStehen(): void
+    {
+        putenv('PARLWIN_QUELLE_BASE_URL=http://parlwin-quelle:8080/parlament/');
+        self::assertSame('http://parlwin-quelle:8080/parlament', ScraperService::basisUrl());
+        putenv('PARLWIN_QUELLE_BASE_URL=');
+        self::assertSame('https://parlament.winterthur.ch', ScraperService::basisUrl());
     }
 
     /**

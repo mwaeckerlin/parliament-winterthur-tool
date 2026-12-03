@@ -1,8 +1,5 @@
 <template>
-  <!-- Die amtlichen Dokumente eines Geschäfts (F121): eingeklappt steht der
-       Titel, ein Klick zeigt den gelesenen Inhalt — dieselbe Bedienung wie bei
-       den Mitgliedern einer Kommission. EINE Komponente für die Übersicht und
-       für das geöffnete Geschäft. -->
+  <!-- F121: Gemeinsame Dokumentanzeige für Liste und Geschäftsdetail. -->
   <div v-if="dokumente && dokumente.length" class="pw-amtliche-dokumente">
     <div
       v-for="dokument in dokumente"
@@ -27,19 +24,25 @@
           v-if="dokument.url"
           :href="dokument.url"
           target="_blank"
+          rel="noopener noreferrer"
           class="pw-inline-link"
-          title="Das PDF beim Parlament öffnen"
+          title="Original auf der Website"
           @click.stop
         >↗</a>
       </div>
+      <!-- F149: Das PDF wird erst beim Aufklappen angefordert. -->
       <div v-if="istOffen(dokument.id)" class="pw-dokument-inhalt">
-        <div v-if="laden.includes(dokument.id)" class="pw-laden">
-          <NcLoadingIcon :size="24" />
-        </div>
-        <div v-else-if="inhalt[dokument.id]" class="pw-markdown" v-html="inhalt[dokument.id]" />
+        <template v-if="dokument.hatOriginal">
+          <iframe
+            class="pw-dokument-original"
+            :src="originalUrl(dokument)"
+            :title="dokument.titel"
+          />
+          <a :href="originalUrl(dokument)" target="_blank" rel="noopener noreferrer">PDF in neuem Fenster öffnen</a>
+        </template>
         <p v-else class="pw-hinweis">
-          {{ dokument.fehler || 'Der Inhalt dieses Dokuments liegt nicht gelesen vor.' }}
-          <a v-if="dokument.url" :href="dokument.url" target="_blank">{{ dokument.url }}</a>
+          {{ dokument.fehler || 'Das Original dieses Dokuments liegt noch nicht vor; die App holt es nach.' }}
+          <a v-if="dokument.url" :href="dokument.url" target="_blank" rel="noopener noreferrer">Original auf der Website</a>
         </p>
       </div>
     </div>
@@ -47,72 +50,35 @@
 </template>
 
 <script>
-import axios from '@nextcloud/axios'
 import { generateUrl } from '@nextcloud/router'
-import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
-import { markdownZuHtml } from '../utils.js'
+import { formatiereDatum } from '../utils.js'
 
 export default {
   name: 'PwAmtlicheDokumente',
-  components: { NcLoadingIcon },
   props: {
     geschaeftId: { type: Number, required: true },
-    // Die Köpfe der Dokumente, wie sie am Geschäft stehen. Der Inhalt kommt
-    // erst beim Aufklappen, weil ein Budgetantrag mehrere hundert Kilobyte misst.
+    // Die Köpfe der Dokumente, wie sie am Geschäft stehen.
     dokumente: { type: Array, default: () => [] },
   },
   data() {
     return {
       offene: [],
-      laden: [],
-      inhalt: {},
     }
   },
   methods: {
     istOffen(id) {
       return this.offene.includes(id)
     },
-    async umschalten(dokument) {
-      if (this.istOffen(dokument.id)) {
-        this.offene = this.offene.filter(id => id !== dokument.id)
-        return
-      }
-      this.offene = [...this.offene, dokument.id]
-      // Der Inhalt eines Dokuments ändert sich nur beim Abgleich, also wird er
-      // einmal geholt und bleibt danach stehen; läuft die Anfrage noch, kommt er mit ihr.
-      if (this.inhalt[dokument.id] !== undefined || this.laden.includes(dokument.id)) return
-      // Nur wer einen Grund trägt, wird nicht geholt: Ein Dokument, das beim
-      // Abgleich nur verzeichnet wurde, hat der Hintergrundauftrag inzwischen
-      // gelesen, auch wenn die Liste noch das Gegenteil sagt.
-      if (dokument.fehler) return
-      if (dokument.markdown) {
-        this.inhalt = { ...this.inhalt, [dokument.id]: markdownZuHtml(dokument.markdown) }
-        return
-      }
-      await this.holeInhalt(dokument.id)
+    umschalten(dokument) {
+      this.offene = this.istOffen(dokument.id)
+        ? this.offene.filter(id => id !== dokument.id)
+        : [...this.offene, dokument.id]
     },
-    // Nur das aufgeklappte Dokument kommt mit seinem Text (F149).
-    async holeInhalt(dokumentId) {
-      this.laden = [...this.laden, dokumentId]
-      try {
-        const antwort = await axios.get(
-          generateUrl(`/apps/parlwin/geschaefte/${this.geschaeftId}/amtliche-dokumente/${dokumentId}`),
-        )
-        this.inhalt = { ...this.inhalt, [dokumentId]: markdownZuHtml(antwort.data?.markdown || '') }
-      } catch (e) {
-        // Ohne Inhalt sagt die Fläche, was fehlt, statt leer zu bleiben.
-        this.inhalt = { ...this.inhalt, [dokumentId]: '' }
-      } finally {
-        this.laden = this.laden.filter(id => id !== dokumentId)
-      }
+    originalUrl(dokument) {
+      return generateUrl(`/apps/parlwin/geschaefte/${this.geschaeftId}/amtliche-dokumente/${dokument.id}/original`)
     },
     formatiereDatum(datum) {
-      if (!datum) return ''
-      try {
-        return new Date(datum).toLocaleDateString('de-CH')
-      } catch {
-        return datum
-      }
+      return formatiereDatum(datum)
     },
   },
 }
@@ -127,8 +93,6 @@ export default {
   padding: 0.25rem 0;
 }
 
-/* Titel und Datum stehen links beieinander: Der Titel trägt die Fettschrift,
-   die Angaben daneben nicht. */
 .pw-dokument-titel {
   font-weight: bold;
 }
@@ -146,6 +110,16 @@ export default {
 }
 
 .pw-dokument-inhalt {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
   padding: 0 0 1rem 1.5rem;
+}
+
+.pw-dokument-original {
+  inline-size: 100%;
+  block-size: 80vh;
+  border: var(--pw-border-thin) solid var(--pw-border);
+  border-radius: var(--pw-radius-small);
 }
 </style>

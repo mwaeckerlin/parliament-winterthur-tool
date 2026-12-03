@@ -1,6 +1,6 @@
 /**
  * F111: Aus den Produktegruppen der Budgetansicht den Baum für die grafische
- * Übersicht bauen — Einnahmen/Ausgaben → Departement → Produktegruppe → Produkt.
+ * Übersicht bauen: Einnahmen oder Ausgaben, Departement, Produktegruppe, Produkt.
  *
  * Jeder Knoten trägt zwei Zahlen:
  * - `betrag`: der Wert aus dem Budgetbuch, wie er angezeigt wird.
@@ -26,10 +26,8 @@ const SEITEN = [
 ]
 
 /**
- * Das erste Wort einer Zeilenbeschriftung — «Kostendeckungsgrad in %» beginnt mit
- * «Kosten», ist aber eine Prozentzahl. Gemessen am Budget 2026: PG 712 hat keine
- * Kosten-Zeile, und eine Suche nach «beginnt mit kosten» nahm dort den
- * Deckungsgrad (30) als Kosten des Produkts.
+ * Vergleicht das ganze erste Wort einer Zeilenbeschriftung. So zählt
+ * «Kostendeckungsgrad in %» nicht als Kostenzeile.
  */
 const ersteWort = (label) => String(label || '').trim().toLowerCase().split(/[^a-zäöüéèà]+/)[0]
 
@@ -51,9 +49,8 @@ const produktKreise = (gruppe, seite, gruppenBetrag) => {
   const summe = produkte.reduce((s, p) => s + p.betrag, 0)
   return {
     kinder: produkte.map(p => ({ ...p, flaeche: (p.betrag / summe) * gruppenBetrag })),
-    // Welchen Anteil des Gruppenbudgets die Produkte im Buch überhaupt ausweisen.
-    // Unter 100% bleibt ein Teil des Geldes ohne Produkt — das gehört sichtbar,
-    // sonst versteckt die Flächennormierung genau diese Lücke.
+    // Der Deckungsanteil zeigt, wie viel des Gruppenbudgets den ausgewiesenen
+    // Produkten entspricht; die Flächennormierung gleicht diesen Unterschied aus.
     deckung: (summe / gruppenBetrag) * 100,
   }
 }
@@ -64,8 +61,7 @@ const gruppenKreis = (gruppe, seite) => {
     return null
   }
   const produkte = produktKreise(gruppe, seite, betrag)
-  // F129: Die Seite im Budgetbuch reist mit, damit der Hinweistext des Kreises
-  // sie nennen kann — in der Grafik gibt es keine Karte, die sie sonst trüge.
+  // F129: Der Hinweistext des Kreises erhält die zugehörige Budgetbuchseite.
   const knoten = {
     name: String(gruppe?.name || gruppe?.code || '').trim(),
     code: String(gruppe?.code || ''),
@@ -100,8 +96,8 @@ const departementKreise = (gruppen, seite) => {
 }
 
 /**
- * F123: Derselbe Baum für den Stellenplan — Stellen → Departement →
- * Produktegruppe. Bei der Produktegruppe hört er auf, weil das Budgetbuch die
+ * F123: Der Stellenplan gliedert sich in Stellen, Departement und
+ * Produktegruppe. Bei der Produktegruppe endet er, weil das Budgetbuch die
  * Stellen nur dort ausweist und nicht je Produkt.
  *
  * Jeder Knoten trägt neben der Fläche den Vorjahreswert, die Veränderung und

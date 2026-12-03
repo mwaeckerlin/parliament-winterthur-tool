@@ -16,18 +16,21 @@
         <tr><th>Zeile</th><th>Position</th><th>Betrag</th><th>Begründung</th><th>Befund</th></tr>
       </thead>
       <tbody>
-        <tr v-for="z in geprueft" :key="z.zeile" :class="{ 'pw-uebernahme-fehler': z.fehler }">
+        <tr v-for="z in geprueft" :key="z.zeile" :class="{ 'pw-uebernahme-fehler': z.fehler || z.speicherFehler }">
           <td data-label="Zeile">{{ z.zeile }}</td>
           <td data-label="Position">{{ z.position }}</td>
           <td data-label="Betrag">{{ z.betrag }}</td>
           <td data-label="Begründung">{{ z.begruendung }}</td>
-          <td data-label="Befund">{{ z.fehler || 'übernehmbar' }}</td>
+          <td data-label="Befund">
+            {{ z.fehler || (z.unbekannt ? z.speicherFehler : (z.speicherFehler ? 'nicht gespeichert: ' + z.speicherFehler : 'übernehmbar')) }}
+            <NcButton v-if="z.unbekannt" type="tertiary" class="pw-uebernahme-freigeben" @click="erneutFreigeben(z)">Geprüft, erneut übernehmen</NcButton>
+          </td>
         </tr>
       </tbody>
     </table>
 
-    <NcButton v-if="uebernehmbare.length" type="primary" @click="uebernehmen">
-      {{ uebernehmbare.length }} Anträge übernehmen
+    <NcButton v-if="uebernehmbare.length" type="primary" :disabled="laeuft" @click="uebernehmen">
+      {{ uebernehmbare.length }} {{ uebernehmbare.length === 1 ? 'Antrag' : 'Anträge' }} übernehmen
     </NcButton>
     <p v-if="meldung" class="pw-uebernahme-meldung">{{ meldung }}</p>
   </div>
@@ -38,11 +41,8 @@ import NcButton from '@nextcloud/vue/components/NcButton'
 import { csvLesen, xlsxLesen, zeilenPruefen, vorlageCsv, VORLAGE_SPALTEN } from '../tabellen-datei'
 
 /**
- * Anträge aus einer Tabellendatei übernehmen (F127).
- *
- * Marc am 24.10.2026: «was vielleicht gut wäre, wäre so etwas wie ein
- * Excel-Upload oder so». Die Datei wird gelesen, jede Zeile geprüft und in
- * einer Vorschau gezeigt; erst «Übernehmen» legt die Anträge an.
+ * F127: Liest Anträge aus CSV oder XLSX und zeigt die geprüften Zeilen in
+ * einer Vorschau. «Anträge übernehmen» übergibt die gültigen Zeilen an die Elternansicht.
  */
 export default {
   name: 'BudgetAntraegeUebernahme',
@@ -52,11 +52,11 @@ export default {
   },
   emits: ['anlegen'],
   data() {
-    return { geprueft: [], meldung: '', spalten: VORLAGE_SPALTEN }
+    return { geprueft: [], meldung: '', spalten: VORLAGE_SPALTEN, laeuft: false }
   },
   computed: {
     uebernehmbare() {
-      return this.geprueft.filter(z => z.antrag)
+      return this.geprueft.filter(z => z.antrag && !z.unbekannt)
     },
   },
   methods: {
@@ -85,9 +85,9 @@ export default {
       }
     },
     /**
-     * Die beiden XML-Dateien einer xlsx-Datei, die Werte tragen. Ein ZIP ohne
-     * Verdichtung trägt sie im Klartext; verdichtete Einträge entpackt der
-     * Browser mit seiner eigenen Dekomprimierung.
+     * Liest XML-Einträge aus den lokalen Dateiköpfen des XLSX-Archivs.
+     * Unkomprimierte Einträge werden direkt gelesen; andere Einträge werden
+     * an die Deflate-Dekomprimierung des Browsers übergeben.
      */
     async archivLesen(datei) {
       const puffer = new Uint8Array(await datei.arrayBuffer())
@@ -115,11 +115,53 @@ export default {
       return await new Response(strom).text()
     },
     uebernehmen() {
-      const antraege = this.uebernehmbare.map(z => z.antrag)
-      this.$emit('anlegen', antraege)
-      this.meldung = antraege.length + ' Anträge übernommen.'
-      this.geprueft = []
-      if (this.$refs.datei) { this.$refs.datei.value = '' }
+      if (this.laeuft) { return }
+      const zeilen = this.uebernehmbare
+      const antraege = zeilen.map(z => z.antrag)
+      if (antraege.length === 0) { return }
+      this.laeuft = true
+      this.meldung = ''
+      zeilen.forEach(z => { z.speicherFehler = '' })
+      // Die Eltern speichern und melden das Ergebnis je Zeile zurück; vorher
+      // bleiben Vorschau und Datei stehen.
+      this.$emit('anlegen', antraege, ergebnisse => this.ergebnisseUebernehmen(zeilen, ergebnisse))
+    },
+    /**
+     * Gespeicherte Zeilen verlassen die Vorschau, abgelehnte bleiben mit ihrem
+     * Grund stehen. Eine Zeile ohne Antwort des Servers bleibt als «Ergebnis
+     * unbekannt» stehen und wird nicht noch einmal gesendet, bevor der Benutzer
+     * den gespeicherten Stand geprüft und sie freigegeben hat. Erst wenn nichts
+     * mehr offen ist, wird die Datei geleert.
+     */
+    ergebnisseUebernehmen(zeilen, ergebnisse) {
+      this.laeuft = false
+      const gespeichert = new Set()
+      let abgelehnt = 0
+      let unbekannt = 0
+      zeilen.forEach((z, i) => {
+        const e = ergebnisse && ergebnisse[i]
+        if (e && e.ok) {
+          gespeichert.add(z)
+        } else if (!e || e.unbekannt) {
+          unbekannt += 1
+          z.unbekannt = true
+          z.speicherFehler = (e && e.grund) || 'Ergebnis unbekannt: Zu dieser Zeile kam keine Antwort. Unter «Anträge» prüfen, bevor die Zeile noch einmal gesendet wird.'
+        } else {
+          abgelehnt += 1
+          z.speicherFehler = e.grund || 'Der Server hat den Antrag abgelehnt.'
+        }
+      })
+      this.geprueft = this.geprueft.filter(z => !gespeichert.has(z))
+      this.meldung = gespeichert.size + (gespeichert.size === 1 ? ' Antrag gespeichert' : ' Anträge gespeichert')
+        + (abgelehnt > 0 ? ', ' + abgelehnt + ' nicht gespeichert (Grund in der Vorschau)' : '')
+        + (unbekannt > 0 ? ', ' + unbekannt + ' Ergebnis unbekannt (Zeile prüfen)' : '')
+        + '.'
+      if (this.geprueft.length === 0 && this.$refs.datei) { this.$refs.datei.value = '' }
+    },
+    /** Gibt eine Zeile mit unbekanntem Ergebnis zum erneuten Übernehmen frei, nachdem der gespeicherte Stand geprüft ist. */
+    erneutFreigeben(z) {
+      z.unbekannt = false
+      z.speicherFehler = ''
     },
   },
 }

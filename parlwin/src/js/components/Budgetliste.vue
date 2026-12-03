@@ -1,15 +1,12 @@
 <template>
-  <!-- Filter im Navigations-Slot — wie alle anderen Ansichten (kein eigenes
-       Filterband auf der Seite). -->
+  <!-- Die Filter stehen im gemeinsamen Navigationsbereich. -->
   <Teleport v-if="filterReady" to="#pw-filter-slot">
     <FilterPanel @reset="filterZuruecksetzen">
-      <NcSelect v-if="jahrOptionen.length" v-model="jahrOption" :options="jahrOptionen" :clearable="false" input-label="Budgetjahr" :calculate-position="filterDropdownPosition" @update:model-value="jahrGewechselt" />
+      <NcSelect v-if="jahrOptionen.length" :model-value="jahrOption" :options="jahrOptionen" :clearable="false" input-label="Budgetjahr" :calculate-position="filterDropdownPosition" @update:model-value="jahrGewechselt" />
       <NcSelect v-if="kommissionOptionen.length" v-model="kommissionOption" :options="kommissionOptionen" input-label="Zuständige Kommission" placeholder="Alle" :calculate-position="filterDropdownPosition" @update:model-value="kommissionGewechselt" />
       <NcSelect v-model="departementOption" :options="departementOptionen" input-label="Departement" placeholder="Alle" :calculate-position="filterDropdownPosition" @update:model-value="ladeAnsicht(false)" />
-      <!-- Die Produktegruppe folgt dem Departement: Sie bietet nur an, was im
-           gewählten Departement vorkommt. Vor allem die Investitionsrechnung
-           führt so viele Vorhaben, dass sie ohne diese zweite Stufe
-           unübersichtlich ist (Rückmeldung der Fraktion, 23.09.2026). -->
+      <!-- Die Produktegruppenauswahl enthält die Einträge des gewählten
+           Departements, einschliesslich der Zuordnungen von Investitionen. -->
       <NcSelect v-model="produktegruppeOption" :options="produktegruppeOptionen" input-label="Produktegruppe" placeholder="Alle" :calculate-position="filterDropdownPosition" />
       <NcTextField v-model="minProzent" type="number" label="Anstieg ab %" />
       <NcTextField v-model="minAbsolut" type="number" label="Anstieg ab CHF" />
@@ -67,14 +64,10 @@
       <!-- Übersicht (F102): Vergleich Stadtratsbudget (wie vorgelegt) mit dem
            Fraktionsbudget (mit unseren Anträgen); die Differenz zeigt, was unsere
            Anträge bewirken. Richtet sich nach den Filtern. -->
-      <!-- Übersicht und Tabs kleben zusammen als EIN Sticky-Block am oberen Rand:
-           so überlagern sich die beiden nicht, und die Tabs hängen unten an den
-           Übersichtszahlen (statt zwei konkurrierende Stickies auf top: 0). -->
+      <!-- Übersicht und Tabs verwenden gemeinsam position: sticky. -->
       <div class="pw-budget-sticky">
-      <!-- Auf flachem Schirm steht nur die Differenz; der Griff holt
-           Stadtratsbudget und Fraktionsbudget dazu (Bild von Marc vom
-           24.10.2026, Tablet quer). Auf hohem Schirm ist der Griff unsichtbar
-           und alle drei Zeilen stehen da. -->
+      <!-- Bei geringer Bildschirmhöhe sind die Vergleichszeilen aufklappbar.
+           Andernfalls bleiben alle drei Zeilen sichtbar. -->
       <button
         type="button"
         class="pw-budget-summen-griff"
@@ -145,6 +138,7 @@
            Notizen zum Budget gelten über alle Tabs, die des Tabs nur für ihn. -->
       <div v-if="ansicht" class="pw-budget-ebenen-notizen">
         <BudgetEbeneNotizen
+          ref="budgetNotizen"
           ebene="budget_jahr"
           :jahr="jahrOption ? jahrOption.value : ansicht.jahr.jahr"
           titel="Notizen zum Budget"
@@ -152,6 +146,7 @@
         />
         <BudgetEbeneNotizen
           :key="'tab-' + aktiverTab"
+          ref="tabNotizen"
           ebene="budget_tab"
           :jahr="jahrOption ? jahrOption.value : ansicht.jahr.jahr"
           :schluessel="aktiverTab"
@@ -186,6 +181,7 @@
           <h3 class="pw-budget-dep-titel">{{ dep.name }}</h3>
           <!-- F124: Notizen zum Departement, über alle seine Produktegruppen. -->
           <BudgetEbeneNotizen
+            ref="departementNotizen"
             ebene="budget_departement"
             :jahr="jahrOption ? jahrOption.value : ansicht.jahr.jahr"
             :schluessel="dep.name"
@@ -229,7 +225,7 @@
             />
             <NcButton v-else type="secondary" @click="formOeffnen('s' + dep.name)">+ Antrag</NcButton>
           </article>
-          <div class="pw-card-grid">
+          <div v-card-grid class="pw-card-grid">
             <article v-for="g in dep.gruppen" :key="g.id" class="pw-data-card" :class="{ 'pw-budget-kuenstlich': g.kuenstlich }">
               <div class="pw-data-card-header pw-budget-kopf">
                 <div class="pw-budget-kopf-titel">
@@ -253,10 +249,8 @@
                   </span>
                 </span>
               </div>
-              <!-- F128: Wie viel des Aufwands überhaupt beeinflussbar ist. Eine
-                   Orientierung, wo Suchen lohnt — keine Sperre: ein Antrag auf
-                   eine gebundene Position bleibt möglich und fordert dann eine
-                   Rechtsänderung. -->
+              <!-- F128: Die Einordnung nach Kostenart dient der Orientierung.
+                   Die rechtliche Zulässigkeit eines Antrags prüft die App nicht. -->
               <p v-if="steuerbarText(g)" class="pw-steuerbar">{{ steuerbarText(g) }}</p>
               <ul v-if="antraegeFuer(g.code).length" class="pw-budget-antraege">
                 <!-- F117: Ein Klick in den freien Bereich der Zeile macht den Antrag
@@ -289,8 +283,7 @@
                     <!-- Die Begründung ist formatierter Text; sie wird gerendert
                          wie eine Notiz, mit derselben Säuberung vor der Anzeige. -->
                     <span class="pw-antrag-begruendung" v-html="markdownZuHtml(a.begruendung)"></span>
-                    <!-- Was der Antrag an den Zielwerten ändert, steht auf der Karte:
-                         ohne das stand dort nur die Begründung (Befund vom 24.10.2026). -->
+                    <!-- Änderungen der Zielwerte stehen neben der Begründung. -->
                     <ul v-if="zielAenderungZeilen(a).length" class="pw-antrag-zielwerte">
                       <li v-for="(zeile, zi) in zielAenderungZeilen(a)" :key="zi">{{ zeile }}</li>
                     </ul>
@@ -307,7 +300,7 @@
                     <NcSelect v-if="sitzungsmodus" :model-value="verknuepfungOpt(a)" :options="verknuepfungsKandidaten(a)" input-label="Verknüpft mit" placeholder="nicht verknüpft" class="pw-antrag-verknuepfen" @click.stop @update:model-value="verknuepfungWaehlen(a.id, $event ? $event.value : 0)" />
                     <details class="pw-antrag-notizen" @click.stop @toggle="notizenToggle(a.id, $event)">
                       <summary>Notizen</summary>
-                      <NotizenListe v-if="offeneNotizen[a.id]" :basis-url="'budget/antraege/' + a.id" :notizen="a.aktionen || []" :aktuelle-uid="aktuelleUid" @geaendert="ladeAnsicht(false)" />
+                      <NotizenListe v-if="offeneNotizen[a.id]" :ref="'antragsNotizen-' + a.id" :basis-url="'budget/antraege/' + a.id" :notizen="a.aktionen || []" :aktuelle-uid="aktuelleUid" @geaendert="ladeAnsicht(false)" />
                     </details>
                     <!-- F125: Dokumente am Antrag, dieselbe Komponente wie am
                          Geschäft, am Vorstoss und an der Sitzung. -->
@@ -334,7 +327,7 @@
                     :model-value="!pgAusgenommen(p, g.code)"
                     type="switch"
                     @update:model-value="v => pgPauschalToggle(p, g.code, v)"
-                  >{{ pauschalKurz(p) }}<template v-if="pgAusgenommen(p, g.code)"> — ausgenommen</template></NcCheckboxRadioSwitch>
+                  >{{ pauschalKurz(p) }}<template v-if="pgAusgenommen(p, g.code)">, ausgenommen</template></NcCheckboxRadioSwitch>
                 </li>
               </ul>
               <BudgetAntragForm
@@ -369,6 +362,7 @@
           <h3 class="pw-budget-dep-titel">{{ dep.name }}</h3>
           <!-- F124: Notizen zum Departement, über alle seine Produktegruppen. -->
           <BudgetEbeneNotizen
+            ref="personalNotizen"
             ebene="budget_departement"
             :jahr="jahrOption ? jahrOption.value : ansicht.jahr.jahr"
             :schluessel="dep.name"
@@ -379,7 +373,7 @@
                «Globalbudgets». Sie trägt einen Aufwand in Franken; auf diesem
                Tab stehen Stellen, und zwei verschiedene Grössen nebeneinander
                sind keine Übersicht. -->
-          <div class="pw-card-grid">
+          <div v-card-grid class="pw-card-grid">
             <article v-for="g in dep.gruppen" v-show="!g.kuenstlich" :key="g.id" class="pw-data-card">
               <div class="pw-data-card-header pw-budget-kopf">
                 <div class="pw-budget-kopf-titel">
@@ -439,7 +433,7 @@
                     <NcSelect v-if="sitzungsmodus" :model-value="verknuepfungOpt(a)" :options="verknuepfungsKandidaten(a)" input-label="Verknüpft mit" placeholder="nicht verknüpft" class="pw-antrag-verknuepfen" @click.stop @update:model-value="verknuepfungWaehlen(a.id, $event ? $event.value : 0)" />
                     <details class="pw-antrag-notizen" @click.stop @toggle="notizenToggle(a.id, $event)">
                       <summary>Notizen</summary>
-                      <NotizenListe v-if="offeneNotizen[a.id]" :basis-url="'budget/antraege/' + a.id" :notizen="a.aktionen || []" :aktuelle-uid="aktuelleUid" @geaendert="ladeAnsicht(false)" />
+                      <NotizenListe v-if="offeneNotizen[a.id]" :ref="'antragsNotizen-' + a.id" :basis-url="'budget/antraege/' + a.id" :notizen="a.aktionen || []" :aktuelle-uid="aktuelleUid" @geaendert="ladeAnsicht(false)" />
                     </details>
                     <!-- F125: Dokumente am Antrag, dieselbe Komponente wie am
                          Geschäft, am Vorstoss und an der Sitzung. -->
@@ -467,9 +461,7 @@
                 @save="antragPersonal(g.code)"
                 @abbrechen="formSchliessen('p' + g.code)"
               />
-              <!-- Dieselbe Aktionszeile wie bei den Globalbudgets: «+ Antrag»
-                   als Hauptaktion, «Details» öffnet dasselbe Vollbild-Popup der
-                   Produktegruppe (Auftrag von Marc am 24.10.2026). -->
+              <!-- Die Produktegruppe hat in beiden Tabs dieselben Aktionen. -->
               <div v-if="!g.kuenstlich" class="pw-budget-card-aktionen">
                 <NcButton v-if="!formOffen['p' + g.code]" type="secondary" @click="formOeffnen('p' + g.code)">+ Antrag</NcButton>
                 <NcButton type="tertiary" class="pw-pg-detail-knopf" @click="pgDetailOeffnen(g.code)">
@@ -485,7 +477,7 @@
       <div v-show="aktiverTab === 'investition'" class="pw-budget-tabpanel pw-budget-investitionen">
         <div v-for="dep in investitionenNachDepartement" :key="dep.name" class="pw-budget-departement">
           <h3 class="pw-budget-dep-titel">{{ dep.name }}</h3>
-          <div class="pw-card-grid">
+          <div v-card-grid class="pw-card-grid">
             <article v-for="i in dep.projekte" :key="i.id" class="pw-data-card">
               <div class="pw-data-card-header">
                 <div>
@@ -494,13 +486,9 @@
                 </div>
                 <span class="pw-budget-betrag">{{ fr(i.bu) }}</span>
               </div>
-              <!-- Zwei verschiedene Zahlen, zwei verschiedene Namen: Die Summe
-                   der Jahre sagt, was das Vorhaben bis zum letzten Planjahr
-                   kostet; der bewilligte Kredit aus dem Anhang «Kontrolle der
-                   Investitionskredite» sagt, was das Parlament freigegeben hat.
-                   Beide hiessen «Gesamtkosten», hier und im Detail, und standen
-                   mit verschiedenen Zahlen da (Befund eines Fraktionsmitglieds
-                   vom 19.10.2026). -->
+              <!-- Die Summe der Jahre umfasst die angezeigte Zeitreihe. Der
+                   bewilligte Kredit stammt aus «Kontrolle der Investitionskredite»
+                   und wird getrennt ausgewiesen. -->
               <div class="pw-data-card-grid">
                 <div class="pw-data-pair"><span>Summe der Jahre</span><strong>{{ fr(summeDerJahre(i)) }}</strong></div>
                 <div class="pw-data-pair"><span>bereits getätigt</span><strong>{{ fr(i.bereitsGetaetigt) }}</strong></div>
@@ -589,7 +577,7 @@
                   <NcSelect v-if="sitzungsmodus" :model-value="verknuepfungOpt(a)" :options="verknuepfungsKandidaten(a)" input-label="Verknüpft mit" placeholder="nicht verknüpft" class="pw-antrag-verknuepfen" @click.stop @update:model-value="verknuepfungWaehlen(a.id, $event ? $event.value : 0)" />
                   <details class="pw-antrag-notizen" @click.stop @toggle="notizenToggle(a.id, $event)">
                     <summary>Notizen</summary>
-                    <NotizenListe v-if="offeneNotizen[a.id]" :basis-url="'budget/antraege/' + a.id" :notizen="a.aktionen || []" :aktuelle-uid="aktuelleUid" @geaendert="ladeAnsicht(false)" />
+                    <NotizenListe v-if="offeneNotizen[a.id]" :ref="'antragsNotizen-' + a.id" :basis-url="'budget/antraege/' + a.id" :notizen="a.aktionen || []" :aktuelle-uid="aktuelleUid" @geaendert="ladeAnsicht(false)" />
                   </details>
                   <!-- F125: Dokumente am Antrag, dieselbe Komponente wie am
                        Geschäft, am Vorstoss und an der Sitzung. -->
@@ -637,11 +625,10 @@
                Fraktion, das manuelle Feld und der Toggle bleiben ausgeblendet (F88). -->
           <p v-if="steuerfussAutomatik" class="pw-steuerfuss-auto">
             <template v-if="steuerfussAntragAuto">Automatisch gesenkt auf <strong>{{ steuerfussEffektiv }}%</strong> ({{ ansicht.jahr.steuerfuss - steuerfussEffektiv }} Prozentpunkte). Antrag der eigenen Fraktion: {{ steuerfussAntragAuto.antragsteller || 'eigene Fraktion' }}.</template>
-            <template v-else>Kein Überschuss — keine automatische Senkung, es gilt der Stadtratsantrag.</template>
+            <template v-else>Es erfolgt keine automatische Senkung. Es gilt der Stadtratsantrag.</template>
           </p>
-          <!-- Automatik aus: Steuerfuss von Hand setzen (Standard: Stadtratsantrag).
-               «Antrag stellen» ist ein Toggle, kein Knopf — der Antrag entsteht und
-               verschwindet mit ihm, Mehrfachklicks erzeugen keine Duplikate. -->
+          <!-- Bei ausgeschalteter Automatik legt «Antrag stellen» den manuellen
+               Steuerfuss-Antrag an oder entfernt ihn. -->
           <template v-else>
             <div class="pw-verteilung-ziel">
               <NcTextField :model-value="steuerfussManuell" :disabled="steuerfussLaeuft" type="number" label="Steuerfuss %" @update:model-value="steuerfussManuellSetzen" />
@@ -653,9 +640,8 @@
         </div>
       </div>
 
-      <!-- Tab: Anträge — alle Anträge der aktiven Phase zusammengefasst (nach
-           Departement wie im PDF), plus der PDF-Export. So sieht man alle Anträge
-           auf einen Blick, ohne das PDF zu erzeugen. -->
+      <!-- Die Anträge der aktiven Phase sind wie im PDF nach Departement
+           gruppiert. PDF- und Excel-Export verwenden dieselbe Auswahl. -->
       <div v-show="aktiverTab === 'antraege'" class="pw-budget-tabpanel">
         <div class="pw-antraege-kopf">
           <NcCheckboxRadioSwitch :model-value="pdfMitFremden" type="switch" @update:model-value="pdfMitFremden = $event">Mit unterstützten fremden Anträgen</NcCheckboxRadioSwitch>
@@ -737,7 +723,7 @@
       </div>
     </template>
 
-    <!-- Neu: vergangenes Budgetjahr importieren — geteiltes Modal-Muster (wie Vorstoss/Geschäft). -->
+    <!-- Import eines vergangenen Budgetjahres. -->
     <Teleport to="body">
       <div v-if="neuOffen" class="pw-modal-overlay" @click.self="neuOffen = false">
         <div class="pw-modal">
@@ -764,19 +750,19 @@
       </div>
     </Teleport>
 
-    <!-- Budget neu einlesen — destruktiv, darum doppelte Absicherung: Dialog plus
-         Verstanden-Checkbox; «Neu einlesen» ist gesperrt, bis die Checkbox gesetzt ist. -->
+    <!-- Das erneute Einlesen löscht Anträge, deren Notizen, Pauschalanträge und Entscheide. Der Dialog verlangt
+         deshalb eine ausdrückliche Bestätigung über das Kontrollkästchen. -->
     <Teleport to="body">
       <div v-if="reimportOffen" class="pw-modal-overlay" @click.self="reimportAbbrechen">
         <div class="pw-modal">
           <div class="pw-modal-kopf">
-            <h3>Budget {{ jahrOption ? jahrOption.value : '' }} neu einlesen — bist du ganz sicher?</h3>
+            <h3>Budget {{ jahrOption ? jahrOption.value : '' }} neu einlesen</h3>
             <button type="button" class="button pw-btn-schliessen" aria-label="Dialog schliessen" @click="reimportAbbrechen">✕</button>
           </div>
           <div class="pw-modal-body">
-            <p>Das Budget wird vollständig neu aus dem Budgetbuch eingelesen. Dabei werden <strong>alle bestehenden Anträge, Notizen, Pauschalanträge und Entscheide zu diesem Budget unwiederbringlich gelöscht.</strong></p>
+            <p>Das Budget wird vollständig neu aus dem Budgetbuch eingelesen. Dabei werden <strong>alle Anträge des Budgetjahres mitsamt ihren Notizen und Notizfassungen sowie alle Pauschalanträge und Entscheide unwiederbringlich gelöscht.</strong></p>
             <NcCheckboxRadioSwitch :model-value="reimportVerstanden" type="checkbox" @update:model-value="v => reimportVerstanden = v">
-              Ich verstehe, dass alle bestehenden Anträge, Notizen, usw. zu diesem Budget dabei unwiederbringlich gelöscht werden
+              Ich bestätige die unwiederbringliche Löschung dieser Anträge mitsamt Notizen und Notizfassungen sowie der Pauschalanträge und Entscheide.
             </NcCheckboxRadioSwitch>
           </div>
           <div class="pw-modal-aktionen">
@@ -825,7 +811,6 @@ import NcTextField from '@nextcloud/vue/components/NcTextField'
 import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwitch'
 import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent'
-import PwMultiSelect from './PwMultiSelect.vue'
 import BudgetAntragForm from './BudgetAntragForm.vue'
 import BudgetPauschalForm from './BudgetPauschalForm.vue'
 import BudgetPgDetail from './BudgetPgDetail.vue'
@@ -841,10 +826,12 @@ import PwLoeschen from './PwLoeschen.vue'
 import BudgetGrafik from './BudgetGrafik.vue'
 import { subscribeRealtime } from '../realtime'
 import { frankenFormat, vollerName, gleicheZielvorgabe, markdownZuHtml } from '../utils'
+import cardGrid from './card-grid'
 
 export default {
   name: 'Budgetliste',
-  components: { NcButton, NcSelect, NcTextField, NcCheckboxRadioSwitch, NcLoadingIcon, NcEmptyContent, PwMultiSelect, BudgetAntragForm, BudgetPauschalForm, BudgetPgDetail, BudgetInvDetail, BudgetGrafik, FilterPanel, NotizenListe, BudgetEbeneNotizen, GeschaeftDokumente, BudgetAntraegeErfassen, BudgetAntraegeUebernahme, PwLoeschen },
+  directives: { cardGrid },
+  components: { NcButton, NcSelect, NcTextField, NcCheckboxRadioSwitch, NcLoadingIcon, NcEmptyContent, BudgetAntragForm, BudgetPauschalForm, BudgetPgDetail, BudgetInvDetail, BudgetGrafik, FilterPanel, NotizenListe, BudgetEbeneNotizen, GeschaeftDokumente, BudgetAntraegeErfassen, BudgetAntraegeUebernahme, PwLoeschen },
   props: {
     kommissionen: { type: Array, default: () => [] },
     mitglieder: { type: Array, default: () => [] },
@@ -863,7 +850,7 @@ export default {
       // Formularstand. Es ist immer höchstens einer offen.
       bearbeiteterAntrag: null,
       bearbeitung: {},
-      // F123: Was die Kreise der Grafik messen — Franken oder Stellen.
+      // F123: Masseinheit der Grafik, Franken oder Stellen.
       grafikMasseinheit: 'franken',
       // Alle Benutzer dieser Nextcloud, für die Antragsteller-Auswahl.
       benutzer: [],
@@ -876,11 +863,11 @@ export default {
       // stehen zugeklappt. Auf hohem Schirm steht beides offen wie bisher.
       summenOffen: true,
       pauschalOffen: true,
-      // F126: der zuletzt gewählte Antragsteller bleibt für den nächsten Antrag
-      // gesetzt — bei fünfzig Anträgen ist er fünfzig Mal derselbe.
+      // F126: Der zuletzt gewählte Antragsteller ist beim nächsten Antrag vorbelegt.
       letzterAntragsteller: '',
       letzteScrollPosition: 0,
       jahre: [],
+      ladeNummer: 0,
       jahrOption: null,
       departementOption: null,
       produktegruppeOption: null,
@@ -917,8 +904,7 @@ export default {
       // Anträge erzeugen. steuerfussTimer entprellt das Feld-Eintippen.
       steuerfussLaeuft: false,
       steuerfussTimer: null,
-      // Scrollposition je Tab — nur im RAM (kein Cookie/Storage): beim Tabwechsel
-      // gemerkt, bei Rückkehr wiederhergestellt, damit man nicht neu suchen muss.
+      // Die Scrollposition je Tab bleibt bis zum Verlassen der Ansicht im Speicher.
       scrollProTab: {},
       // Code der Produktegruppe, deren Vollbild-Detail (F110) offen ist; null = zu.
       pgDetailCode: null,
@@ -1042,8 +1028,7 @@ export default {
     investitionenMitBetrag() {
       return (this.ansicht ? this.ansicht.investitionen : []).filter(i => Number(i.bu) !== 0).length
     },
-    // Ein Projekt, das erst in einem Planjahr beginnt, führt im Budgetjahr null.
-    // Über solche wird jetzt nicht entschieden, deshalb lassen sie sich ausblenden.
+    // Der Filter kann Vorhaben ohne Betrag im Budgetjahr ausblenden.
     investitionenNachDepartement() {
       const alle = this.ansicht ? this.ansicht.investitionen : []
       const pg = this.gewaehlteProduktegruppe
@@ -1093,7 +1078,7 @@ export default {
       if (gesamt <= 0) { return '' }
       const anteil = Math.round(beeinflussbar / gesamt * 100)
       const intern = neutral ? `, ${this.fr(neutral)} intern verrechnet` : ''
-      return `Beeinflussbar ${this.fr(beeinflussbar)} von ${this.fr(gesamt)} (${anteil}%)${intern}`
+      return `Nach Kostenart beeinflussbar: ${this.fr(beeinflussbar)} von ${this.fr(gesamt)} (${anteil}%)${intern}`
     },
     /**
      * Alle Positionen, auf die ein Antrag zielen kann (F126/F127): jede
@@ -1193,9 +1178,7 @@ export default {
     steuerfussAntragAuto() {
       return (this.ansicht ? this.ansicht.antraege : []).find(a => a.bereich === 'steuerfuss' && a.quelle === 'pauschal') || null
     },
-    // F88: der Automatik-Schalter kommt vom Server (pro Jahr gespeichert), nicht mehr
-    // aus einem flüchtigen Kennzeichen im Browser — so überlebt der Zustand das
-    // Neuladen.
+    // F88: Der Server speichert die Steuerfuss-Automatik je Budgetjahr.
     steuerfussAutomatik() { return !!(this.ansicht && this.ansicht.jahr && this.ansicht.jahr.steuerfussAutomatik) },
     // «Antrag stellen»-Toggle: an, sobald ein manueller Steuerfussantrag existiert.
     steuerfussAntragStellenAn() { return this.steuerfussAntrag !== null },
@@ -1248,7 +1231,9 @@ export default {
     this.flacherSchirmBeobachten()
   },
   beforeUnmount() {
+    this.ladeNummer++
     if (this.unsubRealtime) { this.unsubRealtime() }
+    if (this.ladeTimer) { clearTimeout(this.ladeTimer) }
     if (this.steuerfussTimer) { clearTimeout(this.steuerfussTimer) }
     if (this.flachListe) { this.flachListe.removeEventListener('change', this.flacherSchirmGewechselt) }
     if (typeof window !== 'undefined') { window.removeEventListener('scroll', this.scrollBeobachten, true) }
@@ -1275,9 +1260,8 @@ export default {
       const v = Number(n) || 0
       return v > 0 ? 'pw-diff-plus' : (v < 0 ? 'pw-diff-minus' : '')
     },
-    // F116: die Werte im Kopf einer Karte. Ändern unsere Anträge den Wert, stehen
-    // zwei Zeilen da — oben der Stadtrat, darunter die Fraktion —, sonst nur der
-    // eine Wert ohne Beschriftung. Jede Zeile trägt ihr Vorjahr für die Differenz.
+    // F116: Geänderte Werte erscheinen getrennt für Stadtrat und Fraktion.
+    // Ohne Änderung genügt eine Zeile; jede Differenz verwendet das Vorjahr.
     kopfwerte(soll, sollFraktion, vorjahr) {
       const stadtrat = Number(soll) || 0
       const fraktion = sollFraktion === undefined || sollFraktion === null ? stadtrat : Number(sollFraktion)
@@ -1299,17 +1283,9 @@ export default {
     entscheidLabel(e) {
       return { angenommen: 'angenommen', abgelehnt: 'abgelehnt' }[e] || 'offen'
     },
-    // Zusatzgrösse eines Antrags fürs Anträge-Tab (neben dem CHF-Betrag): Stellen
-    // oder Steuerprozentpunkte. Zahl und Einheit getrennt, damit sie im Grid je auf
-    // ihrer eigenen Kante fluchten (Zahl rechts, Einheit links). Wert für die Farbe.
     /**
-     * Die geänderten Zielwerte eines Antrags als lesbare Zeilen: je Änderung die
-     * Messgrösse, der heutige Soll und der beantragte. Der heutige Soll steht
-     * nicht am Antrag, sondern an der Zielvorgabe der Produktegruppe.
-     *
-     * Befund von Marc am 24.10.2026: Ein Antrag, der nur Zielwerte ändert, zeigte
-     * auf der Karte und in der Antragsliste nur die Begründung — wer ihn stellt,
-     * sah nicht, worüber er abstimmen lässt.
+     * F109: Zeigt je Änderung die Messgrösse, ihren aktuellen Sollwert aus
+     * der Produktegruppe und den beantragten Wert.
      */
     zielAenderungZeilen(a) {
       const aenderungen = (a && a.zielAenderungen) || []
@@ -1389,14 +1365,14 @@ export default {
         const { data } = await axios.get(generateUrl('/apps/parlwin/budget/jahre'))
         this.jahre = Array.isArray(data) ? data : []
         if (this.jahre.length) {
-          this.jahrOption = { value: this.jahre[0].jahr, label: String(this.jahre[0].jahr) }
-          await this.ladeAnsicht()
+          await this.jahrGewechselt({ value: this.jahre[0].jahr, label: String(this.jahre[0].jahr) })
         }
       } catch (f) {
-        this.meldeFehler('Budgetjahre laden fehlgeschlagen', f)
+        this.meldeFehler('Die Budgetjahre konnten nicht geladen werden', f)
       }
     },
     async ladeAnsicht(zeigeLaden = true) {
+      const nummer = ++this.ladeNummer
       if (!this.jahrOption) { return }
       if (zeigeLaden) { this.laden = true }
       try {
@@ -1407,17 +1383,19 @@ export default {
         if (this.minProzent !== '') { params.minProzent = this.minProzent }
         if (this.minAbsolut !== '') { params.minAbsolut = this.minAbsolut }
         const { data } = await axios.get(generateUrl('/apps/parlwin/budget/' + this.jahrOption.value), { params })
+        if (nummer !== this.ladeNummer) return
         this.ansicht = data
         this.initEingaben()
       } catch (f) {
-        this.meldeFehler('Budgetansicht laden fehlgeschlagen', f)
+        if (nummer !== this.ladeNummer) return
+        this.meldeFehler('Das Budget konnte nicht geladen werden', f)
         this.ansicht = null
       } finally {
-        if (zeigeLaden) { this.laden = false }
+        if (nummer === this.ladeNummer) { this.laden = false }
       }
     },
-    // Leeres Antragsformular (F94/F95/F97/F98): Herkunft «eigen», Antragsteller
-    // vorbelegt mit dem aktuellen Nutzer, Richtung «Reduktion».
+    // F94/F95/F97/F98: Vorbelegt sind «eigen», «Reduktion» und die eigene
+    // Fraktion oder ersatzweise der angemeldete Benutzer als Antragsteller.
     leererAntrag(zusatz = {}) {
       return {
         betrag: '', prozent: '', mehrausgabe: false,
@@ -1429,22 +1407,14 @@ export default {
         ...zusatz,
       }
     },
-    /**
-     * Legt für jede Position einen leeren Formularstand bereit — aber NUR, wo
-     * noch keiner steht.
-     *
-     * Die Ansicht lädt im Hintergrund neu: nach jedem gespeicherten Antrag, auf
-     * eine Echtzeit-Meldung hin, nach einem Filter- oder Phasenwechsel. Wurden
-     * die Stände dabei ersetzt, verlor der Benutzer mitten im Tippen alles
-     * Eingegebene, ohne jede Meldung — das Feld stand plötzlich wieder leer da.
-     */
-    /** Verwirft alle Formularstände — nach dem Speichern, wo nichts mehr offen ist. */
+    /** Verwirft die einfachen Antragsformulare nach erfolgreichem Speichern. */
     eingabenLeeren() {
       this.neu = {}
       this.neuPersonal = {}
       this.neuInv = {}
       this.initEingaben()
     },
+    // Vorhandene Entwürfe bleiben beim Nachladen erhalten; nur fehlende werden angelegt.
     initEingaben() {
       const neu = { ...this.neu }
       const neuPersonal = { ...this.neuPersonal }
@@ -1491,9 +1461,8 @@ export default {
       this.pauschalOffen = !flach
       if (!flach && typeof document !== 'undefined') { document.body.classList.remove('pw-kopf-weg') }
     },
-    // Die Kopfleiste von Nextcloud weicht beim Blättern nach unten und kommt
-    // beim Blättern nach oben zurück — auf flachem Schirm sind ihre 56 Pixel
-    // ein Zehntel der Bildhöhe.
+    // Bei geringer Bildschirmhöhe blendet Scrollen nach unten die Kopfleiste
+    // aus; Scrollen nach oben blendet sie wieder ein.
     scrollBeobachten(ereignis) {
       if (typeof document === 'undefined') { return }
       if (!(this.flachListe && this.flachListe.matches)) { return }
@@ -1503,10 +1472,8 @@ export default {
       document.body.classList.toggle('pw-kopf-weg', runter)
       this.letzteScrollPosition = oben
     },
-    // Alle Benutzer dieser Nextcloud, für die Antragsteller-Auswahl. Wer der
-    // Fraktion angehört, ohne im Parlament zu sitzen, steht in keiner
-    // Mitgliederliste und konnte sich nicht als Antragsteller wählen (Befund
-    // gemessen am 24.10.2026).
+    // Ergänzt die Antragstellerauswahl um bis zu 100 Nextcloud-Benutzer,
+    // auch solche ohne Parlamentsmandat.
     async ladeBenutzer() {
       try {
         const { data } = await axios.get(generateUrl('/apps/parlwin/sitzungstypen/nc/users'), { params: { limit: 100 } })
@@ -1531,9 +1498,7 @@ export default {
     // die Benutzer dieser Nextcloud, die in keiner Mitgliederliste stehen.
     antragstellerOptionen(herkunft) {
       const aktive = (this.mitglieder || []).filter(m => m && m.aktiv !== false && m.name)
-      // `name` ist im Datenmodell der Nachname, der Vorname steht daneben
-      // (ScraperService). Ohne `vollerName` stand auf jedem Antrag «Wäckerlin»
-      // (Befund von Marc am 24.10.2026).
+      // `name` enthält den Nachnamen; vollerName ergänzt den Vornamen.
       const alsOption = m => ({ value: vollerName(m), label: vollerName(m) })
       const fraktionen = (this.fraktionen || [])
         .filter(f => f && f.aktiv !== false && f.name)
@@ -1567,6 +1532,10 @@ export default {
     },
     // Notizen erst mounten, wenn der Nutzer sie aufklappt (Performance).
     notizenToggle(id, event) {
+      if (!event?.target?.open && !this.darfNotizenVerlassen([this.$refs['antragsNotizen-' + id]])) {
+        if (event?.target) event.target.open = true
+        return
+      }
       this.offeneNotizen = { ...this.offeneNotizen, [id]: !!(event && event.target && event.target.open) }
     },
     /**
@@ -1590,7 +1559,7 @@ export default {
       if (gesamt <= 0) { return '' }
       const anteil = Math.round((s.beeinflussbar || 0) / gesamt * 100)
       const neutral = s.neutral ? `, ${this.fr(s.neutral)} intern verrechnet` : ''
-      return `Beeinflussbar ${this.fr(s.beeinflussbar || 0)} von ${this.fr(gesamt)} (${anteil}%)${neutral}`
+      return `Nach Kostenart beeinflussbar: ${this.fr(s.beeinflussbar || 0)} von ${this.fr(gesamt)} (${anteil}%)${neutral}`
     },
     // F125: die Dokumente eines Antrags werden erst beim Aufklappen geladen,
     // wie seine Notizen.
@@ -1602,8 +1571,14 @@ export default {
       this.ladeTimer = setTimeout(() => this.ladeAnsicht(false), 350)
     },
     jahrGewechselt(opt) {
+      if (!this.darfNotizenVerlassen()) return
       this.jahrOption = opt
-      this.ladeAnsicht()
+      return this.ladeAnsicht()
+    },
+    darfNotizenVerlassen(notizen = Object.values(this.$refs).flat()) {
+      if (!notizen.flat().some(n => n?.hatUngespeicherteAenderungen?.())) return true
+      // eslint-disable-next-line no-alert
+      return window.confirm('Die Notiz ist noch nicht gespeichert. Änderungen verwerfen?')
     },
     kommissionGewechselt(opt) {
       this.kommissionOption = opt
@@ -1729,9 +1704,13 @@ export default {
     // Server im Feld «fehler» nennt (F139). Ohne diese Meldung blieb das
     // Formular offen und es geschah nichts, ohne jede Erklärung.
     meldeFehler(was, f) {
-      const daten = (f && f.response && f.response.data) || {}
-      const grund = daten.fehler || daten.message || (f && f.message) || ''
+      const grund = this.fehlerGrund(f)
       showError(was + (grund ? ': ' + grund : ''))
+    },
+    /** Der Grund einer abgelehnten Anfrage, wie ihn der Server oder der Client nennt. */
+    fehlerGrund(f) {
+      const daten = (f && f.response && f.response.data) || {}
+      return daten.fehler || daten.message || (f && f.message) || ''
     },
     /**
      * F126/F127: mehrere Anträge nacheinander anlegen — aus der
@@ -1739,32 +1718,88 @@ export default {
      * ihren Bereich und ihr Ziel schon in der Auswahl, sodass hier nur noch
      * Betrag, Begründung und die gemeinsamen Felder dazukommen. Die Ansicht
      * wird einmal am Ende neu geladen, nicht nach jedem Antrag.
+     *
+     * Jahr, Phase und Positionen gelten vom Aufruf an: Wechselt der Benutzer
+     * während der ersten Anfrage das Jahr, den Filter oder die Phase, bleiben
+     * alle übergebenen Anträge an ihr Jahr, ihre Position und ihre Phase gebunden.
+     * Die neu gewählte Ansicht bleibt.
+     *
+     * Das Ergebnis je Antrag, in der Reihenfolge der übergebenen Anträge, geht
+     * an `rueckmeldung` und als Rückgabewert zurück:
+     * - `{ ok: true }` nach dem bestätigten Speichern,
+     * - `{ ok: false, grund }`, wenn der Server den Antrag abgelehnt hat (Antwort
+     *   mit Status unter 500) oder die Position fehlt,
+     * - `{ ok: false, unbekannt: true, grund }`, wenn keine Antwort kam oder der
+     *   Server mit Status ab 500 antwortete: Er kann den Antrag gespeichert haben.
+     * Erst danach räumt die Erfassungstabelle oder die Übernahme ihre Zeilen auf.
      */
-    async antraegeAnlegen(antraege) {
-      if (!Array.isArray(antraege) || antraege.length === 0) { return }
-      for (const a of antraege) {
-        const pos = this.positionOptionen.find(o => o.value === a.position)
-        if (!pos) { continue }
-        const daten = {
-          bereich: pos.bereich,
-          zielTyp: pos.zielTyp,
-          zielRef: pos.zielRef,
-          betragDelta: a.betragDelta,
-          herkunft: a.herkunft || 'eigene',
-          antragsteller: a.antragsteller || this.letzterAntragsteller,
-          unterstuetzer: a.unterstuetzer || [],
-          haltung: (a.herkunft === 'fremde') ? 'offen' : 'einreichen',
-          begruendung: a.begruendung || '',
-          phase: this.aktivePhase,
+    async antraegeAnlegen(antraege, rueckmeldung) {
+      if (!Array.isArray(antraege) || antraege.length === 0) { return [] }
+      let jahr, positionen, phase, standardAntragsteller
+      try {
+        jahr = this.jahrOption.value
+        positionen = this.positionOptionen
+        phase = this.aktivePhase
+        standardAntragsteller = this.letzterAntragsteller
+      } catch {
+        // Ohne geladenes Budgetjahr wurde nichts gesendet. Die Aufrufer erhalten
+        // trotzdem ein Ergebnis je Zeile, damit ihre Sperre während des Sendens endet.
+        const nichtGesendet = antraege.map(() => ({ ok: false, grund: 'Das Budgetjahr ist nicht geladen. Es wurde nichts gesendet.' }))
+        if (typeof rueckmeldung === 'function') { rueckmeldung(nichtGesendet) }
+        return nichtGesendet
+      }
+      const auftraege = antraege.map(a => {
+        const pos = positionen.find(o => o.value === a.position)
+        if (!pos) { return { a, pos: null } }
+        return {
+          a,
+          pos,
+          daten: {
+            bereich: pos.bereich,
+            zielTyp: pos.zielTyp,
+            zielRef: pos.zielRef,
+            betragDelta: a.betragDelta,
+            herkunft: a.herkunft || 'eigene',
+            antragsteller: a.antragsteller || standardAntragsteller,
+            unterstuetzer: a.unterstuetzer || [],
+            haltung: (a.herkunft === 'fremde') ? 'offen' : 'einreichen',
+            begruendung: a.begruendung || '',
+            phase,
+          },
+        }
+      })
+      const url = generateUrl('/apps/parlwin/budget/' + jahr + '/antraege')
+      const ergebnisse = []
+      for (const { a, pos, daten } of auftraege) {
+        if (!pos) {
+          ergebnisse.push({ ok: false, grund: 'Die Position gibt es in diesem Budgetjahr nicht.' })
+          continue
         }
         try {
-          await axios.post(generateUrl('/apps/parlwin/budget/' + this.jahrOption.value + '/antraege'), daten)
+          await axios.post(url, daten)
           if (daten.antragsteller) { this.letzterAntragsteller = daten.antragsteller }
+          ergebnisse.push({ ok: true })
         } catch (f) {
+          // Eine Antwort unter Status 500 ist eine Ablehnung. Ohne Antwort und bei
+          // einem Serverfehler (ab Status 500) ist das Ergebnis unbekannt: Der
+          // Server kann den Antrag gespeichert haben, bevor etwas danach scheiterte.
+          if (f && f.response && f.response.status < 500) {
+            ergebnisse.push({ ok: false, grund: this.fehlerGrund(f) || 'Der Server hat den Antrag mit Status ' + f.response.status + ' abgelehnt.' })
+          } else {
+            // Auch eine abgebrochene Anfrage (ERR_CANCELED) ohne Antwort bleibt
+            // unbekannt: Der Abbruch kann nach dem Senden oder nach dem Speichern
+            // des Servers kommen.
+            ergebnisse.push({ ok: false, unbekannt: true, grund: 'Ergebnis unbekannt: Der Server hat den Antrag möglicherweise gespeichert. Unter «Anträge» prüfen, bevor die Zeile noch einmal gesendet wird.' })
+          }
           this.meldeFehler('Antrag anlegen fehlgeschlagen (' + (pos.label || a.position) + ')', f)
         }
       }
-      await this.ladeAnsicht(false)
+      try {
+        await this.ladeAnsicht(false)
+      } finally {
+        if (typeof rueckmeldung === 'function') { rueckmeldung(ergebnisse) }
+      }
+      return ergebnisse
     },
     async antragSenden(daten) {
       try {
@@ -1777,7 +1812,7 @@ export default {
         this.eingabenLeeren()
         await this.ladeAnsicht(false)
       } catch (f) {
-        this.meldeFehler('Antrag speichern fehlgeschlagen', f)
+        this.meldeFehler('Der Antrag konnte nicht gespeichert werden', f)
       }
     },
     async antragLoeschen(id) {
@@ -1785,7 +1820,7 @@ export default {
         await axios.delete(generateUrl('/apps/parlwin/budget/antraege/' + id))
         await this.ladeAnsicht(false)
       } catch (f) {
-        this.meldeFehler('Antrag löschen fehlgeschlagen', f)
+        this.meldeFehler('Der Antrag konnte nicht gelöscht werden', f)
       }
     },
     // F117: einen bestehenden Antrag bearbeiten. Der Klick auf die Zeile öffnet
@@ -1805,6 +1840,7 @@ export default {
       if (event && event.target && event.target.closest(
         'button, input, select, textarea, a, summary, label, .pw-antrag-toggle, .pw-antrag-loeschen, .pw-antrag-verknuepfen, .pw-antrag-notizen, .pw-entscheid-knoepfe'
       )) { return }
+      if (!this.darfNotizenVerlassen([this.$refs['antragsNotizen-' + a.id]])) return
       this.bearbeitung = { ...this.bearbeitung, [a.id]: this.antragAlsForm(a) }
       this.bearbeiteterAntrag = a.id
     },
@@ -1846,7 +1882,7 @@ export default {
         this.antragSchliessen()
         await this.ladeAnsicht(false)
       } catch (f) {
-        this.meldeFehler('Antrag ändern fehlgeschlagen', f)
+        this.meldeFehler('Der Antrag konnte nicht geändert werden', f)
       }
     },
     // F100: einen Pauschalantrag anlegen, ändern, löschen. Jeder trägt seinen
@@ -1856,7 +1892,7 @@ export default {
         await axios.post(generateUrl('/apps/parlwin/budget/' + this.jahrOption.value + '/pauschal'), {})
         await this.ladeAnsicht(false)
       } catch (f) {
-        this.meldeFehler('Pauschalantrag anlegen fehlgeschlagen', f)
+        this.meldeFehler('Der Pauschalantrag konnte nicht angelegt werden', f)
       }
     },
     async pauschalAendern(id, felder) {
@@ -1864,7 +1900,7 @@ export default {
         await axios.put(generateUrl('/apps/parlwin/budget/pauschal/' + id), felder)
         await this.ladeAnsicht(false)
       } catch (f) {
-        this.meldeFehler('Pauschalantrag ändern fehlgeschlagen', f)
+        this.meldeFehler('Der Pauschalantrag konnte nicht geändert werden', f)
       }
     },
     async pauschalLoeschen(id) {
@@ -1872,7 +1908,7 @@ export default {
         await axios.delete(generateUrl('/apps/parlwin/budget/pauschal/' + id))
         await this.ladeAnsicht(false)
       } catch (f) {
-        this.meldeFehler('Pauschalantrag löschen fehlgeschlagen', f)
+        this.meldeFehler('Der Pauschalantrag konnte nicht gelöscht werden', f)
       }
     },
     // F101: kurze Beschriftung eines Pauschalantrags für den Ausnahme-Toggle an der PG.
@@ -1899,7 +1935,7 @@ export default {
         await axios.put(generateUrl('/apps/parlwin/budget/antraege/' + id + '/entscheid'), { status })
         await this.ladeAnsicht(false)
       } catch (f) {
-        this.meldeFehler('Entscheid setzen fehlgeschlagen', f)
+        this.meldeFehler('Der Entscheid konnte nicht gespeichert werden', f)
       }
     },
     // Haltung als einfacher Toggle (statt Dropdown): eigene «Antrag stellen»
@@ -1924,7 +1960,7 @@ export default {
         await axios.put(generateUrl('/apps/parlwin/budget/antraege/' + id), { haltung })
         await this.ladeAnsicht(false)
       } catch (f) {
-        this.meldeFehler('Haltung ändern fehlgeschlagen', f)
+        this.meldeFehler('Die Haltung konnte nicht geändert werden', f)
       }
     },
     // Mögliche Verknüpfungen eines Sitzungsantrags: Vorbereitungsanträge auf
@@ -1945,7 +1981,7 @@ export default {
         await axios.put(generateUrl('/apps/parlwin/budget/antraege/' + antragId + '/verknuepfung'), { zielId: zielId || 0 })
         await this.ladeAnsicht(false)
       } catch (f) {
-        this.meldeFehler('Verknüpfung setzen fehlgeschlagen', f)
+        this.meldeFehler('Die Verknüpfung konnte nicht gespeichert werden', f)
       }
     },
     // F88: die Automatik pro Jahr am Server umschalten (überlebt einen Reload). Ein
@@ -1959,7 +1995,7 @@ export default {
         await axios.put(generateUrl('/apps/parlwin/budget/' + this.jahrOption.value + '/steuerfuss-automatik'), { an: !!ein })
         await this.ladeAnsicht(false)
       } catch (f) {
-        this.meldeFehler('Steuerfuss-Automatik umschalten fehlgeschlagen', f)
+        this.meldeFehler('Die Steuerfuss-Automatik konnte nicht umgeschaltet werden', f)
       } finally {
         this.steuerfussLaeuft = false
       }
@@ -1986,7 +2022,7 @@ export default {
         await axios.delete(generateUrl('/apps/parlwin/budget/antraege/' + this.steuerfussAntrag.id))
         await this.ladeAnsicht(false)
       } catch (f) {
-        this.meldeFehler('Steuerfuss-Antrag löschen fehlgeschlagen', f)
+        this.meldeFehler('Der Steuerfuss-Antrag konnte nicht gelöscht werden', f)
       } finally {
         this.steuerfussLaeuft = false
       }
@@ -2010,7 +2046,7 @@ export default {
         }
         await this.ladeAnsicht(false)
       } catch (f) {
-        this.meldeFehler('Steuerfuss-Antrag fehlgeschlagen', f)
+        this.meldeFehler('Der Steuerfuss-Antrag konnte nicht gespeichert werden', f)
       } finally {
         this.steuerfussLaeuft = false
       }
@@ -2037,6 +2073,7 @@ export default {
     // Tab umschalten, Position des neuen Tabs wiederherstellen (Standard oben).
     tabWechseln(key) {
       if (key === this.aktiverTab) { return }
+      if (!this.darfNotizenVerlassen([this.$refs.tabNotizen])) return
       const container = this.scrollContainer()
       if (container) { this.scrollProTab[this.aktiverTab] = container.scrollTop }
       this.aktiverTab = key
@@ -2086,7 +2123,7 @@ export default {
         const { data } = await axios.post(this.excelUrl(this.exportParameter()), {})
         showSuccess('Gespeichert: ' + (data?.pfad || 'Fraktion/50_Budget/' + this.jahrOption.value))
       } catch (f) {
-        this.meldeFehler('Excel speichern fehlgeschlagen', f)
+        this.meldeFehler('Die Excel-Datei konnte nicht gespeichert werden', f)
       } finally {
         this.excelLaeuft = false
       }
@@ -2108,7 +2145,7 @@ export default {
           this.neuJahrOption = { value: this.importierbareJahre[0], label: String(this.importierbareJahre[0]) }
         }
       } catch (f) {
-        this.meldeFehler('Verfügbare Jahre laden fehlgeschlagen', f)
+        this.meldeFehler('Die verfügbaren Budgetjahre konnten nicht geladen werden', f)
         this.importierbareJahre = []
       }
       this.neuOffen = true
@@ -2121,10 +2158,9 @@ export default {
         await axios.post(generateUrl('/apps/parlwin/budget/' + jahr + '/import'), { mitNovemberbrief: this.neuMitNovemberbrief })
         const { data } = await axios.get(generateUrl('/apps/parlwin/budget/jahre'))
         this.jahre = Array.isArray(data) ? data : []
-        this.jahrOption = { value: jahr, label: String(jahr) }
-        await this.ladeAnsicht()
+        await this.jahrGewechselt({ value: jahr, label: String(jahr) })
       } catch (f) {
-        this.meldeFehler('Budgetjahr importieren fehlgeschlagen', f)
+        this.meldeFehler('Das Budgetjahr konnte nicht importiert werden', f)
       }
     },
     async novemberbriefEinlesen() {
@@ -2132,7 +2168,7 @@ export default {
         await axios.post(generateUrl('/apps/parlwin/budget/' + this.jahrOption.value + '/novemberbrief'), {})
         await this.ladeAnsicht(false)
       } catch (f) {
-        this.meldeFehler('Novemberbrief einlesen fehlgeschlagen', f)
+        this.meldeFehler('Der Novemberbrief konnte nicht eingelesen werden', f)
       }
     },
     // Sitzungsanträge (F90) live aus dem Drehbuch der Budgetsitzung einlesen: das
@@ -2148,14 +2184,14 @@ export default {
         const neu = (data && data.sitzungsantraegeNeu) || 0
         const gefunden = (data && data.sitzungsantraegeGefunden) || 0
         if (gefunden === 0) {
-          showError('Kein Drehbuch zur Budgetsitzung gefunden')
+          showError('Keine Sitzungsanträge gefunden. Prüfe das Drehbuch der Budgetsitzung.')
         } else if (neu === 0) {
-          showSuccess('Sitzungsanträge sind aktuell — keine neuen Anträge')
+          showSuccess('Die Sitzungsanträge sind aktuell. Es gibt keine neuen Anträge.')
         } else {
           showSuccess(neu + ' neue Sitzungsanträge eingelesen')
         }
       } catch (f) {
-        this.meldeFehler('Sitzungsanträge einlesen fehlgeschlagen', f)
+        this.meldeFehler('Die Sitzungsanträge konnten nicht eingelesen werden', f)
       } finally {
         this.sitzungsantraegeLaeuft = false
       }
@@ -2182,7 +2218,7 @@ export default {
         await this.ladeAnsicht(false)
         showSuccess('Budget ' + jahr + ' neu eingelesen')
       } catch (f) {
-        this.meldeFehler('Budget neu einlesen fehlgeschlagen', f)
+        this.meldeFehler('Das Budget konnte nicht neu eingelesen werden', f)
       } finally {
         this.reimportLaeuft = false
       }
@@ -2194,10 +2230,7 @@ export default {
 <style scoped lang="scss">
 /* Nur budget-eigene Elemente (Summenzeile, Tabs, Antragszeilen). View-Rahmen,
    Header, Filter, Karten und Modal stammen aus dem gemeinsamen Stylesheet. */
-/* Übersicht und Tabs bilden EINEN Sticky-Block am oberen Rand des scrollenden
-   App-Inhalts. Ein einziger Sticky-Container (statt zwei konkurrierende Stickies
-   auf top: 0, die sich überlagern) hält beide zusammen: die Übersicht oben, die
-   Tabs unten an ihr — ohne Magic-Number für die Höhe der Übersicht. */
+/* Übersicht und Tabs haften gemeinsam am oberen Rand des App-Inhalts. */
 .pw-budget-sticky {
   position: sticky;
   top: 0;
@@ -2235,12 +2268,8 @@ export default {
   .pw-budget-vergleich .pw-vergleich-zeile { text-align: start; font-size: 0.95rem; padding-block-end: 0.2rem; border-block-end: 1px solid var(--color-border); }
   .pw-budget-vergleich td { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; padding-block: 0.1rem; }
   .pw-budget-vergleich td::before { content: attr(data-label); font-weight: 400; text-transform: uppercase; font-size: 0.72rem; letter-spacing: 0.03em; color: var(--color-text-maxcontrast); }
-  /* Am Telefon wird die Übersicht so hoch wie der ganze Bildschirm, weil sie in
-     je einen Block pro Budget umbricht. Als haftender Block lag sie dann über
-     allem darunter und fing dessen Klicks ab — gemessen am 19.10.2026, als der
-     Klick auf den Umschalter der Grafik bei «Stadtratsbudget» landete. Sie
-     scrollt deshalb mit; haften bleibt, was man beim Scrollen braucht: die
-     Tab-Leiste. */
+  /* Auf schmalen Bildschirmen scrollt die hohe Übersicht mit. Nur die Tabs
+     haften weiter, damit die Übersicht keine Bedienelemente verdeckt. */
   .pw-budget-sticky { position: static; }
   .pw-budget-tabs { position: sticky; top: 0; z-index: 5; }
   /* Wo keine Differenz steht, steht auch keine Beschriftung: Unter «Differenz»
@@ -2305,25 +2334,21 @@ export default {
   cursor: pointer;
 }
 .pw-grafik-mass button:hover { background: var(--color-background-hover); }
-/* Mit Nachdruck: Nextcloud legt auf jeden Knopf seinen eigenen Grund, und das
-   gewählte Mass stand dadurch als blasses Grau auf blassem Grau — am Bild vom
-   19.10.2026 war «Stellen» kaum zu lesen. */
+/* Die Auswahlfarben müssen die allgemeine Knopfregel von Nextcloud übersteuern. */
 .pw-grafik-mass .pw-grafik-mass-gewaehlt {
   background: var(--color-primary-element) !important;
   color: var(--color-primary-element-text) !important;
   font-weight: 600;
 }
 .pw-budget-dep-titel { font-size: 1.05rem; margin: 0.5rem 0 0.4rem; color: var(--color-primary-element); }
-/* F128: Die Orientierung steht leise unter dem Betrag — sie ordnet ihn ein und
-   tritt nicht an seine Stelle. */
+/* F128: Die ergänzende Einordnung steht unter dem Betrag. */
 .pw-steuerbar {
   margin: 0 0 var(--pw-space-xs);
   font-size: var(--pw-font-sm);
   color: var(--pw-muted);
 }
 .pw-steuerbar-gesamt { margin-block-end: var(--pw-space-sm); }
-/* F129: Die Seitenzahl begleitet die Nummer der Produktegruppe und steht so
-   leise wie sie. */
+/* F129: Die Seitenzahl steht neben der Nummer der Produktegruppe. */
 .pw-buchseite {
   margin-inline-start: var(--pw-space-xs);
   white-space: nowrap;
@@ -2344,10 +2369,8 @@ export default {
    auf eine eigene Zeile, statt am Kartenrand abgeschnitten zu werden. */
 .pw-budget-kopf { flex-wrap: wrap; }
 .pw-budget-kopf-titel { flex: 1 1 12rem; min-inline-size: 0; }
-/* Unter 54rem steht der Kopf untereinander, und dort ist die Basis einer
-   Flex-Kurzform eine HÖHE: die 12rem gaben dem Titel 192 Pixel, und zwischen
-   ihm und dem Betrag klaffte eine leere Fläche über die ganze Kartenbreite
-   (Bild vom 24.10.2026, Tablet hochkant und jedes Telefon). */
+/* Unter 54rem stehen Titel und Betrag untereinander. flex-basis bleibt für
+   den Titel auf auto, damit seine Höhe dem Inhalt folgt. */
 @media (max-width: 54rem) {
   .pw-budget-kopf-titel { flex-basis: auto; }
 }

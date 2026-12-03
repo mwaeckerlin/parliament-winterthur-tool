@@ -61,7 +61,7 @@ class FraktionsraumService
         | Constants::PERMISSION_UPDATE
         | Constants::PERMISSION_DELETE;
 
-    private const ADMIN_USER = 'admin';
+    public const ADMIN_USER = 'admin';
 
     public function __construct(
         private readonly IConfig $config,

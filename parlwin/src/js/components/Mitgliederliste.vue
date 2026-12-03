@@ -1,6 +1,6 @@
 <template>
   <Teleport v-if="filterReady" to="#pw-search-slot">
-    <NcTextField v-model="suche" label="Suche" placeholder="Name, Partei oder E-Mail" trailing-button-icon="close" :show-trailing-button="!!suche" @trailing-button-click="suche = ''" />
+    <NcTextField v-model="suche" label="Suche" placeholder="Name, Partei, Fraktion, Kommission, E-Mail" trailing-button-icon="close" :show-trailing-button="!!suche" @trailing-button-click="suche = ''" />
   </Teleport>
   <Teleport v-if="filterReady" to="#pw-filter-slot">
     <FilterPanel @reset="filterZuruecksetzen">
@@ -26,7 +26,7 @@
         <h2 class="pw-view-title">Mitglieder</h2>
         <span class="pw-view-count">{{ gefilterteMitglieder.length }}</span>
       </header>
-      <div class="pw-mitglieder-grid">
+      <div v-card-grid class="pw-mitglieder-grid pw-card-grid">
       <div
         v-for="m in gefilterteMitglieder"
         :key="m.id"
@@ -76,9 +76,12 @@ import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent'
 import FilterPanel from './FilterPanel.vue'
 import { filterDropdownPosition } from '../filter-dropdown'
 import { kuerze } from '../utils'
+import { enthaeltBegriff } from '../geschaeft-filter.js'
+import cardGrid from './card-grid'
 
 export default {
   name: 'Mitgliederliste',
+  directives: { cardGrid },
   components: { NcTextField, NcSelect, NcCheckboxRadioSwitch, NcEmptyContent, FilterPanel },
   props: {
     mitglieder: { type: Array, default: () => [] },
@@ -131,8 +134,8 @@ export default {
       set(v) { this.sortierModus = v ? v.value : 'funktion' },
     },
     alleKommissionen() {
-      // Grundprinzip: nur Kommissionen anbieten, denen mindestens ein sichtbares
-      // Mitglied tatsächlich angehört — eine leere Kommission wäre unnützer Ballast.
+      // Kommissionen der aktiven beziehungsweise aller Mitglieder anbieten,
+      // unabhängig von den übrigen gesetzten Filtern.
       const namen = new Set()
       this.basisMitglieder.forEach((m) => this.kommissionenVon(m).forEach((k) => {
         if (k?.name) namen.add(k.name)
@@ -147,8 +150,7 @@ export default {
       set(v) { this.filterKommission = v ? v.value : '' },
     },
     funktionFilterOptions() {
-      // Grundprinzip: nur die Funktionen anbieten, die unter den sichtbaren
-      // Mitgliedern tatsächlich vorkommen.
+      // Funktionen anhand derselben Mitgliederbasis wie die Kommissionen anbieten.
       const optionen = [{ label: 'Alle Funktionen', value: '' }]
       if (this.basisMitglieder.some((m) => this.fraktionsRolle(m) === 'Fraktionspräsident')) {
         optionen.push({ label: 'Fraktionspräsident', value: 'fraktionspraesident' })
@@ -168,13 +170,12 @@ export default {
     gefilterteMitglieder() {
       let liste = [...this.basisMitglieder]
       if (this.suche) {
-        const s = this.suche.toLowerCase()
-        liste = liste.filter(m =>
-          (m.name + ' ' + m.vorname).toLowerCase().includes(s) ||
-          (m.partei || '').toLowerCase().includes(s) ||
-          (m.fraktion || '').toLowerCase().includes(s) ||
-          (m.email || '').toLowerCase().includes(s)
-        )
+        // Alles, was die Karte eines Mitglieds zeigt.
+        liste = liste.filter(m => enthaeltBegriff([
+          `${m.name} ${m.vorname}`, `${m.vorname} ${m.name}`, m.partei, kuerze(m.partei), m.fraktion, kuerze(m.fraktion),
+          m.email, this.fraktionsRolle(m),
+          ...this.kommissionenVon(m).flatMap(k => [k.name, kuerze(k.name), k.rolle]),
+        ], this.suche))
       }
       if (this.filterFraktion) {
         liste = liste.filter(m => m.fraktion === this.filterFraktion)
@@ -254,8 +255,7 @@ export default {
     },
   },
   methods: {
-    // Die Liste eines Filterfeldes bleibt im sichtbaren Bereich, auch wenn
-    // die Bildschirmtastatur ihn halbiert (filter-dropdown.js).
+    // Die Positionierung berücksichtigt den von der Bildschirmtastatur freien Bereich.
     filterDropdownPosition,
     kuerze,
     filterZuruecksetzen() {

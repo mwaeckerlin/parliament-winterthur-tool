@@ -2,7 +2,7 @@
 export default [
   '# Parlament Winterthur',
   '',
-  'Ein kurzer **Einleitungssatz** zur Bedienung.',
+  'Ein kurzer **Einleitungssatz** zur Bedienung, alle Funktionen in [FEATURES.md](FEATURES.md).',
   '',
   '## Bedienung',
   '',

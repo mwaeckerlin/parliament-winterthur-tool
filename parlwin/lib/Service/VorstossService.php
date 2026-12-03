@@ -22,6 +22,7 @@ class VorstossService
         private readonly VorstossMapper $mapper,
         private readonly GeschaeftService $geschaeftService,
         private readonly NotizService $notizService,
+        private readonly FraktionsarbeitService $fraktionsarbeitService,
     ) {
     }
 
@@ -74,18 +75,20 @@ class VorstossService
 
     public function aktualisiere(int $id, array $daten): Vorstoss
     {
-        $vorstoss = $this->mapper->find($id);
-        $this->uebernehmeFelder($vorstoss, $daten);
-        $vorstoss->setAktualisiertAm($this->jetzt());
-        return $this->mapper->update($vorstoss);
+        return $this->mitVerlauf($id, function (Vorstoss $vorstoss) use ($daten): Vorstoss {
+            $this->uebernehmeFelder($vorstoss, $daten);
+            $vorstoss->setAktualisiertAm($this->jetzt());
+            return $this->mapper->update($vorstoss);
+        });
     }
 
     public function loesche(int $id): void
     {
-        $vorstoss = $this->mapper->find($id);
-        $vorstoss->setGeloescht(true);
-        $vorstoss->setAktualisiertAm($this->jetzt());
-        $this->mapper->update($vorstoss);
+        $this->mitVerlauf($id, function (Vorstoss $vorstoss): Vorstoss {
+            $vorstoss->setGeloescht(true);
+            $vorstoss->setAktualisiertAm($this->jetzt());
+            return $this->mapper->update($vorstoss);
+        });
     }
 
     /**
@@ -122,10 +125,13 @@ class VorstossService
     {
         $ids = array_map(static fn(Vorstoss $v): int => (int) $v->getId(), $vorstoesse);
         $notizen = $this->notizenGruppiert($ids);
+        $aenderungen = $this->notizService->listeGruppiert(self::OBJEKT_TYP, $ids, 'aenderung');
         return array_map(
-            static function (Vorstoss $v) use ($notizen): array {
+            static function (Vorstoss $v) use ($notizen, $aenderungen): array {
                 $daten = $v->jsonSerialize();
-                $daten['aktionen'] = $notizen[(int) $v->getId()] ?? [];
+                $daten['aktionen'] = array_merge($notizen[(int) $v->getId()] ?? [], $aenderungen[(int) $v->getId()] ?? []);
+                usort($daten['aktionen'], static fn (array $a, array $b): int =>
+                    [(string) ($b['erstelltAm'] ?? ''), (int) ($b['id'] ?? 0)] <=> [(string) ($a['erstelltAm'] ?? ''), (int) ($a['id'] ?? 0)]);
                 return $daten;
             },
             $vorstoesse
@@ -176,19 +182,50 @@ class VorstossService
      */
     public function verknuepfen(int $id, int $geschaeftId): Vorstoss
     {
-        $vorstoss = $this->mapper->find($id);
-        $prio = $vorstoss->getPrioritaet();
-        $vorstoss->setGeschaeftId($geschaeftId);
-        $vorstoss->setStatus('erledigt');
-        $vorstoss->setAktualisiertAm($this->jetzt());
-        $aktualisiert = $this->mapper->update($vorstoss);
-        if ($geschaeftId > 0 && $prio !== '') {
-            try {
-                $this->geschaeftService->aktualisiereInterneFelder($geschaeftId, ['prioritaet' => $prio]);
-            } catch (\Throwable) {
-                // Geschäft evtl. nicht (mehr) vorhanden – die Verknüpfung bleibt bestehen.
+        return $this->mitVerlauf($id, function (Vorstoss $vorstoss) use ($geschaeftId): Vorstoss {
+            $prio = (string) $vorstoss->getPrioritaet();
+            $vorstoss->setGeschaeftId($geschaeftId);
+            $vorstoss->setStatus('erledigt');
+            $vorstoss->setAktualisiertAm($this->jetzt());
+            $aktualisiert = $this->mapper->update($vorstoss);
+            $prioritaetsAenderung = [];
+            if ($geschaeftId > 0 && $prio !== '') {
+                try {
+                    $vorher = (string) $this->geschaeftService->eins($geschaeftId)->getPrioritaet();
+                    $this->geschaeftService->aktualisiereInterneFelder($geschaeftId, ['prioritaet' => $prio]);
+                    $prioritaetsAenderung = ['Priorität' => [$vorher, $prio]];
+                } catch (\Throwable) {
+                    // Die bestehende Verknüpfung bleibt auch bei fehlendem Geschäft erhalten.
+                }
             }
-        }
+            $this->fraktionsarbeitService->protokolliereAenderung($geschaeftId, $prioritaetsAenderung);
+            return $aktualisiert;
+        });
+    }
+
+    /** Speichert Daten und ihre Änderungsspur gemeinsam. */
+    private function mitVerlauf(int $id, callable $speichern): Vorstoss {
+        $aktualisiert = null;
+        $this->mapper->transaktion(function () use ($id, $speichern, &$aktualisiert): void {
+            $vorstoss = $this->mapper->find($id);
+            $vorher = $vorstoss->jsonSerialize();
+            $aktualisiert = $speichern($vorstoss);
+            $nachher = $aktualisiert->jsonSerialize();
+            $aenderungen = [];
+            foreach ([
+                'titel' => 'Titel', 'art' => 'Art', 'herkunft' => 'Herkunft', 'status' => 'Status',
+                'prioritaet' => 'Priorität', 'beschluss' => 'Beschluss', 'zustaendigkeit' => 'Zuständigkeit',
+                'herkunftFraktion' => 'Herkunft (fremde Fraktion)', 'ansprechpartner' => 'Ansprechpartner',
+                'inhalt' => 'Inhalt', 'dokument' => 'Dokument', 'geschaeftId' => 'Geschäft', 'geloescht' => 'Gelöscht',
+            ] as $feld => $bezeichnung) {
+                if ($vorher[$feld] === $nachher[$feld]) continue;
+                $text = static fn (mixed $wert): string => is_array($wert)
+                    ? implode(', ', array_map(static fn (array $person): string => (string) ($person['name'] ?? $person['key'] ?? ''), $wert))
+                    : (is_bool($wert) ? ($wert ? 'ja' : 'nein') : (string) $wert);
+                $aenderungen[$bezeichnung] = [$text($vorher[$feld]), $text($nachher[$feld])];
+            }
+            $this->fraktionsarbeitService->protokolliereAenderung($id, $aenderungen, self::OBJEKT_TYP);
+        });
         return $aktualisiert;
     }
 

@@ -79,6 +79,139 @@ describe('Vorstoesseliste — Notizen & Geschäfts-Verknüpfung', () => {
     expect(wrapper.vm.bearbeitung.aktionen).toEqual(neu)
   })
 
+  it('zeigt Änderungsaktionen in der Zeitleiste, erhält sie beim Notizspeichern und übernimmt neue Aktionen der PUT-Antwort (F68)', async () => {
+    const wrapper = mountFull()
+    const aenderung = { id: 10, aktionTyp: 'aenderung', aktionCode: 'angaben_geaendert', titel: 'Angaben geändert' }
+    const notiz = { id: 11, aktionTyp: 'notiz', text: 'Bleibende Notiz', autorUid: 'u', geloescht: false }
+    wrapper.vm.bearbeiten({ id: 5, titel: 'Vorher', aktionen: [aenderung, notiz] })
+    await wrapper.vm.$nextTick()
+    const liste = wrapper.findComponent(NotizenListe)
+    expect(liste.props('notizen')).toEqual([notiz])
+    const neu = { ...notiz, text: 'Bearbeitete Notiz' }
+    liste.vm.$emit('geaendert', [neu])
+    await wrapper.vm.$nextTick()
+    expect(wrapper.vm.bearbeitung.aktionen).toEqual([aenderung, neu])
+    const zweite = { ...aenderung, id: 12, text: 'Titel geändert' }
+    axios.put.mockResolvedValueOnce({ data: { id: 5, titel: 'Nachher', aktionen: [aenderung, neu, zweite] } })
+    wrapper.vm.bearbeitung.titel = 'Nachher'
+    await wrapper.vm.feldSpeichern()
+    await flushPromises()
+    expect(wrapper.vm.bearbeitung.aktionen).toEqual([aenderung, neu, zweite])
+    expect(wrapper.findComponent({ name: 'Aktionszeitleiste' }).props('aktionen')).toEqual([aenderung, neu, zweite])
+    expect(liste.props('notizen')).toEqual([neu])
+    wrapper.unmount()
+  })
+
+  it('erhält nach zwei überlappenden PUTs den jüngsten Titel und beide Änderungsaktionen (F68)', async () => {
+    const offen = []
+    axios.put.mockImplementation((url, data) => new Promise(resolve => offen.push({ url, data, resolve })))
+    const wrapper = mountFull()
+    try {
+      await flushPromises()
+      wrapper.vm.vorstoesse = [{ id: 5, titel: 'Anfang', aktionen: [] }]
+      wrapper.vm.bearbeiten(wrapper.vm.vorstoesse[0])
+      wrapper.vm.bearbeitung.titel = 'Erste Änderung'
+      const erste = wrapper.vm.feldSpeichern()
+      wrapper.vm.bearbeitung.titel = 'Zweite Änderung'
+      const zweite = wrapper.vm.feldSpeichern()
+      expect(offen.map(a => [a.url, a.data.titel])).toEqual([
+        ['/nc/apps/parlwin/vorstoesse/5', 'Erste Änderung'], ['/nc/apps/parlwin/vorstoesse/5', 'Zweite Änderung'],
+      ])
+      const a = { id: 10, aktionTyp: 'aenderung', text: 'Erste Änderung' }
+      const b = { id: 11, aktionTyp: 'aenderung', text: 'Zweite Änderung' }
+      offen[1].resolve({ data: { id: 5, titel: 'Zweite Änderung', aktionen: [a, b] } })
+      await zweite
+      offen[0].resolve({ data: { id: 5, titel: 'Erste Änderung', aktionen: [a] } })
+      await erste
+      expect(wrapper.vm.bearbeitung.titel).toBe('Zweite Änderung')
+      expect(wrapper.vm.bearbeitung.aktionen).toEqual([a, b])
+      expect(wrapper.vm.vorstoesse[0]).toMatchObject({ titel: 'Zweite Änderung', aktionen: [a, b] })
+    } finally { wrapper.unmount() }
+  })
+
+  for (const geloescht of [false, true]) {
+    it(`erhält eine inzwischen ${geloescht ? 'gelöschte' : 'bearbeitete'} Notiz nach einer verspäteten Feldantwort auch beim Wiederöffnen (F68)`, async () => {
+      let antworten
+      axios.put.mockImplementation(() => new Promise(resolve => { antworten = resolve }))
+      const wrapper = mountFull()
+      try {
+        await flushPromises()
+        const alt = { id: 10, aktionTyp: 'notiz', text: 'Vorher', geloescht: false }
+        const aenderung = { id: 11, aktionTyp: 'aenderung', titel: 'Angaben geändert' }
+        wrapper.vm.vorstoesse = [{ id: 5, titel: 'Anfang', aktionen: [alt] }]
+        wrapper.vm.bearbeiten(wrapper.vm.vorstoesse[0])
+        await wrapper.vm.$nextTick()
+        wrapper.vm.bearbeitung.titel = 'Geändert'
+        const speichern = wrapper.vm.feldSpeichern()
+        const neu = { ...alt, text: 'Nachher', geloescht }
+        const hinzu = { id: 12, aktionTyp: 'notiz', text: 'Weitere Notiz', geloescht: false }
+        wrapper.findComponent(NotizenListe).vm.$emit('geaendert', [neu, hinzu])
+        await wrapper.vm.$nextTick()
+        antworten({ data: { id: 5, titel: 'Geändert', aktionen: [alt, aenderung] } })
+        await speichern
+        expect(wrapper.vm.bearbeitung.aktionen.filter(a => a.aktionTyp === 'notiz')).toEqual([neu, hinzu])
+        expect(wrapper.vm.bearbeitung.aktionen).toContainEqual(aenderung)
+        await wrapper.vm.schliessen()
+        wrapper.vm.bearbeiten(wrapper.vm.vorstoesse[0])
+        expect(wrapper.vm.bearbeitung.aktionen.filter(a => a.aktionTyp === 'notiz')).toEqual([neu, hinzu])
+      } finally { wrapper.unmount() }
+    })
+  }
+
+  it('bindet Schreibantworten und ihre Reihenfolge an die jeweilige Vorstoss-ID (F68)', async () => {
+    const offen = []
+    axios.put.mockImplementation((url, data) => new Promise(resolve => offen.push({ url, data, resolve })))
+    const wrapper = mountFull()
+    try {
+      await flushPromises()
+      wrapper.vm.vorstoesse = [{ id: 5, titel: 'A', aktionen: [] }, { id: 6, titel: 'B', aktionen: [] }]
+      wrapper.vm.bearbeiten(wrapper.vm.vorstoesse[0])
+      wrapper.vm.bearbeitung.titel = 'A geändert'
+      const a = wrapper.vm.feldSpeichern()
+      wrapper.vm.bearbeiten(wrapper.vm.vorstoesse[1])
+      wrapper.vm.bearbeitung.titel = 'B geändert'
+      const b = wrapper.vm.feldSpeichern()
+      const aktionA = { id: 10, aktionTyp: 'aenderung', text: 'A geändert' }
+      const aktionB = { id: 11, aktionTyp: 'aenderung', text: 'B geändert' }
+      offen[1].resolve({ data: { id: 6, titel: 'B geändert', aktionen: [aktionB] } })
+      await b
+      offen[0].resolve({ data: { id: 5, titel: 'A geändert', aktionen: [aktionA] } })
+      await a
+      expect(wrapper.vm.bearbeitung).toMatchObject({ id: 6, titel: 'B geändert', aktionen: [aktionB] })
+      expect(wrapper.vm.vorstoesse).toEqual([
+        { id: 5, titel: 'A geändert', aktionen: [aktionA] }, { id: 6, titel: 'B geändert', aktionen: [aktionB] },
+      ])
+    } finally { wrapper.unmount() }
+  })
+
+  it('erhält einen inzwischen geöffneten neuen Entwurf nach einer älteren Schreibantwort (F68)', async () => {
+    const offen = []
+    axios.put.mockImplementation((url, data) => new Promise(resolve => offen.push({ url, data, resolve })))
+    const wrapper = mountFull()
+    try {
+      await flushPromises()
+      wrapper.vm.vorstoesse = [{ id: 5, titel: 'Anfang', aktionen: [] }]
+      wrapper.vm.bearbeiten(wrapper.vm.vorstoesse[0])
+      wrapper.vm.bearbeitung.titel = 'Erster Titel'
+      const erste = wrapper.vm.feldSpeichern()
+      wrapper.vm.bearbeitung.titel = 'Jüngster Titel'
+      const zweite = wrapper.vm.feldSpeichern()
+      offen[1].resolve({ data: { id: 5, titel: 'Jüngster Titel', aktionen: [] } })
+      await zweite
+      await wrapper.vm.schliessen()
+      wrapper.vm.neuerVorstoss()
+      wrapper.vm.bearbeitung.titel = 'Noch nicht gespeichert'
+      await wrapper.vm.$nextTick()
+      expect(wrapper.vm.istEntwurf).toBe(true)
+      offen[0].resolve({ data: { id: 5, titel: 'Erster Titel', aktionen: [] } })
+      await erste
+      expect(wrapper.vm.bearbeitung).toMatchObject({ id: 0, titel: 'Noch nicht gespeichert' })
+      expect(wrapper.vm.istEntwurf, 'die ältere Antwort markiert einen anderen neuen Entwurf als gespeichert').toBe(true)
+      expect(document.querySelector('.pw-modal-kopf h3').textContent).toBe('Neuer Vorstoss')
+      expect(wrapper.vm.vorstoesse[0].titel).toBe('Jüngster Titel')
+    } finally { wrapper.unmount() }
+  })
+
   it('verknüpft den Vorstoss mit einem gewählten Geschäft', async () => {
     const wrapper = simple()
     wrapper.vm.bearbeiten({ id: 5, titel: 'X' })

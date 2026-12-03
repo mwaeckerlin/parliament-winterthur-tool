@@ -34,6 +34,138 @@ use Symfony\Component\Console\Output\OutputInterface;
 class SyncCommandTest extends TestCase {
     private string $lockFile;
 
+    public function testFortsetzungspunktWirdAnStadtratsbeschluesseUebergeben(): void {
+        $werte = ['sync_progress' => json_encode(['phase' => 'queued', 'sections' => ['stadtratsbeschluesse' => ['cursor' => '20261280']]])];
+        $beschluesse = $this->createMock(StadtratsbeschlussService::class);
+        $beschluesse->expects(self::once())->method('synchronisierenMitFehlerInStatistik')
+            ->with(self::isCallable(), ['resume_cursor' => '20261280'])
+            ->willReturn(['neu' => 0, 'aktualisiert' => 0, 'gelesen' => 0, 'fehler' => 0, 'fehlermeldung' => '']);
+        $fraktionsarbeit = $this->createStub(FraktionsarbeitService::class);
+        $fraktionsarbeit->method('autoZuweisenKommissionsmitglieder')->willReturn(['gepruet' => 0, 'zugewiesen' => 0, 'uebersprungen' => 0, 'ohne_kommission' => 0, 'ohne_passendes_mitglied' => 0]);
+        $command = new SyncCommand(
+            $this->createStub(GeschaeftService::class), $this->createStub(SitzungService::class), $this->createStub(MitgliedService::class),
+            $beschluesse, $this->createStub(KalenderService::class), $this->createStub(RealtimePublisherService::class),
+            $this->createStub(ScraperService::class), new SyncLockService($this->lockFile), $fraktionsarbeit,
+            $this->konfiguration($werte), $this->createStub(EreignisService::class),
+        );
+        self::assertSame(Command::SUCCESS, (new \ReflectionMethod($command, 'execute'))->invoke(
+            $command, $this->optionen(['nur-stadtratsbeschluesse' => true, 'update-progress' => true]), $this->ausgabe(),
+        ));
+    }
+
+    public function testAbbruchImStartfensterErhaeltAlleFortsetzungspunkte(): void {
+        $punkte = ['geschaefte' => ['cursor' => '123'], 'sitzungen' => ['cursor' => '456'], 'stadtratsbeschluesse' => ['cursor' => '20261280']];
+        $werte = ['sync_progress' => json_encode(['phase' => 'abbruch_angefragt', 'sections' => $punkte])];
+        $lock = new SyncLockService($this->lockFile);
+        $lock->abbruchAnfordern();
+        $scraper = $this->createMock(ScraperService::class);
+        $scraper->expects(self::never())->method('prefetchTopLevelListen');
+        $command = new SyncCommand(
+            $this->createStub(GeschaeftService::class), $this->createStub(SitzungService::class), $this->createStub(MitgliedService::class),
+            $this->beschluesse(), $this->createStub(KalenderService::class), $this->createStub(RealtimePublisherService::class),
+            $scraper, $lock, $this->createStub(FraktionsarbeitService::class), $this->konfiguration($werte), $this->createStub(EreignisService::class),
+        );
+        self::assertSame(Command::SUCCESS, (new \ReflectionMethod($command, 'execute'))->invoke(
+            $command, $this->optionen(['update-progress' => true]), $this->ausgabe(),
+        ));
+        $stand = json_decode($werte['sync_progress'], true);
+        self::assertSame('abgebrochen', $stand['phase']);
+        self::assertFalse($stand['running']);
+        foreach ($punkte as $bereich => $punkt) self::assertSame($punkt['cursor'], $stand['sections'][$bereich]['cursor']);
+    }
+
+    public function testGeschaefteSyncAktualisiertNovemberbriefUndProtokolliertQuellfehler(): void {
+        $werte = [];
+        $budget = $this->createMock(\OCA\ParliamentWinterthur\Service\BudgetImportService::class);
+        $budget->expects(self::once())->method('aktualisiereNovemberbriefStaende')->willReturn([
+            2027 => new \RuntimeException('Die Budgetquelle antwortet nicht'),
+        ]);
+        $geschaefte = $this->createStub(GeschaeftService::class);
+        $geschaefte->method('synchronisieren')->willReturn(['neu' => 0, 'aktualisiert' => 0, 'geloescht' => 0]);
+        $fraktionsarbeit = $this->createStub(FraktionsarbeitService::class);
+        $fraktionsarbeit->method('autoZuweisenKommissionsmitglieder')->willReturn([
+            'gepruet' => 0, 'zugewiesen' => 0, 'uebersprungen' => 0, 'ohne_kommission' => 0, 'ohne_passendes_mitglied' => 0,
+        ]);
+        $protokoll = [];
+        $command = new SyncCommand(
+            $geschaefte,
+            $this->createStub(SitzungService::class),
+            $this->createStub(MitgliedService::class),
+            $this->beschluesse(),
+            $this->createStub(KalenderService::class),
+            $this->createStub(RealtimePublisherService::class),
+            $this->createStub(ScraperService::class),
+            new SyncLockService($this->lockFile),
+            $fraktionsarbeit,
+            $this->konfiguration($werte),
+            $this->protokoll($protokoll),
+            $budget,
+        );
+        self::assertSame(Command::SUCCESS, (new \ReflectionMethod($command, 'execute'))->invoke(
+            $command, $this->optionen(['nur-geschaefte' => true, 'update-progress' => true]), $this->ausgabe(),
+        ));
+        $stand = json_decode($werte['sync_progress'], true);
+        self::assertSame(1, $stand['statistik']['budget']['fehler']);
+        self::assertSame(1, SyncCommand::syncFehlerzahl($stand['statistik']));
+        self::assertStringContainsString('Novemberbrief 2027', SyncCommand::syncZusammenfassung($stand['statistik']));
+        self::assertNotEmpty($protokoll);
+        self::assertFalse($protokoll[0][2], 'Ein fehlgeschlagener Quellenabruf darf keinen erfolgreichen Protokolleintrag erzeugen');
+    }
+
+    public function testNovemberbriefFortschrittBerechnetAutomatikUndBeachtetAbbruch(): void {
+        $werte = [];
+        $lock = new SyncLockService($this->lockFile);
+        $berechnet = [];
+        $budgetService = $this->createStub(\OCA\ParliamentWinterthur\Service\BudgetService::class);
+        $budgetService->method('automatikNeuBerechnen')->willReturnCallback(static function (int $jahr) use (&$berechnet): void {
+            $berechnet[] = $jahr;
+        });
+        $budget = $this->createMock(\OCA\ParliamentWinterthur\Service\BudgetImportService::class);
+        $budget->expects(self::once())->method('aktualisiereNovemberbriefStaende')->willReturnCallback(
+            function (?callable $fortschritt = null, bool $importieren = false, ?callable $nachImport = null) use (&$werte, $lock): array {
+                self::assertTrue($importieren);
+                self::assertIsCallable($fortschritt);
+                self::assertIsCallable($nachImport);
+                $fortschritt(['scope' => 'budget', 'processed' => 0, 'total' => 2, 'cursor' => '2022']);
+                $stand = json_decode($werte['sync_progress'], true);
+                self::assertSame('budget', $stand['current']['scope']);
+                self::assertSame('2022', $stand['current']['cursor']);
+                $nachImport(2022);
+                $lock->abbruchAnfordern();
+                $fortschritt(['scope' => 'budget', 'processed' => 1, 'total' => 2, 'cursor' => '2023']);
+                self::fail('Der Lauf muss vor dem nächsten Jahr abbrechen');
+            }
+        );
+        $geschaefte = $this->createStub(GeschaeftService::class);
+        $geschaefte->method('synchronisieren')->willReturn(['neu' => 0, 'aktualisiert' => 0, 'geloescht' => 0]);
+        $fraktionsarbeit = $this->createStub(FraktionsarbeitService::class);
+        $fraktionsarbeit->method('autoZuweisenKommissionsmitglieder')->willReturn([
+            'gepruet' => 0, 'zugewiesen' => 0, 'uebersprungen' => 0, 'ohne_kommission' => 0, 'ohne_passendes_mitglied' => 0,
+        ]);
+        $ereignisse = [];
+        $protokoll = [];
+        $publisher = $this->createStub(RealtimePublisherService::class);
+        $publisher->method('publish')->willReturnCallback(static function (string $typ, array $daten) use (&$ereignisse): void {
+            $ereignisse[$typ] = $daten;
+        });
+        $command = new SyncCommand(
+            $geschaefte, $this->createStub(SitzungService::class), $this->createStub(MitgliedService::class),
+            $this->beschluesse(), $this->createStub(KalenderService::class), $publisher,
+            $this->createStub(ScraperService::class), $lock, $fraktionsarbeit,
+            $this->konfiguration($werte), $this->protokoll($protokoll), $budget, $budgetService,
+        );
+        self::assertSame(Command::SUCCESS, (new \ReflectionMethod($command, 'execute'))->invoke(
+            $command, $this->optionen(['nur-geschaefte' => true, 'update-progress' => true]), $this->ausgabe(),
+        ));
+        self::assertSame([2022], $berechnet);
+        self::assertSame('novemberbrief', $protokoll[0][0]);
+        self::assertTrue($protokoll[0][2]);
+        self::assertSame('Novemberbrief 2022 automatisch eingelesen', $protokoll[0][3]);
+        self::assertSame('abgebrochen', json_decode($werte['sync_progress'], true)['phase']);
+        self::assertArrayHasKey('sync.cancelled', $ereignisse);
+        self::assertArrayNotHasKey('sync.completed', $ereignisse);
+    }
+
     protected function setUp(): void {
         parent::setUp();
         $this->lockFile = '/tmp/parlwin-sync-command-test-' . uniqid('', true) . '.lock';
@@ -353,6 +485,7 @@ class SyncCommandTest extends TestCase {
         self::assertIsArray($progress);
         self::assertSame('abgebrochen', $progress['phase'] ?? null);
         self::assertFalse((bool) ($progress['running'] ?? true));
+        self::assertSame(getmypid(), $progress['pid'] ?? null);
     }
 
     /**
@@ -1223,6 +1356,73 @@ class SyncCommandTest extends TestCase {
         self::assertSame(2, $abgeschlossen['statistik']['stadtratsbeschluesse']['neu'] ?? null);
     }
 
+    #[\PHPUnit\Framework\Attributes\DataProvider('zuweisungsFehler')]
+    public function testFehlgeschlageneAutoZustaendigkeitStehtAlsFehlerImAbschlussprotokoll(string $fehlermeldung): void {
+        $werte = [];
+        $mitglieder = $this->createStub(MitgliedService::class);
+        $mitglieder->method('synchronisieren')->willReturn(['mitglieder' => ['neu' => 1, 'aktualisiert' => 0, 'inaktiv' => 0]]);
+        $fraktionsarbeit = $this->createStub(FraktionsarbeitService::class);
+        $fraktionsarbeit->method('autoZuweisenKommissionsmitglieder')->willThrowException(new \RuntimeException($fehlermeldung));
+        $protokoll = [];
+        $command = new SyncCommand(
+            $this->createStub(GeschaeftService::class), $this->createStub(SitzungService::class), $mitglieder,
+            $this->beschluesse(), $this->createStub(KalenderService::class), $this->createStub(RealtimePublisherService::class),
+            $this->createStub(ScraperService::class), new SyncLockService($this->lockFile), $fraktionsarbeit,
+            $this->konfiguration($werte), $this->protokoll($protokoll),
+        );
+        self::assertSame(Command::SUCCESS, (new \ReflectionMethod($command, 'execute'))->invoke(
+            $command, $this->optionen(['nur-mitglieder' => true, 'update-progress' => true]), $this->ausgabe(),
+        ));
+        $stand = json_decode($werte['sync_progress'], true);
+        self::assertSame('abgeschlossen', $stand['phase']);
+        self::assertSame($fehlermeldung, $stand['statistik']['auto_zustaendigkeit']['fehler']);
+        self::assertSame(1, SyncCommand::syncFehlerzahl($stand['statistik']));
+        self::assertCount(1, $protokoll);
+        self::assertFalse($protokoll[0][2]);
+        self::assertStringContainsString('1 neu', $protokoll[0][4]);
+        self::assertStringContainsString('1 nicht gespeichert', $protokoll[0][4]);
+        if ($fehlermeldung !== '') self::assertStringContainsString($fehlermeldung, $protokoll[0][4]);
+    }
+
+    public static function zuweisungsFehler(): array {
+        return [['Kommissionsmitglieder konnten nicht zugewiesen werden'], ['']];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('abgebrocheneLaeufe')]
+    public function testAbgebrochenerLaufStehtGenauEinmalMitAusloeserImProtokoll(bool $startfenster, bool $fortschritt, string $quelle, string $ausloeser): void {
+        $werte = [];
+        $lock = new SyncLockService($this->lockFile);
+        if ($startfenster) $lock->abbruchAnfordern();
+        $mitglieder = $this->createStub(MitgliedService::class);
+        $mitglieder->method('synchronisieren')->willReturnCallback(static function (callable $melden) use ($lock): array {
+            $lock->abbruchAnfordern();
+            $melden(['scope' => 'mitglieder', 'processed' => 1, 'total' => 2, 'cursor' => 'm-1']);
+            self::fail('Das Fortschrittsereignis muss abbrechen');
+        });
+        $protokoll = [];
+        $ereignisse = [];
+        $publisher = $this->createStub(RealtimePublisherService::class);
+        $publisher->method('publish')->willReturnCallback(static function (string $typ) use (&$ereignisse): void { $ereignisse[] = $typ; });
+        $command = new SyncCommand(
+            $this->createStub(GeschaeftService::class), $this->createStub(SitzungService::class), $mitglieder,
+            $this->beschluesse(), $this->createStub(KalenderService::class), $publisher,
+            $this->createStub(ScraperService::class), $lock, $this->createStub(FraktionsarbeitService::class),
+            $this->konfiguration($werte), $this->protokoll($protokoll),
+        );
+        self::assertSame(Command::SUCCESS, (new \ReflectionMethod($command, 'execute'))->invoke(
+            $command, $this->optionen(['nur-mitglieder' => true, 'update-progress' => $fortschritt, 'source' => $quelle, 'ausgeloest-von' => $ausloeser]), $this->ausgabe(),
+        ));
+        self::assertContains('sync.cancelled', $ereignisse);
+        self::assertNotContains('sync.completed', $ereignisse);
+        self::assertSame([['sync', '', false,
+            ($quelle === 'background-job' ? 'Automatische Synchronisation ' : 'Synchronisation ') . 'abgebrochen',
+            'Synchronisation wurde manuell abgebrochen', $ausloeser !== '' ? $ausloeser : 'auto']], $protokoll);
+    }
+
+    public static function abgebrocheneLaeufe(): array {
+        return [[true, true, 'admin-ui', 'protokollnutzer'], [false, true, 'background-job', ''], [false, false, 'admin-ui', 'protokollnutzer']];
+    }
+
     /** Ein Lauf, der an einem Fehler scheitert, steht mit der Meldung im Protokoll. */
     public function testEinFehlgeschlagenerLaufStehtImProtokoll(): void {
         $values = [SyncCommand::SYNC_CANCEL_REQUESTED_KEY => '0', SyncCommand::SYNC_WORKER_PID_KEY => ''];
@@ -1309,7 +1509,7 @@ class SyncCommandTest extends TestCase {
         $ereignisse = $this->createStub(EreignisService::class);
         $ereignisse->method('protokolliere')->willReturnCallback(
             function (...$argumente) use (&$eintraege): \OCA\ParliamentWinterthur\Db\Ereignis {
-                $eintraege[] = $argumente;
+                $eintraege[] = array_slice($argumente, 0, 6);
                 return new \OCA\ParliamentWinterthur\Db\Ereignis();
             }
         );

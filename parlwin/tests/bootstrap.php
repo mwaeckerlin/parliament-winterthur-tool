@@ -155,6 +155,9 @@ if (!interface_exists('OCP\IDBConnection')) {
     eval ('namespace OCP; interface IDBConnection {
         public function getQueryBuilder();
         public function executeStatement($sql, array $params = [], array $types = []): int;
+        public function beginTransaction();
+        public function commit();
+        public function rollBack();
     }');
 }
 
@@ -179,6 +182,7 @@ if (!interface_exists('OCP\App\IAppManager')) {
     // phpcs:ignore
     eval ('namespace OCP\App; interface IAppManager {
         public function isInstalled(string $appId): bool;
+        public function isEnabledForUser($appId, $user = null);
     }');
 }
 
@@ -375,6 +379,7 @@ if (!class_exists('OCP\AppFramework\Http')) {
         public const STATUS_CREATED = 201;
         public const STATUS_ACCEPTED = 202;
         public const STATUS_BAD_REQUEST = 400;
+        public const STATUS_UNAUTHORIZED = 401;
         public const STATUS_FORBIDDEN = 403;
         public const STATUS_NOT_FOUND = 404;
         public const STATUS_INTERNAL_SERVER_ERROR = 500;
@@ -566,7 +571,7 @@ if (!interface_exists('OCP\IUser')) {
 
 if (!interface_exists('OCP\IURLGenerator')) {
     // phpcs:ignore
-    eval ('namespace OCP; interface IURLGenerator { public function linkToRoute(string $route, array $args = []): string; }');
+    eval ('namespace OCP; interface IURLGenerator { public function linkToRoute(string $route, array $args = []): string; public function linkTo(string $appName, string $file, array $args = []): string; }');
 }
 
 if (!interface_exists('OCP\IL10N')) {
@@ -599,7 +604,13 @@ if (!class_exists('OC\Security\CSP\ContentSecurityPolicyNonceManager')) {
 if (!class_exists('OCP\Server')) {
     // phpcs:ignore
     eval ('namespace OCP; class Server {
-        public static function get(string $id) { return new $id(); }
+        public static function get(string $id) {
+            if ($id === IURLGenerator::class) return new class implements IURLGenerator {
+                public function linkToRoute(string $route, array $args = []): string { return "/" . $route; }
+                public function linkTo(string $appName, string $file, array $args = []): string { return "/apps/" . $appName . "/" . $file; }
+            };
+            return new $id();
+        }
     }');
 }
 

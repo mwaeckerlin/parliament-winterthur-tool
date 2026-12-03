@@ -1,8 +1,196 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { shallowMount, flushPromises } from '@vue/test-utils'
 import Geschaeftsliste from '../components/Geschaeftsliste.vue'
 import axios from '@nextcloud/axios'
 import { BUENDEL_MS } from '../nachladen'
+
+describe('Dokumentsuche der Geschäftsliste: Reihenfolge der Antworten (F121, F150)', () => {
+  let w
+  let offen
+  beforeEach(async () => {
+    offen = []
+    axios.get.mockReset().mockImplementation((url, config) => String(url).endsWith('/dokumentsuche')
+      ? new Promise((resolve, reject) => offen.push({ config, resolve, reject }))
+      : Promise.resolve({ data: [
+        { id: 1, titel: 'Titel Eins', status: 'Pendent' },
+        { id: 2, titel: 'Titel Zwei', status: 'Pendent' },
+      ] }))
+    w = shallowMount(Geschaeftsliste)
+    await flushPromises()
+  })
+  afterEach(() => { w.unmount() })
+  const suchen = async begriff => {
+    w.vm.suche = begriff
+    await w.vm.$nextTick()
+  }
+
+  it('erhält die Treffer des jüngsten Suchbegriffs trotz verspäteter älterer Antwort (F121)', async () => {
+    await suchen('Unterlagenalpha')
+    await suchen('Unterlagenbeta')
+    expect(offen.map(a => a.config.params.begriff)).toEqual(['Unterlagenalpha', 'Unterlagenbeta'])
+    offen[1].resolve({ data: [2] })
+    await flushPromises()
+    offen[0].resolve({ data: [1] })
+    await flushPromises()
+    expect(w.vm.dokumentTreffer).toEqual([2])
+    expect(w.vm.gefilterteGeschaefte.map(g => g.id)).toEqual([2])
+  })
+
+  it('verwendet beim neuen Suchbegriff während der Anfrage keine PDF-Treffer des alten Begriffs (F121)', async () => {
+    await suchen('Unterlagenalpha')
+    offen[0].resolve({ data: [1] })
+    await flushPromises()
+    await suchen('Unterlagenbeta')
+    expect(w.vm.dokumentTreffer).toEqual([])
+    expect(w.vm.gefilterteGeschaefte).toEqual([])
+    offen[1].resolve({ data: [2] })
+    await flushPromises()
+    expect(w.vm.gefilterteGeschaefte.map(g => g.id)).toEqual([2])
+  })
+
+  for (const begriff of ['', 'ab']) {
+    it(`erhält nach ${begriff === '' ? 'Leeren der Suche' : 'einem Suchbegriff unter drei Zeichen'} die geleerten PDF-Treffer trotz alter Antwort (F121)`, async () => {
+      await suchen('Unterlagenalpha')
+      await suchen(begriff)
+      offen[0].resolve({ data: [1] })
+      await flushPromises()
+      expect(offen).toHaveLength(1)
+      expect(w.vm.dokumentTreffer).toEqual([])
+    })
+  }
+
+  it('erhält aktuelle PDF-Treffer trotz später eintreffendem älterem Suchfehler (F121)', async () => {
+    await suchen('Unterlagenalpha')
+    await suchen('Unterlagenbeta')
+    offen[1].resolve({ data: [2] })
+    await flushPromises()
+    offen[0].reject(new Error('Ältere Suchanfrage abgelehnt'))
+    await flushPromises()
+    expect(w.vm.dokumentTreffer).toEqual([2])
+  })
+
+  it('sucht nach einem aktuellen PDF-Suchfehler weiterhin in Nummer und Titel (F121)', async () => {
+    await suchen('Eins')
+    offen[0].reject(new Error('Aktuelle Suchanfrage abgelehnt'))
+    await flushPromises()
+    expect(w.vm.dokumentTreffer).toEqual([])
+    expect(w.vm.gefilterteGeschaefte.map(g => g.id)).toEqual([1])
+  })
+})
+
+// Die Fälle zeichnen 500 Zeilen und Karten; gemessen brauchen sie 1,9 bis 4,4 Sekunden, bei Last darüber.
+describe('Geschaeftsliste: Darstellung und stabile Auswahlwerte bei 500 Geschäften', { timeout: 20_000 }, () => {
+  let breiteMelden
+  let beobachter
+  let wrapper
+  let fenster
+  let fensterMelden
+
+  beforeEach(() => {
+    axios.get.mockReset().mockResolvedValue({ data: [] })
+    fenster = {
+      matches: false,
+      addEventListener: vi.fn((_name, callback) => { fensterMelden = callback }),
+      removeEventListener: vi.fn(),
+    }
+    vi.stubGlobal('matchMedia', vi.fn((abfrage) => abfrage === 'print' ? { matches: false, addEventListener() {}, removeEventListener() {} } : fenster))
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback) { breiteMelden = callback; beobachter = this }
+      observe = vi.fn()
+      disconnect = vi.fn()
+    })
+  })
+
+  afterEach(() => {
+    wrapper?.unmount()
+    wrapper = null
+    vi.unstubAllGlobals()
+  })
+
+  const laden = async () => {
+    wrapper = shallowMount(Geschaeftsliste, { attachTo: document.body })
+    axios.get.mockResolvedValue({ data: Array.from({ length: 500 }, (_, i) => ({
+      id: i + 1, nummer: `2026.${i + 1}`, titel: `Geschäft ${i + 1}`, datum: '2026-01-01', status: 'Pendent',
+      prioritaet: 'mittel', erlaubteBeschluesse: [{ code: 'ja', label: 'Zustimmen' }],
+      letzterBeschluss: { aktionCode: 'ja', titel: 'Zustimmen' },
+      zustaendigkeiten: [{ personKey: 'anna', personName: 'Anna Müller' }],
+      amtlicheDokumente: [{ id: i + 1, titel: 'Weisung' }],
+    })) })
+    await wrapper.vm.ladeGeschaefte()
+    await wrapper.vm.$nextTick()
+    wrapper.find('.pw-geschaefte').element.style.fontSize = '16px'
+  }
+
+  const breite = async (em) => {
+    expect(breiteMelden, 'Die Ansicht beobachtet ihre Breite nicht').toBeTypeOf('function')
+    breiteMelden([{ target: wrapper.find('.pw-geschaefte').element, contentRect: { width: em * 16 } }])
+    await wrapper.vm.$nextTick()
+  }
+
+  it('erstellt für die aktuelle Breite genau eine Darstellung und erhält die Druckansicht', async () => {
+    await laden()
+    await breite(80)
+    expect(wrapper.findAll('tbody > tr.pw-table-row-clickable')).toHaveLength(500)
+    expect(wrapper.findAll('.pw-geschaeft-card')).toHaveLength(0)
+    expect(wrapper.findAll('thead th').map((th) => th.text())).toEqual(['Nr.', 'Titel', 'Prio', 'Status', 'Zuständig', 'Beschluss'])
+    await breite(60)
+    expect(wrapper.findAll('tbody > tr.pw-table-row-clickable')).toHaveLength(0)
+    expect(wrapper.findAll('.pw-geschaeft-card')).toHaveLength(500)
+    expect(wrapper.find('.pw-geschaeft-card').text()).toContain('Geschäft 1')
+    window.dispatchEvent(new Event('beforeprint'))
+    await wrapper.vm.$nextTick()
+    expect(wrapper.findAll('tbody > tr.pw-table-row-clickable')).toHaveLength(500)
+    expect(wrapper.findAll('.pw-geschaeft-card')).toHaveLength(500)
+    window.dispatchEvent(new Event('afterprint'))
+    await wrapper.vm.$nextTick()
+    expect(wrapper.findAll('tbody > tr.pw-table-row-clickable')).toHaveLength(0)
+    expect(wrapper.findAll('.pw-geschaeft-card')).toHaveLength(500)
+    wrapper.unmount()
+    wrapper = null
+    expect(beobachter.disconnect).toHaveBeenCalledOnce()
+  })
+
+  it('behält die Auswahlwerte unveränderter Geschäfte beim Öffnen und Ändern eines Geschäfts', async () => {
+    await laden()
+    const a = wrapper.vm.geschaefte[0]
+    const b = wrapper.vm.geschaefte[1]
+    const vorher = [wrapper.vm.zustaendigOptionenFuer(b), wrapper.vm.beschlussOptionenFuer(b), wrapper.vm.beschlussOptionFuer(b)]
+    wrapper.vm.oeffneDetail(a.id)
+    wrapper.vm.dokumenteUmschalten(a.id)
+    await wrapper.vm.$nextTick()
+    expect(wrapper.vm.zustaendigOptionenFuer(b)).toBe(vorher[0])
+    expect(wrapper.vm.beschlussOptionenFuer(b)).toBe(vorher[1])
+    expect(wrapper.vm.beschlussOptionFuer(b)).toBe(vorher[2])
+    a.letzterBeschluss = { aktionCode: '', text: 'Freier Beschluss' }
+    expect(wrapper.vm.beschlussOptionFuer(a)).toEqual({ label: 'Freier Beschluss', value: '', freitext: true })
+    expect(wrapper.vm.beschlussOptionFuer(b)).toBe(vorher[2])
+    b.erlaubteBeschluesse.push({ code: 'nein', label: 'Ablehnen' })
+    expect(wrapper.vm.beschlussOptionenFuer(b)).toEqual([{ label: 'Zustimmen', value: 'ja' }, { label: 'Ablehnen', value: 'nein' }])
+    b.zustaendigkeiten[0].personName = 'Anna Neu'
+    expect(wrapper.vm.zustaendigOptionenFuer(b)[0].label).toBe('Anna Neu')
+  })
+
+  it('erhält die Karten bei schmalem Fenster trotz breitem Container und entfernt den Fensterbeobachter', async () => {
+    await laden()
+    await breite(80)
+    expect(wrapper.findAll('tbody > tr.pw-table-row-clickable')).toHaveLength(500)
+    expect(window.matchMedia).toHaveBeenCalledWith('(max-width: 60rem)')
+    fenster.matches = true
+    expect(fensterMelden).toBeTypeOf('function')
+    fensterMelden({ matches: true })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.findAll('.pw-geschaeft-card')).toHaveLength(500)
+    expect(wrapper.findAll('tbody > tr.pw-table-row-clickable')).toHaveLength(0)
+    fenster.matches = false
+    fensterMelden({ matches: false })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.findAll('tbody > tr.pw-table-row-clickable')).toHaveLength(500)
+    expect(wrapper.findAll('.pw-geschaeft-card')).toHaveLength(0)
+    wrapper.unmount()
+    wrapper = null
+    expect(fenster.removeEventListener).toHaveBeenCalledWith('change', fensterMelden)
+  })
+})
 
 // Die Geschäftsliste filtert nach Status, Typ, Zuständigkeit, Beschluss und
 // Suche; erledigte sind standardmässig ausgeblendet; sortiert wird natürlich
@@ -32,11 +220,10 @@ describe('Geschaeftsliste — Filter, Sortierung, Eigenes Geschäft', () => {
     expect(wrapper.vm.gefilterteGeschaefte.map(g => g.id).sort()).toEqual([1, 2])
     axios.get.mockClear()
     wrapper.vm.zeigeErledigte = true
-    // Die Ansicht zeichnet die neue Auswahl im nächsten Durchgang des Browsers.
-    await new Promise((weiter) => setTimeout(weiter))
-    await flushPromises()
+    // Die Ansicht zeichnet die neue Auswahl im nächsten Durchgang des Browsers;
+    // wann dieser Durchgang kommt, hängt von der Last des Rechners ab.
+    await vi.waitFor(() => expect(wrapper.vm.gefilterteGeschaefte).toHaveLength(4))
     // Der Schalter wählt aus der geteilten Liste aus, ohne den Server zu fragen (F150).
-    expect(wrapper.vm.gefilterteGeschaefte).toHaveLength(4)
     expect(axios.get).not.toHaveBeenCalled()
   })
 

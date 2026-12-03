@@ -235,6 +235,8 @@ class Application extends App implements IBootstrap
                 $c->get(FraktionsarbeitService::class),
                 $c->get(\OCP\IConfig::class),
                 $c->get(\OCA\ParliamentWinterthur\Service\EreignisService::class),
+                $c->get(\OCA\ParliamentWinterthur\Service\BudgetImportService::class),
+                $c->get(\OCA\ParliamentWinterthur\Service\BudgetService::class),
             );
         });
         $context->registerService(SyncCancelCommand::class, function ($c) {
@@ -243,6 +245,7 @@ class Application extends App implements IBootstrap
                 $c->get(SyncLockService::class),
                 $c->get(RealtimePublisherService::class),
                 $c->get(SyncProcessService::class),
+                $c->get(\OCA\ParliamentWinterthur\Service\EreignisService::class),
             );
         });
 

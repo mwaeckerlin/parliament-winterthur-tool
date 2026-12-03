@@ -29,3 +29,9 @@ tests/e2e/.junit/
 
 # Journal, Protokolle und Sicherungen des Testlaufs (tests/regression.mjs)
 tests/.regression/
+
+# Private Laufprogramme und Ergebnisse
+/.claude/runs/
+
+# Belege der Prüfungen (Audits) und Aufnahmen eines Laufs
+/build/

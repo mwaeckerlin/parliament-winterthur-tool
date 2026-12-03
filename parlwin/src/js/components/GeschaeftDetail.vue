@@ -1,7 +1,7 @@
 <template>
   <div class="pw-geschaeft-detail">
-    <div v-if="laden" class="pw-laden">Lade Geschäft...</div>
-    <div v-else-if="!geschaeft" class="pw-fehler">Geschäft konnte nicht geladen werden.</div>
+    <div v-if="laden" class="pw-laden">Geschäft wird geladen…</div>
+    <div v-else-if="!geschaeft" class="pw-fehler">Das Geschäft konnte nicht geladen werden.</div>
 
     <template v-else>
       <header class="pw-detail-header">
@@ -25,9 +25,7 @@
         </span>
       </header>
 
-      <!-- Der Beschreibungstext steht direkt unter dem Titel: er sagt, worum es
-           geht, und gehört damit vor alle Detailangaben. Bei Geschäften von der
-           Parlamentswebseite steht der Text in der Quelle — dort entfällt er. -->
+      <!-- Eigene Geschäfte haben einen editierbaren Beschreibungstext unter dem Titel. -->
       <div v-if="istEigenes" class="pw-detail-inhalt">
         <PwWysiwyg
           :model-value="geschaeft.inhalt || ''"
@@ -153,9 +151,8 @@
           </small>
         </div>
 
-        <!-- Ein eigenes Geschäft lässt sich mit dem offiziellen Parlaments-
-             geschäft verknüpfen (wie Vorstoss→Geschäft): es wird dadurch als
-             erledigt abgeschlossen, die Priorität wandert ins offizielle Geschäft. -->
+        <!-- Das Verknüpfen schliesst das eigene Geschäft ab. Der Server
+             übernimmt Angaben nach seinen Regeln für leere Zielfelder. -->
         <div v-if="istEigenes && !istNeu" class="pw-form-zeile">
           <label>Offizielles Geschäft</label>
           <div v-if="geschaeft.verknuepftGeschaeftId && geschaeft.verknuepftGeschaeft" class="pw-hinweis">
@@ -239,8 +236,7 @@
 
         <div v-if="(geschaeft.amtlicheDokumente || []).length" class="pw-form-zeile">
           <label>Amtliche Dokumente</label>
-          <!-- Vorstoss, Antwort des Stadtrats, Beilagen: eingeklappt der Titel,
-               ein Klick zeigt den gelesenen Inhalt (F121). -->
+          <!-- F121, F149: Dokumenttitel öffnen bei Bedarf das Original-PDF. -->
           <PwAmtlicheDokumente
             :geschaeft-id="geschaeftId"
             :dokumente="geschaeft.amtlicheDokumente"
@@ -305,9 +301,7 @@
         </div>
       </div>
 
-      <!-- Gegenstück zu «Verknüpfte Vorstösse»: die eigenen Geschäfte, die auf
-           dieses offizielle Geschäft verlinkt wurden. Ihre Notizen und Angaben sind
-           beim Verknüpfen hierher gewandert; der Titel ist anklickbar (hin und her). -->
+      <!-- Verknüpfte eigene Geschäfte bleiben über ihren Titel erreichbar. -->
       <div v-if="verknuepfteEigene.length" class="pw-detail-abschnitt">
         <h4>Verknüpfte eigene Geschäfte</h4>
         <div v-for="e in verknuepfteEigene" :key="e.id" class="pw-verknuepfter-eintrag">
@@ -326,7 +320,7 @@
 import { generateUrl } from '@nextcloud/router'
 import { getCurrentUser } from '@nextcloud/auth'
 import { showSuccess, showError } from '@nextcloud/dialogs'
-import { vollerName, personKey, markdownZuHtml, kuerze, prioritaetLabel } from '../utils'
+import { vollerName, personKey, markdownZuHtml, kuerze, prioritaetLabel, formatiereDatum, formatiereZeitpunkt } from '../utils'
 import axios from '@nextcloud/axios'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import PwPrioritaetSelect from './PwPrioritaetSelect.vue'
@@ -342,7 +336,7 @@ import NotizenListe from './NotizenListe.vue'
 import Aktionszeitleiste from './Aktionszeitleiste.vue'
 import GeschaeftVerknuepfenDialog from './GeschaeftVerknuepfenDialog.vue'
 import { subscribeRealtime } from '../realtime'
-import { BESTAND_SCHLUESSEL } from '../geschaefte-bestand.js'
+import { ABGLEICH_ENDE, BESTAND_SCHLUESSEL } from '../geschaefte-bestand.js'
 
 /** Der Schlüssel, unter dem GeschaeftMaske ihre Meldestelle bereitstellt. */
 export const MASKE_SCHLUESSEL = 'parlwinGeschaeftMaske'
@@ -368,8 +362,16 @@ export default {
     return {
       laden: false,
       geschaeft: null,
+      detailKontextNummer: 0,
+      detailAnfrageNummer: 0,
+      detailLadeNummer: 0,
+      aktionenStand: 0,
+      zustaendigkeitenStand: 0,
+      vorstoesseLadeNummer: 0,
+      eigeneLadeNummer: 0,
       beschlussWert: null,
       beschlussAktionId: null,
+      beschlussSchreibNummer: 0,
       // Läuft, während ein neu erfasstes Geschäft angelegt wird.
       speichernLaeuft: false,
       // Dialog «Mit offiziellem Geschäft verknüpfen» (nur eigene Geschäfte).
@@ -380,6 +382,7 @@ export default {
       votumSpeicherTimer: null,
       votumStatus: '',
       votumDirty: false,
+      votumSchreibNummer: 0,
       ausgewaehltePersonKeys: [],
       hauptPersonKey: '',
       unsubRealtime: null,
@@ -398,6 +401,7 @@ export default {
     this.ladeAuswahllisten()
   },
   beforeUnmount() {
+    this.detailKontextNummer++
     if (this.unsubRealtime) {
       this.unsubRealtime()
       this.unsubRealtime = null
@@ -406,7 +410,7 @@ export default {
       clearTimeout(this.votumSpeicherTimer)
       this.votumSpeicherTimer = null
       // Letzten Stand sofort sichern.
-      this.votumSpeichernJetzt()
+      this.votumSpeichernJetzt(this._votumAuftrag)
     }
   },
   computed: {
@@ -420,8 +424,7 @@ export default {
     istEigenes() {
       return String(this.geschaeft?.externId || '').startsWith('eigen:')
     },
-    // Zur Auswahl stehen nur aktive Kommissionen — eine aufgelöste Kommission
-    // bekommt kein neues Geschäft mehr.
+    // Die Auswahl schliesst ausdrücklich als inaktiv gekennzeichnete Kommissionen aus.
     kommissionsOptionen() {
       return (this.kommissionen || []).filter(k => k.aktiv !== false).map(k => k.name)
     },
@@ -464,34 +467,32 @@ export default {
       const erlaubt = Array.isArray(this.geschaeft?.erlaubteBeschluesse) ? this.geschaeft.erlaubteBeschluesse : []
       return erlaubt.map((b) => ({ label: b.label || b.code, value: b.code }))
     },
-    /** UID des angemeldeten Nutzers — für «nur der Autor darf» in der Notizen-Liste. */
+    /** UID des angemeldeten Benutzers für den Autorenvergleich der Notizkomponente. */
     aktuelleUid() {
       return getCurrentUser()?.uid || ''
     },
-    /** Alle Notiz-Aktionen (AKTIVE und GELÖSCHTE) — die geteilte NotizenListe verwaltet sie. */
+    /** Reguläre Notizaktionen einschliesslich der als gelöscht gekennzeichneten. */
     notizAktionen() {
       const alle = this.geschaeft?.aktionen || []
       return alle.filter(a => a.aktionTyp === 'notiz')
     },
-    /** Sitzungsnotizen (in Sitzungen erfasst, am Geschäft haftend) — AKTIVE und GELÖSCHTE. */
+    /** Am Geschäft gespeicherte Sitzungsnotizen einschliesslich gelöschter Einträge. */
     sitzungsnotizAktionen() {
       const alle = this.geschaeft?.aktionen || []
       return alle.filter(a => a.aktionTyp === 'sitzungsnotiz')
     },
-    /** Aktive (nicht gelöschte) Sitzungsnotizen — für die Zahl im aufklappbaren Titel. */
+    /** Nicht gelöschte Sitzungsnotizen für die Zahl im aufklappbaren Titel. */
     sitzungsnotizAktive() {
       return this.sitzungsnotizAktionen.filter(a => !a.geloescht)
     },
-    // Das Votum vertritt die Fraktion im Rat — erfassen darf es nur, wer für
-    // dieses Geschäft zuständig ist. Der Server weist andere ohnehin ab; hier
-    // bleibt das Feld für sie sichtbar, aber schreibgeschützt.
+    // Die Oberfläche erlaubt eingetragenen Zuständigen das Bearbeiten des aktiven Votums.
+    // Andere Benutzer sehen ein vorhandenes Votum schreibgeschützt.
     votumSchreibbar() {
       const key = this.eigenerPersonKey
       return !!key && this.ausgewaehltePersonKeys.includes(key)
     },
-    // Der personKey des angemeldeten Nutzers, sofern er ein Fraktionsmitglied mit
-    // Nextcloud-Konto ist. Eine Stelle für «der Erzeuger ist standardmässig zuständig»
-    // UND für das Votum-Schreibrecht (keine Doppel-Logik).
+    // Der personKey des angemeldeten Mitglieds bestimmt die vorausgewählte
+    // Zuständigkeit und die Bearbeitbarkeit des Votums in der Oberfläche.
     eigenerPersonKey() {
       const uid = (getCurrentUser()?.uid || '').toLowerCase()
       if (!uid) return ''
@@ -514,6 +515,10 @@ export default {
     geschaeftId: {
       immediate: true,
       handler() {
+        if (this._votumAuftrag && !this._votumAuftrag.begonnen) this.votumSpeichernJetzt(this._votumAuftrag)
+        this.detailKontextNummer++
+        this.speichernLaeuft = false
+        this.votumStatus = ''
         this.ladeDetail()
       },
     },
@@ -522,6 +527,12 @@ export default {
     },
   },
   methods: {
+    schreibKontext() {
+      return { id: this.geschaeftId, generation: this.detailKontextNummer }
+    },
+    istSchreibKontextAktuell(kontext) {
+      return this.geschaeftId === kontext.id && this.detailKontextNummer === kontext.generation
+    },
     markdownZuHtml,
     vollerName,
     personKey,
@@ -530,7 +541,7 @@ export default {
       const member = this.mitglieder.find(m => this.personKey(m) === key)
       return member ? this.vollerName(member) : key
     },
-    /** Heutiges Datum als JJJJ-MM-TT — Vorbelegung eines neuen Geschäfts. */
+    /** Aktuelles UTC-Datum als JJJJ-MM-TT für ein neues Geschäft. */
     heute() {
       return new Date().toISOString().slice(0, 10)
     },
@@ -561,28 +572,28 @@ export default {
     verknuepfenOeffnen() {
       this.verknuepfenDialog = true
     },
-    // Verknüpft das eigene Geschäft mit einem offiziellen (wie Vorstoss→Geschäft):
-    // es wird als erledigt abgeschlossen, die Priorität wandert ins offizielle.
+    // Verknüpft das eigene Geschäft mit einem offiziellen und schliesst die Quelle ab.
     async verknuepfen(ziel) {
       if (!this.geschaeftId || !ziel?.id) return
+      const kontext = this.schreibKontext()
       try {
         const { data } = await axios.post(
-          generateUrl(`/apps/parlwin/geschaefte/${this.geschaeftId}/verknuepfen`),
+          generateUrl(`/apps/parlwin/geschaefte/${kontext.id}/verknuepfen`),
           { zielGeschaeftId: ziel.id }
         )
-        if (this.geschaeft) {
+        if (this.istSchreibKontextAktuell(kontext) && this.geschaeft) {
           this.geschaeft.verknuepftGeschaeftId = data.verknuepftGeschaeftId || ziel.id
           this.geschaeft.verknuepftGeschaeft = { id: ziel.id, nummer: ziel.nummer || '', titel: ziel.titel || '' }
           this.geschaeft.status = data.status || 'erledigt'
         }
-        this.verknuepfenDialog = false
+        if (this.istSchreibKontextAktuell(kontext)) this.verknuepfenDialog = false
         showSuccess('Mit dem offiziellen Geschäft verknüpft')
         // Das offizielle Geschäft trägt jetzt die übernommenen Angaben; das eigene
         // Ereignis lädt es nicht nach, und die Ansicht lädt nur dieses Geschäft (F150).
         if (this.geteilterBestand) { await this.geteilterBestand.nachladen([ziel.id]) }
-        this.melden('gespeichert', this.geschaeftId)
+        this.melden('gespeichert', kontext.id)
       } catch (e) {
-        showError('Verknüpfung fehlgeschlagen: ' + (e?.response?.data?.fehler || e?.message || ''))
+        showError('Das Geschäft konnte nicht verknüpft werden: ' + (e?.response?.data?.fehler || e?.message || ''))
       }
     },
     statusGeaendert(wert) {
@@ -607,6 +618,8 @@ export default {
     async neuesGeschaeftSpeichern() {
       const titel = (this.geschaeft?.titel || '').trim()
       if (!titel || this.speichernLaeuft) return
+      const kontext = this.schreibKontext()
+      const zustaendigkeiten = this._zustaendigkeitenBody()
       this.speichernLaeuft = true
       try {
         const { data } = await axios.post(generateUrl('/apps/parlwin/geschaefte'), {
@@ -619,26 +632,27 @@ export default {
         })
         const neueId = data?.id || 0
         // Die vorausgewählte Zuständigkeit (standardmässig der Erzeuger) am neu
-        // angelegten Geschäft festhalten — gleiche Payload-Bildung wie sonst.
-        if (neueId && this.ausgewaehltePersonKeys.length) {
+        // angelegten Geschäft mit derselben Datenbildung wie bei Änderungen speichern.
+        if (neueId && zustaendigkeiten.zustaendigkeiten.length) {
           try {
-            await axios.put(generateUrl(`/apps/parlwin/geschaefte/${neueId}`), this._zustaendigkeitenBody())
-          } catch (e) { /* Zuständigkeit ist nachträglich änderbar — nicht blockieren */ }
+            await axios.put(generateUrl(`/apps/parlwin/geschaefte/${neueId}`), zustaendigkeiten)
+          } catch (e) { /* Ein Fehler der zusätzlichen Zuständigkeit verwirft das angelegte Geschäft nicht. */ }
         }
         showSuccess('Gespeichert')
-        this.$emit('erstellt', neueId)
+        if (this.istSchreibKontextAktuell(kontext)) this.$emit('erstellt', neueId)
+        else this.melden('gespeichert', neueId)
       } catch (e) {
-        showError('Geschäft konnte nicht erstellt werden: ' + (e?.response?.data?.fehler || e?.message || ''))
+        showError('Das Geschäft konnte nicht erstellt werden: ' + (e?.response?.data?.fehler || e?.message || ''))
       } finally {
-        this.speichernLaeuft = false
+        if (this.istSchreibKontextAktuell(kontext)) this.speichernLaeuft = false
       }
     },
-    // Titel, Typ, Status und Datum eines selbst angelegten Geschäfts speichern
-    // sofort — wie jede andere Eingabe in dieser Maske.
+    // Speichert abgeschlossene Stammdatenänderungen eines bestehenden eigenen Geschäfts.
     async stammdatenSpeichern() {
       if (!this.istEigenes || !this.geschaeft?.id) return
+      const id = this.geschaeft.id
       try {
-        await axios.put(generateUrl(`/apps/parlwin/geschaefte/${this.geschaeft.id}/stammdaten`), {
+        await axios.put(generateUrl(`/apps/parlwin/geschaefte/${id}/stammdaten`), {
           titel: this.geschaeft.titel || '',
           typ: this.geschaeft.typ || '',
           status: this.geschaeft.status || '',
@@ -647,9 +661,9 @@ export default {
           kommission: this.geschaeft.kommission || '',
         })
         showSuccess('Gespeichert')
-        this.melden('gespeichert', this.geschaeftId)
+        this.melden('gespeichert', id)
       } catch (e) {
-        showError('Geschäft konnte nicht gespeichert werden: ' + (e?.response?.data?.fehler || e?.message || ''))
+        showError('Das Geschäft konnte nicht gespeichert werden: ' + (e?.response?.data?.fehler || e?.message || ''))
       }
     },
     aenderungZustaendig(options) {
@@ -665,6 +679,15 @@ export default {
       this.speichereZustaendigkeiten()
     },
     async ladeDetail() {
+      const id = this.geschaeftId
+      const kontext = this.detailKontextNummer
+      const ladung = ++this.detailLadeNummer
+      const nummer = ++this.detailAnfrageNummer
+      const votumNummer = this.votumSchreibNummer
+      const votumOffen = this._votumAuftrag && this.istSchreibKontextAktuell(this._votumAuftrag) && !this._votumAuftrag.abgeschlossen
+      const beschlussNummer = this.beschlussSchreibNummer
+      const beschlussOffen = this._beschlussAuftrag && this.istSchreibKontextAktuell(this._beschlussAuftrag) && this._beschlussAuftrag.offen > 0
+      const aktuell = () => this.detailKontextNummer === kontext && this.geschaeftId === id && this.detailLadeNummer === ladung
       // Neu-Modus: es gibt noch nichts zu laden. Dieselbe Maske sammelt die
       // Eingaben, angelegt wird erst beim Speichern.
       if (!this.geschaeftId) {
@@ -675,8 +698,7 @@ export default {
           nummer: '',
           typ: 'Eigenes Geschäft',
           status: 'Pendent',
-          // Ein neu erfasstes Geschäft entsteht heute — das ist in aller Regel
-          // das gesuchte Datum und bleibt änderbar.
+          // Änderbare Vorbelegung mit dem aktuellen UTC-Datum.
           datum: this.heute(),
           inhalt: '',
           kommission: this.vorauswahlKommission || '',
@@ -693,52 +715,85 @@ export default {
       }
       this.laden = true
       try {
-        const { data } = await axios.get(generateUrl(`/apps/parlwin/geschaefte/${this.geschaeftId}`))
-        this.geschaeft = data
+        const { data } = await axios.get(generateUrl(`/apps/parlwin/geschaefte/${id}`))
+        if (!aktuell()) return
+        const vorher = this.geschaeft?.id === id ? this.geschaeft : null
+        const wert = this.beschlussWert
+        const beschlussSchluessel = wert ? (wert.freitext ? '' : (wert.value || '')) + '\n' + (wert.freitext ? (wert.label || '') : '') : null
+        const beschlussEntwurf = vorher && (beschlussSchluessel !== this.beschlussZuletztGespeichert
+          || this.beschlussSchreibNummer > beschlussNummer || beschlussOffen
+          || (this._beschlussAuftrag && this.istSchreibKontextAktuell(this._beschlussAuftrag) && this._beschlussAuftrag.offen > 0))
+        const votumEntwurf = vorher && (this.votumDirty || this.votumSchreibNummer > votumNummer || votumOffen || (this._votumAuftrag
+          && this.istSchreibKontextAktuell(this._votumAuftrag) && !this._votumAuftrag.abgeschlossen))
+        const prioritaetEntwurf = vorher && this._prioritaetAuftrag && this.istSchreibKontextAktuell(this._prioritaetAuftrag)
+          && (this._prioritaetAuftrag.offen || this._prioritaetAuftrag.nummer > nummer)
+        this.geschaeft = {
+          ...data,
+          ...(vorher ? { aktionen: vorher.aktionen, zustaendigkeiten: vorher.zustaendigkeiten } : {}),
+          ...(prioritaetEntwurf ? { prioritaet: vorher.prioritaet } : {}),
+          ...(beschlussEntwurf ? {
+            letzterBeschluss: vorher.letzterBeschluss, fraktionsstatus: vorher.fraktionsstatus,
+            letzteFraktionsentscheidungAm: vorher.letzteFraktionsentscheidungAm,
+          } : {}),
+        }
+        this.uebernehmeNachladeFelder(data, nummer, true)
         this.ladeVerknuepfteVorstoesse()
         this.ladeVerknuepfteEigene()
 
-        const zustaendigkeiten = data.zustaendigkeiten || []
-        this.ausgewaehltePersonKeys = zustaendigkeiten.map(z => z.personKey)
-        const haupt = zustaendigkeiten.find(z => z.istHaupt)
-        this.hauptPersonKey = haupt?.personKey || ''
         this.synchronisiereHauptPersonKey()
         const lb = data.letzterBeschluss || null
-        this.beschlussAktionId = null
-        if (!lb) {
-          this.beschlussWert = null
-          this.beschlussZuletztGespeichert = null
-        } else if (lb.aktionCode) {
-          this.beschlussWert = { label: lb.titel || lb.aktionCode, value: lb.aktionCode }
-          this.beschlussZuletztGespeichert = lb.aktionCode + '\n'
-        } else {
-          this.beschlussWert = { label: lb.text || '', value: '', freitext: true }
-          this.beschlussZuletztGespeichert = '\n' + (lb.text || '')
+        if (!beschlussEntwurf) {
+          this.beschlussAktionId = null
+          if (!lb) {
+            this.beschlussWert = null
+            this.beschlussZuletztGespeichert = null
+          } else if (lb.aktionCode) {
+            this.beschlussWert = { label: lb.titel || lb.aktionCode, value: lb.aktionCode }
+            this.beschlussZuletztGespeichert = lb.aktionCode + '\n'
+          } else {
+            this.beschlussWert = { label: lb.text || '', value: '', freitext: true }
+            this.beschlussZuletztGespeichert = '\n' + (lb.text || '')
+          }
         }
         const av = data.aktuellesVotum || null
-        this.votumHtml = av?.text || ''
-        this.votumAktionId = av?.id || null
-        this.votumDirty = false
+        if (!votumEntwurf) {
+          this.votumHtml = av?.text || ''
+          this.votumAktionId = av?.id || null
+          this.votumDirty = false
+        }
       } catch (e) {
+        if (!aktuell()) return
         this.geschaeft = null
         console.error(e)
       } finally {
-        this.laden = false
+        if (aktuell()) this.laden = false
       }
     },
     async ladeVerknuepfteVorstoesse() {
+      const id = this.geschaeftId
+      const kontext = this.detailKontextNummer
+      const nummer = ++this.vorstoesseLadeNummer
+      const aktuell = () => this.geschaeftId === id && this.detailKontextNummer === kontext && this.vorstoesseLadeNummer === nummer
       try {
-        const { data } = await axios.get(generateUrl(`/apps/parlwin/vorstoesse/geschaeft/${this.geschaeftId}`))
+        const { data } = await axios.get(generateUrl(`/apps/parlwin/vorstoesse/geschaeft/${id}`))
+        if (!aktuell()) return
         this.verknuepfteVorstoesse = Array.isArray(data) ? data : []
       } catch (e) {
+        if (!aktuell()) return
         this.verknuepfteVorstoesse = []
       }
     },
     async ladeVerknuepfteEigene() {
+      const id = this.geschaeftId
+      const kontext = this.detailKontextNummer
+      const nummer = ++this.eigeneLadeNummer
+      const aktuell = () => this.geschaeftId === id && this.detailKontextNummer === kontext && this.eigeneLadeNummer === nummer
       try {
-        const { data } = await axios.get(generateUrl(`/apps/parlwin/geschaefte/${this.geschaeftId}/verknuepfte-eigene`))
+        const { data } = await axios.get(generateUrl(`/apps/parlwin/geschaefte/${id}/verknuepfte-eigene`))
+        if (!aktuell()) return
         this.verknuepfteEigene = Array.isArray(data) ? data : []
       } catch (e) {
+        if (!aktuell()) return
         this.verknuepfteEigene = []
       }
     },
@@ -756,11 +811,11 @@ export default {
       const type = event?.type || ''
       const changedId = Number(event?.payload?.id || 0)
       if (type === 'fraktionssitzung.updated' || type === 'fraktion.roles.updated') {
-        // Seltene globale Konfigurationsänderung – Full-Reload nötig
+        // Änderungen an Sitzungsmodus oder Rollen erfordern den vollständigen Detailstand.
         this.ladeDetail()
         return
       }
-      if (type === 'sync.completed') {
+      if (ABGLEICH_ENDE.includes(type)) {
         // Sync: nur Aktionen und öffentliche Felder aktualisieren
         this._ladeAktionenNur()
         return
@@ -776,33 +831,48 @@ export default {
         return
       }
     },
-    // Lädt nur aktionen nach – ohne beschlussWert oder andere UI-State zu berühren
+    // Übernimmt die neu geladenen Aktionen, ohne den Beschlussentwurf zu ersetzen.
     async _ladeAktionenNur() {
+      const id = this.geschaeftId
+      const kontext = this.detailKontextNummer
+      const nummer = ++this.detailAnfrageNummer
+      const aktuell = () => this.geschaeftId === id && this.detailKontextNummer === kontext
       try {
-        const { data } = await axios.get(generateUrl(`/apps/parlwin/geschaefte/${this.geschaeftId}`))
-        if (this.geschaeft && Array.isArray(data?.aktionen)) {
-          this.geschaeft.aktionen = data.aktionen
-        }
+        const { data } = await axios.get(generateUrl(`/apps/parlwin/geschaefte/${id}`))
+        if (!aktuell() || this.geschaeft?.id !== id) return
+        this.uebernehmeNachladeFelder(data, nummer, false)
       } catch (e) {
-        console.error('Aktionen-Reload fehlgeschlagen:', e)
+        if (!aktuell() || nummer < this.aktionenStand) return
+        console.error('Die Aktionen konnten nicht nachgeladen werden:', e)
       }
     },
-    // Lädt Zuständigkeiten + Aktionen nach – ohne beschlussWert zu ändern
+    // Übernimmt Aktionen und Zuständigkeiten, ohne den Beschlussentwurf zu ersetzen.
     async _ladeZustaendigkeitenUndAktionen() {
+      const id = this.geschaeftId
+      const kontext = this.detailKontextNummer
+      const nummer = ++this.detailAnfrageNummer
+      const aktuell = () => this.geschaeftId === id && this.detailKontextNummer === kontext
       try {
-        const { data } = await axios.get(generateUrl(`/apps/parlwin/geschaefte/${this.geschaeftId}`))
-        if (!this.geschaeft) return
-        if (Array.isArray(data?.aktionen)) {
-          this.geschaeft.aktionen = data.aktionen
-        }
-        if (Array.isArray(data?.zustaendigkeiten)) {
-          this.geschaeft.zustaendigkeiten = data.zustaendigkeiten
-          this.ausgewaehltePersonKeys = data.zustaendigkeiten.map(z => z.personKey)
-          const haupt = data.zustaendigkeiten.find(z => z.istHaupt)
-          this.hauptPersonKey = haupt?.personKey || ''
-        }
+        const { data } = await axios.get(generateUrl(`/apps/parlwin/geschaefte/${id}`))
+        if (!aktuell() || this.geschaeft?.id !== id) return
+        this.uebernehmeNachladeFelder(data, nummer, true)
       } catch (e) {
-        console.error('Reload fehlgeschlagen:', e)
+        if (!aktuell() || nummer < Math.max(this.aktionenStand, this.zustaendigkeitenStand)) return
+        console.error('Die Geschäftsdaten konnten nicht nachgeladen werden:', e)
+      }
+    },
+    uebernehmeNachladeFelder(data, nummer, mitZustaendigkeiten) {
+      if (Array.isArray(data?.aktionen) && nummer >= this.aktionenStand) {
+        this.geschaeft.aktionen = data.aktionen
+        this.aktionenStand = nummer
+      }
+      const zustaendigkeitOffen = this._zustaendigkeitenAuftrag && this.istSchreibKontextAktuell(this._zustaendigkeitenAuftrag) && this._zustaendigkeitenAuftrag.offen
+      if (mitZustaendigkeiten && !zustaendigkeitOffen && Array.isArray(data?.zustaendigkeiten) && nummer >= this.zustaendigkeitenStand) {
+        this.geschaeft.zustaendigkeiten = data.zustaendigkeiten
+        this.ausgewaehltePersonKeys = data.zustaendigkeiten.map(z => z.personKey)
+        const haupt = data.zustaendigkeiten.find(z => z.istHaupt)
+        this.hauptPersonKey = haupt?.personKey || ''
+        this.zustaendigkeitenStand = nummer
       }
     },
     // Fügt eine Aktion zur lokalen Liste hinzu
@@ -810,31 +880,46 @@ export default {
       if (!this.geschaeft || !aktion) return
       if (!Array.isArray(this.geschaeft.aktionen)) this.geschaeft.aktionen = []
       this.geschaeft.aktionen.push(aktion)
+      this.aktionenStand = ++this.detailAnfrageNummer
     },
     // Aktualisiert eine bestehende Aktion in der lokalen Liste (in-place)
     _aktionAktualisieren(aktion) {
       if (!this.geschaeft || !aktion?.id) return
       const aktionen = this.geschaeft.aktionen || []
       const idx = aktionen.findIndex(a => a.id === aktion.id)
-      if (idx >= 0) aktionen[idx] = aktion
+      if (idx >= 0) {
+        aktionen[idx] = aktion
+        this.aktionenStand = ++this.detailAnfrageNummer
+      }
     },
     // Entfernt eine Aktion aus der lokalen Liste (in-place)
     _aktionEntfernen(aktionId) {
       if (!this.geschaeft) return
       const aktionen = this.geschaeft.aktionen || []
       const idx = aktionen.findIndex(a => a.id === aktionId)
-      if (idx >= 0) aktionen.splice(idx, 1)
+      if (idx >= 0) {
+        aktionen.splice(idx, 1)
+        this.aktionenStand = ++this.detailAnfrageNummer
+      }
     },
-    // Priorität speichert wie alle Eingaben sofort; leer = nicht gesetzt.
+    // Eine Auswahl speichert die Priorität; ein leerer Wert bedeutet «nicht gesetzt».
     async prioritaetGewaehlt(wert) {
       const prioritaet = wert || ''
+      const kontext = this.schreibKontext()
+      const auftrag = { ...kontext, nummer: ++this.detailAnfrageNummer, offen: true }
+      this._prioritaetAuftrag = auftrag
       try {
-        await axios.put(generateUrl(`/apps/parlwin/geschaefte/${this.geschaeftId}/prioritaet`), { prioritaet })
-        if (this.geschaeft) this.geschaeft.prioritaet = prioritaet
+        await axios.put(generateUrl(`/apps/parlwin/geschaefte/${kontext.id}/prioritaet`), { prioritaet })
+        if (this.istSchreibKontextAktuell(kontext) && this._prioritaetAuftrag === auftrag && this.geschaeft) {
+          this.geschaeft.prioritaet = prioritaet
+          auftrag.nummer = ++this.detailAnfrageNummer
+        }
         showSuccess('Priorität gespeichert')
-        this.melden('gespeichert', this.geschaeftId)
+        this.melden('gespeichert', kontext.id)
       } catch (e) {
-        showError('Priorität konnte nicht gespeichert werden: ' + (e?.response?.data?.fehler || e?.message || ''))
+        showError('Die Priorität konnte nicht gespeichert werden: ' + (e?.response?.data?.fehler || e?.message || ''))
+      } finally {
+        auftrag.offen = false
       }
     },
     // Baut den Zuständigkeits-Payload aus der aktuellen Auswahl. Eine Stelle,
@@ -851,17 +936,25 @@ export default {
       return { zustaendigkeiten, haupt_person_key: this.hauptPersonKey }
     },
     async speichereZustaendigkeiten() {
+      const kontext = this.schreibKontext()
+      const body = this._zustaendigkeitenBody()
+      const auftrag = { ...kontext, nummer: ++this.detailAnfrageNummer, offen: true }
+      this._zustaendigkeitenAuftrag = auftrag
+      this.zustaendigkeitenStand = auftrag.nummer
       try {
-        const { data } = await axios.put(generateUrl(`/apps/parlwin/geschaefte/${this.geschaeftId}`), this._zustaendigkeitenBody())
-        if (this.geschaeft && Array.isArray(data?.zustaendigkeiten)) {
+        const { data } = await axios.put(generateUrl(`/apps/parlwin/geschaefte/${kontext.id}`), body)
+        if (this.istSchreibKontextAktuell(kontext) && this._zustaendigkeitenAuftrag === auftrag && this.geschaeft && Array.isArray(data?.zustaendigkeiten)) {
           this.geschaeft.zustaendigkeiten = data.zustaendigkeiten
+          this.zustaendigkeitenStand = ++this.detailAnfrageNummer
         }
-        // Nur Aktionen neu laden (Audit-Trail-Eintrag) – kein Full-Reload
-        await this._ladeAktionenNur()
+        // Den neuen Verlaufseintrag über die Aktionsliste nachladen.
+        if (this.istSchreibKontextAktuell(kontext) && this._zustaendigkeitenAuftrag === auftrag) await this._ladeAktionenNur()
         showSuccess('Zuständigkeiten gespeichert')
-        this.melden('gespeichert', this.geschaeftId)
+        this.melden('gespeichert', kontext.id)
       } catch (e) {
-        showError('Fehler beim Speichern der Zuständigkeiten')
+        showError('Die Zuständigkeiten konnten nicht gespeichert werden')
+      } finally {
+        auftrag.offen = false
       }
     },
     /**
@@ -873,6 +966,7 @@ export default {
       if (!this.geschaeft) return
       const andere = (this.geschaeft.aktionen || []).filter(a => a.aktionTyp !== 'notiz')
       this.geschaeft.aktionen = [...andere, ...(Array.isArray(neu) ? neu : [])]
+      this.aktionenStand = ++this.detailAnfrageNummer
     },
     /** Wie onNotizenGeaendert, aber für die Sitzungsnotizen-Kategorie. */
     onSitzungsnotizenGeaendert(neu) {
@@ -880,6 +974,7 @@ export default {
       const liste = Array.isArray(neu) ? neu : []
       const andere = (this.geschaeft.aktionen || []).filter(a => a.aktionTyp !== 'sitzungsnotiz')
       this.geschaeft.aktionen = [...andere, ...liste]
+      this.aktionenStand = ++this.detailAnfrageNummer
       // Die Sitzung zeigt dieselben Sitzungsnotizen in der Zeile des Traktandums.
       this.melden('sitzungsnotizenGeaendert', this.geschaeftId, liste)
     },
@@ -894,8 +989,8 @@ export default {
     },
     /**
      * Eine in der Aktionszeitleiste wiederhergestellte Notiz zurück in die
-     * Aktionsliste übernehmen (geloescht=false) — sie wandert damit von der
-     * Zeitleiste zurück in ihre Notizen-Liste.
+     * Aktionsliste übernehmen (geloescht=false). Die Notiz erscheint wieder
+     * in ihrer Notizliste.
      */
     onNotizWiederhergestellt(data) {
       if (!this.geschaeft || !data?.id) return
@@ -904,6 +999,7 @@ export default {
       const kopie = [...this.geschaeft.aktionen]
       kopie[idx] = data
       this.geschaeft.aktionen = kopie
+      this.aktionenStand = ++this.detailAnfrageNummer
     },
     /**
      * Ob eine der Notizen-Listen einen offenen Editor mit ungespeicherten
@@ -924,133 +1020,212 @@ export default {
       }
     },
     beschlussSpeichern() {
-      // Wert JETZT capturen (nicht erst in der Kette), sonst kann ein
-      // dazwischen laufendes ladeDetail() den Wert zurücksetzen.
-      const wert = this.beschlussWert
-      // Serialisierung wie bei Notizen: verhindert doppelte POSTs bei
-      // Blur während laufendem Debounce-Save.
-      this._beschlussKette = (this._beschlussKette || Promise.resolve()).then(() => this._beschlussSpeichernIntern(wert))
+      // Den aktuellen Wert vor dem Einreihen kopieren, damit Nachladen ihn nicht ersetzt.
+      const wert = this.beschlussWert ? { ...this.beschlussWert } : null
+      const auftrag = this.beschlussAuftrag()
+      this.beschlussSchreibNummer++
+      auftrag.offen++
+      // Nacheinander ausgeführte Aufträge verwenden die zuerst gespeicherte Aktions-ID weiter.
+      this._beschlussKette = (this._beschlussKette || Promise.resolve()).then(() => this._beschlussSpeichernIntern(wert, auftrag)).finally(() => { auftrag.offen-- })
       return this._beschlussKette
     },
-    async _beschlussSpeichernIntern(wert) {
+    beschlussAuftrag() {
+      const gleicheErfassung = this._beschlussAuftrag && this.istSchreibKontextAktuell(this._beschlussAuftrag)
+      if (!this._beschlussAuftrag || this._beschlussAuftrag.beendet || !this.istSchreibKontextAktuell(this._beschlussAuftrag)) {
+        this._beschlussAuftrag = {
+          ...this.schreibKontext(), aktionId: gleicheErfassung && this._beschlussAuftrag.beendet ? null : this.beschlussAktionId,
+          gespeichert: gleicheErfassung && this._beschlussAuftrag.offen > 0 ? null : this.beschlussZuletztGespeichert, beendet: false, offen: 0,
+        }
+      }
+      return this._beschlussAuftrag
+    },
+    async _beschlussSpeichernIntern(wert, auftrag = this.beschlussAuftrag()) {
       if (!wert) return
       const code = wert.freitext ? '' : (wert.value || '')
       const text = wert.freitext ? (wert.label || '') : ''
       const schluessel = code + '\n' + text
-      if (schluessel === this.beschlussZuletztGespeichert) return
+      if (schluessel === auftrag.gespeichert) return
       try {
         let data
-        if (this.beschlussAktionId) {
-          // Gleiche Eingabe-Session → bestehende Aktion aktualisieren
+        if (auftrag.aktionId) {
+          // Innerhalb derselben Eingabe die bestehende Aktion aktualisieren.
           const antwort = await axios.put(
-            generateUrl(`/apps/parlwin/geschaefte/${this.geschaeftId}/beschluesse/${this.beschlussAktionId}`),
+            generateUrl(`/apps/parlwin/geschaefte/${auftrag.id}/beschluesse/${auftrag.aktionId}`),
             { code, text }
           )
           data = antwort.data
-          this._aktionAktualisieren(data)
+          if (this.istSchreibKontextAktuell(auftrag)) this._aktionAktualisieren(data)
         } else {
           const antwort = await axios.post(
-            generateUrl(`/apps/parlwin/geschaefte/${this.geschaeftId}/beschluesse`),
+            generateUrl(`/apps/parlwin/geschaefte/${auftrag.id}/beschluesse`),
             { code, text }
           )
           data = antwort.data
-          this.beschlussAktionId = data?.id || null
-          this._aktionHinzufuegen(data)
+          auftrag.aktionId = data?.id || null
+          if (this.istSchreibKontextAktuell(auftrag)) this._aktionHinzufuegen(data)
         }
-        this.beschlussZuletztGespeichert = schluessel
-        if (this.geschaeft) {
+        auftrag.gespeichert = schluessel
+        if (this.istSchreibKontextAktuell(auftrag)) {
+          this.beschlussAktionId = auftrag.aktionId
+          this.beschlussZuletztGespeichert = schluessel
+        }
+        if (this.istSchreibKontextAktuell(auftrag) && this.geschaeft) {
           this.geschaeft.letzterBeschluss = data
             ? { aktionCode: code, titel: data.titel || wert.label || code, text }
             : null
           this.geschaeft.fraktionsstatus = 'entschieden'
         }
         showSuccess('Beschluss gespeichert')
-        this.melden('gespeichert', this.geschaeftId)
+        this.melden('gespeichert', auftrag.id)
       } catch (e) {
-        showError('Fehler beim Speichern des Beschlusses')
+        showError('Der Beschluss konnte nicht gespeichert werden')
       }
     },
     async beschlussSessionBeenden() {
-      // Fokus-Verlust = Eingabe-Session zu Ende: laufende Speicherung abwarten,
-      // danach führt eine erneute Änderung zu einer NEUEN Aktion (History).
+      // Der Fokusverlust beendet die Eingabe nach der laufenden Speicherung.
+      // Eine spätere Änderung beginnt eine neue Aktion für den Verlauf.
+      const auftrag = this._beschlussAuftrag
+      const kontext = auftrag || this.schreibKontext()
+      if (auftrag) auftrag.beendet = true
       await this._beschlussKette
-      this.beschlussAktionId = null
+      if (this.istSchreibKontextAktuell(kontext) && this._beschlussAuftrag === auftrag) this.beschlussAktionId = null
     },
     async beschlussZuruecknehmen() {
-      try {
-        const { data } = await axios.delete(
-          generateUrl(`/apps/parlwin/geschaefte/${this.geschaeftId}/beschluesse`)
-        )
-        this.beschlussWert = null
-        this.beschlussAktionId = null
-        this.beschlussZuletztGespeichert = null
-        if (data) this._aktionHinzufuegen(data)
-        if (this.geschaeft) {
-          this.geschaeft.letzterBeschluss = null
-          this.geschaeft.fraktionsstatus = null
+      const kontext = this.schreibKontext()
+      const vorher = this._beschlussKette
+      const auftrag = this.beschlussAuftrag()
+      auftrag.beendet = true
+      auftrag.offen++
+      const nummer = ++this.beschlussSchreibNummer
+      const lauf = async () => {
+        try {
+          const { data } = await axios.delete(
+            generateUrl(`/apps/parlwin/geschaefte/${kontext.id}/beschluesse`)
+          )
+          if (this.istSchreibKontextAktuell(kontext)) {
+            if (this.beschlussSchreibNummer === nummer) this.beschlussWert = null
+            this.beschlussAktionId = null
+            this.beschlussZuletztGespeichert = null
+            if (data) this._aktionHinzufuegen(data)
+          }
+          if (this.istSchreibKontextAktuell(kontext) && this.geschaeft) {
+            this.geschaeft.letzterBeschluss = null
+            this.geschaeft.fraktionsstatus = null
+          }
+          showSuccess('Beschluss zurückgenommen')
+          this.melden('gespeichert', kontext.id)
+        } catch (e) {
+          showError('Der Beschluss konnte nicht zurückgenommen werden')
         }
-        showSuccess('Beschluss zurückgenommen')
-        this.melden('gespeichert', this.geschaeftId)
-      } catch (e) {
-        showError('Fehler beim Zurücknehmen des Beschlusses')
       }
+      this._beschlussKette = (vorher || Promise.resolve()).then(lauf).finally(() => { auftrag.offen-- })
+      await this._beschlussKette
     },
     async votumSpeichern() {
-      // Legacy: nicht mehr genutzt (Autosave). Wird beibehalten, falls etwas
-      // ausserhalb dieser Komponente noch darauf verweisen sollte.
+      // Bestehender Einstieg in die sofortige Speicherung des Votums.
       await this.votumSofortSpeichern()
     },
     votumGeaendert(neuerHtml) {
-      // Wird von PwWysiwyg via @update:model-value ausgelöst.
-      // v-model setzt votumHtml bereits; hier nur das Kennzeichen «geändert» und
-      // der Timer für das automatische Speichern.
+      // Übernimmt den Editorwert und plant die automatische Speicherung nach 800ms.
       if (typeof neuerHtml === 'string') {
         this.votumHtml = neuerHtml
       }
       this.votumDirty = true
       this.votumStatus = ''
       if (this.votumSpeicherTimer) clearTimeout(this.votumSpeicherTimer)
-      this.votumSpeicherTimer = setTimeout(() => this.votumSpeichernJetzt(), 800)
+      const auftrag = { ...this.schreibKontext(), text: this.votumHtml, nummer: ++this.votumSchreibNummer, begonnen: false }
+      this._votumAuftrag = auftrag
+      this.votumSpeicherTimer = setTimeout(() => this.votumSpeichernJetzt(auftrag), 800)
     },
     async votumSofortSpeichern() {
-      if (!this.votumDirty) return
+      if (!this.votumDirty) {
+        if (this._votumAuftrag && this.istSchreibKontextAktuell(this._votumAuftrag)) return this._votumAuftrag.lauf
+        return
+      }
       if (this.votumSpeicherTimer) {
         clearTimeout(this.votumSpeicherTimer)
         this.votumSpeicherTimer = null
       }
-      await this.votumSpeichernJetzt()
-    },
-    async votumSpeichernJetzt() {
-      this.votumSpeicherTimer = null
-      if (!this.votumDirty) return
-      this.votumDirty = false
-      try {
-        const { data } = await axios.put(generateUrl(`/apps/parlwin/geschaefte/${this.geschaeftId}/votum`), {
-          text: this.votumHtml,
-        })
-        this.votumAktionId = data?.id || this.votumAktionId
-        this.votumStatus = 'Gespeichert'
-        this.melden('gespeichert', this.geschaeftId)
-      } catch (e) {
-        this.votumStatus = 'Fehler beim Speichern'
-        this.votumDirty = true
-        showError('Fehler beim Speichern des Votums')
+      if (!this._votumAuftrag || !this.istSchreibKontextAktuell(this._votumAuftrag) || this._votumAuftrag.text !== this.votumHtml) {
+        this._votumAuftrag = { ...this.schreibKontext(), text: this.votumHtml, nummer: ++this.votumSchreibNummer, begonnen: false }
       }
+      await this.votumSpeichernJetzt(this._votumAuftrag)
+    },
+    async votumSpeichernJetzt(auftrag = this._votumAuftrag) {
+      if (!auftrag) {
+        if (!this.votumDirty) return
+        auftrag = { ...this.schreibKontext(), text: this.votumHtml, nummer: ++this.votumSchreibNummer, begonnen: false }
+        this._votumAuftrag = auftrag
+      }
+      if (auftrag.begonnen) return auftrag.lauf
+      auftrag.begonnen = true
+      auftrag.abgeschlossen = false
+      auftrag.fehlgeschlagen = false
+      if (this._votumAuftrag === auftrag) {
+        if (this.votumSpeicherTimer) clearTimeout(this.votumSpeicherTimer)
+        this.votumSpeicherTimer = null
+      }
+      const aktuell = () => this.istSchreibKontextAktuell(auftrag) && this._votumAuftrag === auftrag
+      if (aktuell()) this.votumDirty = false
+      this._votumKetten ||= new Map()
+      const lauf = async () => {
+        try {
+          const { data } = await axios.put(generateUrl(`/apps/parlwin/geschaefte/${auftrag.id}/votum`), {
+            text: auftrag.text,
+          })
+          if (aktuell()) {
+            this.votumAktionId = data?.id || this.votumAktionId
+            this.votumStatus = 'Gespeichert'
+          }
+          auftrag.abgeschlossen = true
+          this.melden('gespeichert', auftrag.id)
+        } catch (e) {
+          auftrag.abgeschlossen = true
+          auftrag.fehlgeschlagen = true
+          if (aktuell()) {
+            this.votumStatus = 'Speichern fehlgeschlagen'
+            this.votumDirty = true
+            auftrag.begonnen = false
+          }
+          showError('Das Votum konnte nicht gespeichert werden')
+        }
+      }
+      auftrag.lauf = (this._votumKetten.get(auftrag.id) || Promise.resolve()).then(lauf)
+      this._votumKetten.set(auftrag.id, auftrag.lauf)
+      try { return await auftrag.lauf }
+      finally { if (this._votumKetten.get(auftrag.id) === auftrag.lauf) this._votumKetten.delete(auftrag.id) }
     },
     async votumArchivieren() {
-      await this.votumSofortSpeichern()
-      try {
-        await axios.post(generateUrl(`/apps/parlwin/geschaefte/${this.geschaeftId}/votum/archivieren`))
-        this.votumHtml = ''
-        this.votumAktionId = null
-        this.votumDirty = false
-        this.votumStatus = 'Votum archiviert'
-        showSuccess('Votum archiviert')
-        await this.ladeDetail()
-        this.melden('gespeichert', this.geschaeftId)
-      } catch (e) {
-        showError('Fehler beim Archivieren des Votums')
+      const kontext = this.schreibKontext()
+      const speichern = this.votumSofortSpeichern()
+      const auftrag = this._votumAuftrag && this.istSchreibKontextAktuell(this._votumAuftrag) ? this._votumAuftrag : null
+      const aktuell = () => this.istSchreibKontextAktuell(kontext) && (auftrag
+        ? this._votumAuftrag === auftrag
+        : !this._votumAuftrag || !this.istSchreibKontextAktuell(this._votumAuftrag))
+      this._votumKetten ||= new Map()
+      const vorher = this._votumKetten.get(kontext.id) || Promise.resolve()
+      const archivieren = async () => {
+        await speichern
+        if (auftrag?.fehlgeschlagen) return
+        try {
+          await axios.post(generateUrl(`/apps/parlwin/geschaefte/${kontext.id}/votum/archivieren`))
+          if (aktuell()) {
+            this.votumHtml = ''
+            this.votumAktionId = null
+            this.votumDirty = false
+            this.votumStatus = 'Votum archiviert'
+          }
+          showSuccess('Votum archiviert')
+          if (aktuell()) await this.ladeDetail()
+          this.melden('gespeichert', kontext.id)
+        } catch (e) {
+          showError('Das Votum konnte nicht archiviert werden')
+        }
       }
+      const lauf = vorher.then(archivieren)
+      this._votumKetten.set(kontext.id, lauf)
+      try { return await lauf }
+      finally { if (this._votumKetten.get(kontext.id) === lauf) this._votumKetten.delete(kontext.id) }
     },
     _scrollContainer() {
       let el = this.$el?.parentElement
@@ -1062,28 +1237,21 @@ export default {
       return null
     },
     async _mitScrollSchutz(fn) {
+      const kontext = this.schreibKontext()
       const c = this._scrollContainer()
       const top = c ? c.scrollTop : window.scrollY
       await fn()
+      if (!this.istSchreibKontextAktuell(kontext)) return
       await this.$nextTick()
+      if (!this.istSchreibKontextAktuell(kontext)) return
       if (c) c.scrollTop = top
       else window.scrollTo({ top, behavior: 'instant' })
     },
     formatieredatum(datum) {
-      if (!datum) return ''
-      try {
-        return new Date(datum).toLocaleDateString('de-CH')
-      } catch {
-        return datum
-      }
+      return formatiereDatum(datum)
     },
     formatiereZeitpunkt(wert) {
-      if (!wert) return '—'
-      try {
-        return new Date(wert).toLocaleString('de-CH')
-      } catch {
-        return wert
-      }
+      return formatiereZeitpunkt(wert)
     },
     fraktionsstatusLabel(status) {
       if (status === 'neu_zu_entscheiden') return 'Neu zu entscheiden'

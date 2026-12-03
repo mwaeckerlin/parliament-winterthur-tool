@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mount, shallowMount } from '@vue/test-utils'
 import PwSelect from '../components/PwSelect.vue'
+import PwMultiSelect from '@parlwin/components/PwMultiSelect.vue'
 import PwKommissionSelect from '../components/PwKommissionSelect.vue'
 import PwPrioritaetSelect from '../components/PwPrioritaetSelect.vue'
 import PwTypSelect from '../components/PwTypSelect.vue'
@@ -93,5 +94,34 @@ describe('PwDatumInput – einheitliches Datumsfeld', () => {
     input.element.value = '2026-09-01'
     await input.trigger('change')
     expect(w.emitted('update:model-value')[0]).toEqual(['2026-09-01'])
+  })
+})
+
+describe('PwMultiSelect: bestehende Eingaben beim Drucken (F15)', () => {
+  it('erhält null, Attribute und unveränderte Auswahlereignisse (F15)', async () => {
+    const option = { label: 'A', value: 'a' }
+    const wrapper = shallowMount(PwMultiSelect, {
+      props: { modelValue: null, options: [option] },
+      attrs: { placeholder: '—', 'input-label': 'Zuständigkeit', class: 'pw-inline-select' },
+      global: { stubs: { NcSelect: {
+        ...NcSelectStub,
+        template: '<div class="nc-select-stub"><slot name="footer" /></div>',
+      } } },
+    })
+    try {
+      const select = wrapper.findComponent({ name: 'NcSelect' })
+      expect(wrapper.element).toBe(select.element)
+      expect(wrapper.vm.$el).toBe(select.element)
+      expect(select.props('modelValue')).toBeNull()
+      expect(select.props('options')).toEqual([option])
+      expect(select.attributes('placeholder')).toBe('—')
+      expect(select.attributes('input-label')).toBe('Zuständigkeit')
+      expect(select.classes()).toContain('pw-inline-select')
+      select.vm.$emit('update:model-value', [option])
+      expect(wrapper.emitted('update:model-value')).toEqual([[[option]]])
+      await wrapper.setProps({ modelValue: [option] })
+      expect(select.props('modelValue')).toEqual([option])
+      expect(select.props('options')).toEqual([])
+    } finally { wrapper.unmount() }
   })
 })

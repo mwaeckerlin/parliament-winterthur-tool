@@ -26,7 +26,7 @@ export const IDS_JE_ANFRAGE = 200
  */
 export const ABGLEICH_ENDE = ['sync.completed', 'sync.cancelled', 'sync.failed']
 
-/** Grenze gegen eine endlose Schleife: 50 Seiten sind 50'000 Geschäfte, weit jenseits des Bestands. */
+/** Begrenzt eine vollständige Ladung auf 50 Seiten mit insgesamt höchstens 50'000 Geschäften. */
 const HOECHSTENS_SEITEN = 50
 
 const URL_GESCHAEFTE = () => generateUrl('/apps/parlwin/geschaefte')
@@ -49,6 +49,7 @@ function nachDatum(a, b) {
 export function erzeugeBestand({ client = axios } = {}) {
   const zustand = reactive({ geschaefte: [], geladen: false, laden: false, fehler: '', version: 0 })
   let ladevorgang = null
+  let angefordert = false
   // Verlangt jemand während einer Ladung den neuen Stand, folgt ihr eine weitere.
   let nochEinmal = false
   // Geschäfte, die ein Ereignis während der ersten Ladung nennt; sie kommen danach.
@@ -70,20 +71,20 @@ export function erzeugeBestand({ client = axios } = {}) {
   /** Eine Runde über alle Seiten, erledigte eingeschlossen. */
   async function ganzeListe() {
     const nummer = zaehler++
-    const alle = []
+    const alle = new Map()
     for (let seite = 0; seite < HOECHSTENS_SEITEN; seite++) {
       const { data } = await client.get(URL_GESCHAEFTE(), {
         params: { show_erledigt: 1, limit: SEITE, offset: seite * SEITE },
       })
       const teil = Array.isArray(data) ? data : []
-      alle.push(...teil)
+      teil.forEach(g => alle.set(g.id, g))
       if (teil.length < SEITE) { break }
     }
     // Was seit dem Beginn dieser Runde nachgeladen wurde, ist neuer als ihre
     // Antwort und bleibt, wie es ist: geändert, neu oder entfernt.
     const neuer = (id) => stand(id) > nummer
     const jetzt = new Map(zustand.geschaefte.map((g) => [g.id, g]))
-    const ziel = alle.flatMap((g) => {
+    const ziel = [...alle.values()].flatMap((g) => {
       if (!neuer(g.id)) { return [g] }
       return jetzt.has(g.id) ? [jetzt.get(g.id)] : []
     })
@@ -108,6 +109,7 @@ export function erzeugeBestand({ client = axios } = {}) {
       return ladevorgang
     }
     if (zustand.geladen && !neu) { return zustand.geschaefte }
+    angefordert = true
     ladevorgang = (async () => {
       zustand.laden = true
       try {
@@ -200,8 +202,11 @@ export function erzeugeBestand({ client = axios } = {}) {
         alles = true
       }
     }
-    // Ohne frühere und ohne laufende Ladung bringt das erste Laden alles.
-    if (!zustand.geladen && !ladevorgang) { return Promise.resolve() }
+    // Nach einem endgültigen Erstladefehler braucht ein relevantes Ereignis
+    // den ganzen Bestand. Vor dem ersten angeforderten Laden bleibt es still.
+    if (!zustand.geladen && !ladevorgang) {
+      return angefordert && (alles || ids.size > 0) ? laden() : Promise.resolve()
+    }
     return alles ? laden({ neu: true }) : nachladen([...ids])
   }
 

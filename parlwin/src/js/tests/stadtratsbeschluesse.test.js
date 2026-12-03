@@ -278,6 +278,23 @@ describe('Stadtratsbeschlüsse nach einem Ereignis (F144, F147)', () => {
 
   const anfragen = () => axios.get.mock.calls.filter(([url]) => String(url).endsWith('/stadtratsbeschluesse'))
 
+  it('behält beim ersten Laden die Ladeanzeige bis zur jüngsten Antwort (F144)', async () => {
+    const offen = []
+    axios.get.mockImplementation(() => new Promise(weiter => { offen.push(weiter) }))
+    const w = mount(Stadtratsbeschluesseliste, { global: { stubs: { Teleport: true, NotizenListe: true } } })
+    echtzeit.empfaenger({ type: 'stadtratsbeschluesse.updated', payload: { id: 1 } })
+    await vi.advanceTimersByTimeAsync(BUENDEL_MS)
+    expect(offen).toHaveLength(2)
+    offen[0]({ data: BESCHLUESSE })
+    await flushPromises()
+    expect(w.find('.pw-laden').exists(), 'die alte Antwort beendet die noch laufende Erstladung').toBe(true)
+    offen[1]({ data: BESCHLUESSE })
+    await flushPromises()
+    expect(w.find('.pw-srb-karte h3').text()).toBe(BESCHLUESSE[0].titel)
+    expect(w.find('.pw-laden').exists()).toBe(false)
+    w.unmount()
+  })
+
   it('bündelt die Ereignisse einer Frist zu einer Anfrage und gleicht die Karten an Ort und Stelle an', async () => {
     const w = await liste()
     const vorher = w.vm.beschluesse[0]

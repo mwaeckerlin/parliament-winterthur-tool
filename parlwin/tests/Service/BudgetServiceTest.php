@@ -46,7 +46,7 @@ class BudgetServiceTest extends TestCase {
      * @param array<int, \OCA\ParliamentWinterthur\Db\BudgetAntrag> $antraegeListe
      * @param array<int, string> $statusMap
      */
-    private function service(string $zuordnungJson, array $antraegeListe = [], array $statusMap = []): BudgetService {
+    private function service(string $zuordnungJson, array $antraegeListe = [], array $statusMap = [], ?RealtimePublisherService $realtime = null): BudgetService {
         $jahre = $this->createStub(BudgetJahrMapper::class);
         $jahrRow = new BudgetJahr();
         $jahrRow->setJahr(2026);
@@ -76,13 +76,28 @@ class BudgetServiceTest extends TestCase {
         );
         $time = $this->createStub(ITimeFactory::class);
         $userSession = $this->createStub(IUserSession::class);
-        $realtime = $this->createStub(RealtimePublisherService::class);
+        $realtime ??= $this->createStub(RealtimePublisherService::class);
         $notiz = $this->createStub(NotizService::class);
 
         return new BudgetService(
             $jahre, $gruppen, $investitionen, $antraege, $verteilungen,
             $entscheide, $config, $time, $userSession, $realtime, $notiz,
         );
+    }
+
+    public function testImportNachlaufKannBudgetAktualisierungBisZumCommitZurueckhalten(): void {
+        $meldungen = [];
+        $realtime = $this->createStub(RealtimePublisherService::class);
+        $realtime->method('publish')->willReturnCallback(static function (string $typ, array $daten) use (&$meldungen): void {
+            $meldungen[] = [$typ, $daten];
+        });
+        $service = $this->service('[]', realtime: $realtime);
+        $service->automatikNeuBerechnen(2026, false);
+        self::assertSame([], $meldungen);
+        $service->aenderungMelden(2026);
+        self::assertSame([['budget.updated', ['jahr' => 2026]]], $meldungen);
+        $service->automatikNeuBerechnen(2026);
+        self::assertCount(2, $meldungen, 'Bestehende Aufrufer melden weiterhin unmittelbar');
     }
 
     public function testKommissionFilterLoestAufDepartementeAuf(): void {

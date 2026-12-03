@@ -26,6 +26,10 @@ use JsonSerializable;
  * @method void   setMeldung(?string $v)
  * @method string getAusgeloestVon()
  * @method void   setAusgeloestVon(?string $v)
+ * @method ?string getLaufId()
+ * @method void    setLaufId(?string $v)
+ * @method ?string getLaufPhase()
+ * @method void    setLaufPhase(?string $v)
  */
 class Ereignis extends Entity implements JsonSerializable {
     protected int $zeitpunkt = 0;
@@ -35,6 +39,8 @@ class Ereignis extends Entity implements JsonSerializable {
     protected ?string $titel = '';
     protected ?string $meldung = null;
     protected ?string $ausgeloestVon = '';
+    protected ?string $laufId = null;
+    protected ?string $laufPhase = null;
 
     public function __construct() {
         $this->addType('zeitpunkt', 'integer');

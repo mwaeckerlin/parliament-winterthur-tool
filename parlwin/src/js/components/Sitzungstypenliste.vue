@@ -3,7 +3,7 @@
     <NcTextField
       v-model="suche"
       label="Suche"
-      placeholder="Name oder Zweck"
+      placeholder="Name, Zweck, Ort, Traktanden"
       trailing-button-icon="close"
       :show-trailing-button="!!suche"
       @trailing-button-click="suche = ''"
@@ -21,7 +21,7 @@
 
     <div v-else>
       <div v-if="!gefiltert.length" class="pw-hinweis">
-        Keine Sitzungstypen vorhanden. Lege einen neuen Typ an.
+        Keine Sitzungstypen gefunden.
       </div>
       <div
         v-for="typ in gefiltert"
@@ -52,11 +52,9 @@
       </div>
     </div>
 
-    <!-- EIN Formular für Erstellen UND Bearbeiten: beide zeigen exakt dieselben
-         Felder. Beim Bearbeiten speichert jede Eingabe sofort — ✕ schliesst nur.
-         Beim Anlegen sammelt die Maske die Eingaben und legt erst «Speichern»
-         sie an; verworfen wird nur über «Abbrechen», ein Klick daneben tut
-         nichts. -->
+    <!-- Gemeinsame Felder für Erstellen und Bearbeiten. Bestehende Typen
+         speichern abgeschlossene Änderungen automatisch. Neue Typen werden
+         erst mit «Speichern» angelegt; ein Klick daneben verwirft keinen Entwurf. -->
     <Teleport to="body">
     <div v-if="bearbeitung" class="pw-modal-overlay" @click.self="overlayKlick">
       <div class="pw-modal">
@@ -157,6 +155,7 @@ import axios from '@nextcloud/axios'
 import { showError, showSuccess } from '@nextcloud/dialogs'
 import '@nextcloud/dialogs/style.css'
 import { kuerze } from '../utils'
+import { enthaeltBegriff } from '../geschaeft-filter.js'
 import NcTextField from '@nextcloud/vue/components/NcTextField'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwitch'
@@ -181,8 +180,7 @@ export default {
       suche: '',
       bearbeitung: null,
       erstellenLaeuft: false,
-      // Ein frisch angelegter, noch unbenannter Sitzungstyp: der Dialog heisst
-      // dann «Neuer Sitzungstyp» und wird beim Schliessen ohne Namen verworfen.
+      // Ein neuer Entwurf existiert bis zum Speichern nur im Dialog.
       istEntwurf: false,
       ncGruppen: [],
       ncUser: [],
@@ -203,10 +201,11 @@ export default {
     gefiltert() {
       const q = (this.suche || '').toLowerCase().trim()
       if (!q) return this.typen
-      return this.typen.filter(t =>
-        (t.name || '').toLowerCase().includes(q) ||
-        (t.zweck || '').toLowerCase().includes(q)
-      )
+      // Was die Karte zeigt, dazu die Titel der Vorlage-Traktanden.
+      return this.typen.filter(t => enthaeltBegriff([
+        t.name, t.zweck, t.standardOrt, t.standardZeitVon, t.standardZeitBis,
+        ...(t.traktanden || []).flatMap(tr => [tr?.titel, tr?.beschreibung]),
+      ], q))
     },
     aktiveMitglieder() {
       return (this.mitglieder || []).filter(m => m.aktiv !== false)
@@ -326,10 +325,7 @@ export default {
       this.typDragOverIdx = null
       this.feldSpeichern()
     },
-    // Minimaler Neu-Dialog: nur der Name — danach öffnet die Bearbeitung,
-    // in der jede Eingabe sofort gespeichert wird.
-    // «+ Neuer Typ» öffnet dieselbe Maske wie das Bearbeiten (geteilter Code).
-    // Es wird noch nichts angelegt — erst «Speichern» erzeugt den Sitzungstyp.
+    // Neue Typen verwenden dieselbe Maske; erst «Speichern» legt sie an.
     neuerTyp() {
       this.bearbeiten({})
       this.istEntwurf = true
@@ -344,13 +340,12 @@ export default {
         const { data } = await axios.post(generateUrl('/apps/parlwin/sitzungstypen'), {
           ...this.bearbeitung,
           name,
-          zweck: '',
         })
         await this.lade()
         this.bearbeiten(data || {})
         showSuccess('Gespeichert')
       } catch (e) {
-        showError('Sitzungstyp konnte nicht erstellt werden: ' + (e?.response?.data?.fehler || e?.message || ''))
+        showError('Der Sitzungstyp konnte nicht erstellt werden: ' + (e?.response?.data?.fehler || e?.message || ''))
       } finally {
         this.erstellenLaeuft = false
       }
@@ -392,14 +387,12 @@ export default {
       this.bearbeitung = null
       this.istEntwurf = false
     },
-    // Speichert den aktuellen Bearbeitungsstand SOFORT (bei jeder Eingabe).
-    // Ein leerer Name wird nie weggespeichert.
+    // Speichert bestehende Typen nach einer abgeschlossenen Feldänderung.
+    // Ein leerer Name verhindert die Speicherung.
     async feldSpeichern() {
       if (!this.bearbeitung?.id) return
       if (!(this.bearbeitung.name || '').trim()) return
-      // Unvollstaendige Teilnehmer-Regeln (z.B. "— wählen —" stehen geblieben)
-      // werden stillschweigend verworfen, damit der Benutzer nicht durch eine
-      // Validierungs-Meldung blockiert wird.
+      // Unvollständige Teilnehmerregeln werden vor dem Speichern herausgefiltert.
       const istVollstaendig = (p) => {
         if (p.art === 'eigeneFraktion') return true
         if (['mitglied', 'kommission'].includes(p.art)) return !!p.referenzId
@@ -412,7 +405,7 @@ export default {
           generateUrl(`/apps/parlwin/sitzungstypen/${this.bearbeitung.id}`),
           { ...this.bearbeitung, teilnehmer: teilnehmerSauber }
         )
-        // Karte in der Übersicht direkt aktualisieren — kein Neuladen der Liste.
+        // Die gespeicherte Karte direkt in der Übersicht aktualisieren.
         if (data?.id) {
           const i = this.typen.findIndex(t => t.id === data.id)
           if (i >= 0) this.typen.splice(i, 1, data)
@@ -422,7 +415,7 @@ export default {
         this.istEntwurf = false
         showSuccess('Gespeichert')
       } catch (e) {
-        showError('Sitzungstyp konnte nicht gespeichert werden: ' + (e?.response?.data?.fehler || e?.message || ''))
+        showError('Der Sitzungstyp konnte nicht gespeichert werden: ' + (e?.response?.data?.fehler || e?.message || ''))
       }
     },
     async loeschen(typ) {

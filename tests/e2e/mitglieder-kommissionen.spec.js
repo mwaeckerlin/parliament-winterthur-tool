@@ -826,7 +826,7 @@ test.describe('Kommissionen: Ansicht end-to-end', () => {
       // verlangt, prüft den Zustand von vorhin (Firefox, 25.10.2026).
       await expect(
         d.locator('.pw-kommission-mitglied-karte').first()
-          .or(d.getByText('Keine Mitglieder synchronisiert.')),
+          .or(d.getByText('Keine Mitglieder für diese Auswahl vorhanden.')),
         'Eine Kommission ohne Mitglieder sagt es nicht',
       ).toBeVisible({ timeout: 20_000 })
       // Entweder pendente Geschäfte ODER der Hinweis — in EINEM Zugriff gelesen:
@@ -930,4 +930,126 @@ test.describe('Kommissionen: Ansicht end-to-end', () => {
       'Das an der Kommission erfasste Geschäft erscheint dort nicht',
     ).toHaveCount(1, { timeout: 30_000 })
   })
+
+  async function kommissionOhneGeschaefte(page) {
+    await login(page, USERS.u1)
+    await oeffneKommissionen(page)
+    await expect(page.locator('.pw-kommission-geschaeft-eintrag').first()).toBeVisible()
+    const karte = page.locator('.pw-kommission-karte')
+      .filter({ has: page.locator('.pw-hinweis', { hasText: /^Keine Geschäfte mit Status/ }) })
+      .filter({ has: page.locator('.pw-kommission-mitglieder-kopf') }).first()
+    await expect(karte).toBeVisible()
+    return karte
+  }
+
+  test('Kommissionen zeigen den Hinweis zu fehlenden pendenten Geschäften vor den Mitgliedern (F118)', async ({ page }) => {
+    const karte = await kommissionOhneGeschaefte(page)
+    const hinweis = karte.locator('.pw-hinweis', { hasText: /^Keine Geschäfte mit Status/ })
+    const schalter = karte.locator('.pw-kommission-mitglieder-kopf')
+    const vorMitgliedern = () => karte.evaluate(element => {
+      const hinweis = [...element.querySelectorAll('.pw-hinweis')].find(p => p.textContent.trim().startsWith('Keine Geschäfte mit Status'))
+      const mitglieder = element.querySelector('.pw-kommission-mitglieder')
+      return Boolean(hinweis && mitglieder && (hinweis.compareDocumentPosition(mitglieder) & Node.DOCUMENT_POSITION_FOLLOWING))
+    })
+    expect(await vorMitgliedern()).toBe(true)
+    await schalter.click()
+    await expect(karte.locator('.pw-kommission-mitglied-karte').first()).toBeVisible()
+    expect(await vorMitgliedern()).toBe(true)
+    const positionen = await Promise.all([hinweis.boundingBox(), schalter.boundingBox()])
+    expect(positionen[0].y + positionen[0].height).toBeLessThanOrEqual(positionen[1].y)
+    await schalter.click()
+    await expect(schalter).toHaveAttribute('aria-expanded', 'false')
+    expect(jsFehler, jsFehler.join(', ')).toEqual([])
+  })
+
+  test('Kommissionen verwenden im Geschäftshinweis den angezeigten Kurznamen mit inneren Guillemets (F118)', async ({ page }) => {
+    const karte = await kommissionOhneGeschaefte(page)
+    const name = norm(await karte.locator('h3').innerText())
+    expect(name).not.toBe('')
+    await expect(karte.locator('.pw-hinweis', { hasText: /^Keine Geschäfte mit Status/ }))
+      .toHaveText(`Keine Geschäfte mit Status ‹Bei ${name} pendent› und keines, das dieser Kommission zugewiesen ist.`)
+    expect(jsFehler, jsFehler.join(', ')).toEqual([])
+  })
+
+  for (const [format, width, height] of [['phone-small', 360, 640], ['desktop-4-3', 1024, 768]]) {
+    test(`Kommissionskarten erhalten Namen, gemeinsame Kanten und «Neues Geschäft» im Format ${format} (F118, F141)`, async ({ page }) => {
+      await page.setViewportSize({ width, height })
+      await login(page, USERS.u1)
+      await oeffneKommissionen(page)
+      await expect(page.locator('.pw-kommission-geschaeft-eintrag').first()).toBeVisible()
+      await alleAufklappen(page)
+      await page.evaluate(() => document.fonts.ready)
+      const messung = await page.locator('.pw-kommission-karte').evaluateAll(karten => karten.map(karte => {
+        const kopf = karte.querySelector('.pw-kommission-kopf')
+        const titel = kopf.querySelector('h3')
+        const inhalt = karte.querySelector('.pw-kommission-details')
+        const knopf = kopf.querySelector('.pw-kommission-neues-geschaeft')
+        const box = element => {
+          const r = element.getBoundingClientRect()
+          return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }
+        }
+        const namen = [...karte.querySelectorAll('h3, .pw-kommission-mitglied-kopf strong')].map(element => {
+          const stil = getComputedStyle(element)
+          const node = element.firstChild
+          if (!node || node.nodeType !== Node.TEXT_NODE) throw new Error('Die gemessene Beschriftung enthält keinen Textknoten')
+          const kontext = document.createElement('canvas').getContext('2d')
+          kontext.font = stil.font
+          const breite = element.getBoundingClientRect().width
+          const zeichenabstand = Number.parseFloat(stil.letterSpacing) || 0
+          const getrennteWoerter = []
+          for (const wort of new Intl.Segmenter('de', { granularity: 'word' }).segment(node.textContent)) {
+            const wortbreite = kontext.measureText(wort.segment).width + zeichenabstand * Math.max(0, wort.segment.length - 1)
+            if (!wort.isWordLike || wortbreite > breite) continue
+            const bereich = document.createRange()
+            bereich.setStart(node, wort.index)
+            bereich.setEnd(node, wort.index + wort.segment.length)
+            const zeilen = new Set([...bereich.getClientRects()].filter(r => r.width > 0).map(r => Math.round(r.top)))
+            if (zeilen.size > 1) getrennteWoerter.push(wort.segment)
+          }
+          return { name: element.textContent.trim(), hyphens: stil.hyphens, getrennteWoerter }
+        })
+        const inhaltsstil = getComputedStyle(inhalt)
+        const geschaeftstitel = [...karte.querySelectorAll('.pw-kommission-geschaeft-eintrag .pw-titel')].map(element => ({
+          titel: element.textContent.trim(), scrollWidth: element.scrollWidth, clientWidth: element.clientWidth,
+        }))
+        return {
+          name: titel.textContent.trim(), titel: box(titel), titelblock: box(titel.parentElement),
+          knopf: knopf ? box(knopf) : null,
+          inhaltskante: inhalt.getBoundingClientRect().left + Number.parseFloat(inhaltsstil.paddingLeft),
+          rowGap: Number.parseFloat(getComputedStyle(kopf).rowGap),
+          columnGap: Number.parseFloat(getComputedStyle(kopf).columnGap),
+          scrollWidth: karte.scrollWidth, clientWidth: karte.clientWidth,
+          namen, geschaeftstitel,
+        }
+      }))
+      expect(messung.length).toBeGreaterThan(0)
+      expect(messung.flatMap(k => k.namen).length).toBeGreaterThan(messung.length)
+      for (const karte of messung) {
+        expect.soft(karte.scrollWidth, `Inhalt läuft aus «${karte.name}»`).toBeLessThanOrEqual(karte.clientWidth)
+        expect.soft(Math.round(karte.titel.left), karte.name).toBe(Math.round(karte.inhaltskante))
+        for (const name of karte.namen) {
+          expect.soft(name.hyphens, name.name).toBe('none')
+          expect.soft(name.getrennteWoerter, name.name).toEqual([])
+        }
+        for (const geschaeft of karte.geschaeftstitel) {
+          expect.soft(geschaeft.scrollWidth, geschaeft.titel).toBeLessThanOrEqual(geschaeft.clientWidth)
+        }
+        if (karte.knopf) {
+          expect.soft(Math.round(karte.knopf.top), karte.name).toBe(Math.round(karte.titelblock.top))
+          expect.soft(Number.isFinite(karte.columnGap), karte.name).toBe(true)
+          expect.soft(Math.round(karte.knopf.left - karte.titelblock.right), karte.name).toBeGreaterThanOrEqual(Math.round(karte.columnGap))
+        }
+      }
+      const kommission = 'E2E Gemischte Kommission'
+      const ziel = page.locator('.pw-kommission-karte', { hasText: kommission }).first()
+      await ziel.getByRole('button', { name: 'Neues Geschäft', exact: true }).click()
+      const detail = page.locator('.pw-modal-overlay .pw-geschaeft-detail')
+      await expect(detail).toBeVisible()
+      await expect(detail.locator('tr', { hasText: 'Kommission' }).locator('.vs__selected')).toContainText(kommission)
+      await detail.getByRole('button', { name: 'Abbrechen', exact: true }).click()
+      await expect(detail).toBeHidden()
+      await expect(ziel.getByRole('button', { name: 'Neues Geschäft', exact: true })).toBeVisible()
+      expect(jsFehler, jsFehler.join(', ')).toEqual([])
+    })
+  }
 })

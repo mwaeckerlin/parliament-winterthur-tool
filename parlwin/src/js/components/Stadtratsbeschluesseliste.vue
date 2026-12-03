@@ -3,7 +3,7 @@
     <NcTextField
       v-model="suche"
       label="Suche"
-      placeholder="Nummer, Titel oder Departement"
+      placeholder="Nummer, Titel, Departement, Dokumente, Notizen"
       trailing-button-icon="close"
       :show-trailing-button="!!suche"
       @trailing-button-click="suche = ''"
@@ -50,7 +50,7 @@
       description="Suche und Filter in der Seitenleiste zurücksetzen."
     />
 
-    <div v-else class="pw-card-grid">
+    <div v-else v-card-grid class="pw-card-grid">
       <article
         v-for="b in gefilterte"
         :key="b.id"
@@ -93,7 +93,7 @@
         </div>
 
         <div v-if="b.dokumente && b.dokumente.length" class="pw-srb-dokumente">
-          <strong>Dokumente ({{ b.dokumente.length }}):</strong>
+          <span>Dokumente ({{ b.dokumente.length }}):</span>
           <ul>
             <li v-for="(d, i) in b.dokumente" :key="i">
               <a :href="d.url" target="_blank" rel="noopener" class="pw-extern-link">{{ d.titel }}</a>
@@ -108,7 +108,7 @@
             :aria-expanded="String(offeneNotizen.includes(b.id))"
             @click="notizenUmschalten(b.id)"
           >
-            <strong>Notizen ({{ aktiveNotizen(b).length }}):</strong>
+            <span>Notizen ({{ aktiveNotizen(b).length }}):</span>
             <span class="pw-toggle">{{ offeneNotizen.includes(b.id) ? '▲' : '▼' }}</span>
           </button>
           <NotizenListe
@@ -139,21 +139,16 @@ import NotizenListe from './NotizenListe.vue'
 import { filterDropdownPosition } from '../filter-dropdown'
 import { subscribeRealtime } from '../realtime'
 import { ereignisseBuendeln, listeAbgleichen } from '../nachladen'
+import cardGrid from './card-grid'
 
 /**
- * Die Beschlüsse des Stadtrats (F144, F145).
- *
- * Die Ansicht steht in der Navigation zwischen «Kommissionen» und
- * «Vorstösse». Der Stadtrat bereitet die Geschäfte des Parlaments vor und
- * vollzieht dessen Beschlüsse, und seine veröffentlichten Beschlüsse liegen
- * jedem Mitglied offen (PARLAMENTSBETRIEB.md); darum stehen sie in diesem
- * Werkzeug neben den Geschäften. Je Beschluss zeigt die Karte Nummer, Titel,
- * Datum, Departement, Sitzung, das Datum der Veröffentlichung und die
- * amtlichen Dokumente, und die Fraktion hängt ihre Notizen daran — mit
- * derselben Komponente wie am Geschäft und am Vorstoss.
+ * F144, F145: Zeigt synchronisierte Stadtratsbeschlüsse mit Nummer, Titel,
+ * Datum, Departement, Sitzung, Veröffentlichung und amtlichen Dokumenten.
+ * Die Fraktionsnotizen verwenden dieselbe Komponente wie andere Objektarten.
  */
 export default {
   name: 'Stadtratsbeschluesseliste',
+  directives: { cardGrid },
   components: {
     NcTextField,
     NcSelect,
@@ -232,8 +227,13 @@ export default {
         if (!suche) {
           return true
         }
-        return [b.nummer, b.titel, b.departement, b.sitzung]
-          .some(wert => String(wert || '').toLowerCase().includes(suche))
+        // Alles, was die Karte zeigt: Angaben, Dokumente und Notizen.
+        return [
+          b.nummer, b.titel, b.departement, b.sitzung,
+          b.datum, this.datumTagMonatJahr(b.datum), b.publiziertAm, this.datumTagMonatJahr(b.publiziertAm),
+          ...(b.dokumente || []).map(d => d?.titel),
+          ...(b.aktionen || []).filter(a => !a?.geloescht).map(a => a?.text),
+        ].some(wert => String(wert || '').toLowerCase().includes(suche))
       })
     },
   },
@@ -274,10 +274,11 @@ export default {
           this.beschluesse = neu
         }
       } catch (fehler) {
+        if (nummer !== this.ladeNummer) return
         showError('Die Stadtratsbeschlüsse liessen sich nicht laden: '
           + (fehler.response?.data?.fehler || fehler.message))
       } finally {
-        this.laden = false
+        if (nummer === this.ladeNummer) this.laden = false
       }
     },
     /** NcSelect gibt die ganze Option zurück, sobald eine gewählt ist. */
@@ -297,11 +298,7 @@ export default {
       }
     },
     /**
-     * «2026-10-21» wird zu «21.10.2026».
-     *
-     * Die Fragestunde schreibt den Monat aus («21. Oktober 2026») und die
-     * Übersichtstabellen kürzen das Jahr («21.10.26»); eine Karte mit mehreren
-     * Daten nebeneinander liest sich mit dem vollen Jahr am besten.
+     * Formatiert ein Datum mit vollständigem Jahr, etwa 2026-10-21 als 21.10.2026.
      */
     datumTagMonatJahr(iso) {
       const teile = String(iso || '').split('-')

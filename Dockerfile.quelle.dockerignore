@@ -26,3 +26,6 @@ parlwin/vendor
 parlwin/l10n
 parlwin/reference
 parlwin/templates
+
+# Private Laufprogramme und Ergebnisse
+.claude/runs

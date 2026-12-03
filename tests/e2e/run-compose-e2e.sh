@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+export COMPOSE_DISABLE_ENV_FILE=1
 
 # Die Variablen, die das Skript erbt, mit ihren Werten. merken() schreibt
 # keine davon in den Stand, solange das Skript ihren Wert nicht ändert.
@@ -10,11 +11,16 @@ unset geerbter_name
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT_DIR"
 
+if [[ "${PARLWIN_REGRESSION_INTERN:-0}" != "1" && "${1:-}" != "--liste" && "${1:-}" != "--umgebung" && "${1:-}" != "--abbau" ]]; then
+  exec node "${ROOT_DIR}/tests/regression/direkt.mjs" e2e -- "$@"
+fi
+
 # Aufruf:
 #   run-compose-e2e.sh                 der volle Lauf: frischer Stack, alle Abschnitte, Abbau
 #   run-compose-e2e.sh --nur <a,b,…>   nur diese Abschnitte, gegen einen laufenden Stack
 #   run-compose-e2e.sh --liste         die Abschnitte mit Art, Abhängigkeiten und ob im vollen Lauf
 #   run-compose-e2e.sh --umgebung      die Umgebung, mit der dieses Skript den Stack beschreibt
+#   run-compose-e2e.sh --abbau         entfernt den Stack dieses Checkouts, wenn er ihm gehört (npm run stop:e2e)
 # Ein roter Abschnitt hält die übrigen nicht auf; gesperrt sind nur die, die
 # ihn voraussetzen. Jeder Abschnitt meldet Beginn und Ende als Zeile «##INT {json}».
 MODUS="voll"
@@ -22,12 +28,22 @@ NUR=""
 case "${1:-}" in
   --liste) MODUS="liste" ;;
   --umgebung) MODUS="umgebung" ;;
+  --abbau) MODUS="abbau" ;;
   --nur) MODUS="nur"; NUR="${2:?--nur braucht eine Liste von Abschnitten}" ;;
   "") ;;
-  *) echo "Aufruf: $0 [--nur <abschnitte> | --liste | --umgebung]" >&2; exit 2 ;;
+  *) echo "Aufruf: $0 [--nur <abschnitte> | --liste | --umgebung | --abbau]" >&2; exit 2 ;;
 esac
 
-export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-parlwin_e2e}"
+# Der Stack gehört dem Checkout (tests/stack.sh): Projekt, Labels, Sperre und
+# der geprüfte Abbau. --liste und --umgebung ändern nichts am Stack und nehmen
+# keine Sperre.
+source "${ROOT_DIR}/tests/stack.sh"
+if [[ "$MODUS" == "voll" || "$MODUS" == "nur" || "$MODUS" == "abbau" ]]; then
+  stack_use parlwin_e2e
+else
+  export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-parlwin_e2e-${E2E_OWNER}}"
+fi
+COMPOSE=(docker compose)
 export COMPOSE_FILE="${ROOT_DIR}/docker-compose.yml:${ROOT_DIR}/tests/e2e/docker-compose.e2e.yml${PARLWIN_COMPOSE_ZUSATZ:+:${PARLWIN_COMPOSE_ZUSATZ}}"
 export NEXTCLOUD_DB_PASSWORD="${NEXTCLOUD_DB_PASSWORD:-parlwin_db_local_ChangeMe_2026}"
 export NEXTCLOUD_ADMIN_PASSWORD="${NEXTCLOUD_ADMIN_PASSWORD:-parlwin_admin_local_ChangeMe_2026}"
@@ -94,6 +110,10 @@ export PARLWIN_SYNC_LIMIT_MITGLIEDER="${PARLWIN_SYNC_LIMIT_MITGLIEDER:-}"
 export PARLWIN_SYNC_LIMIT_KOMMISSIONEN="${PARLWIN_SYNC_LIMIT_KOMMISSIONEN:-}"
 export PARLWIN_SYNC_LIMIT_FRAKTIONEN="${PARLWIN_SYNC_LIMIT_FRAKTIONEN:-}"
 
+export NEXTCLOUD_SIGNALING_SECRET="${NEXTCLOUD_SIGNALING_SECRET:-parlwin_e2e_signaling_ChangeMe_2026}"
+export NEXTCLOUD_TURN_SECRET="${NEXTCLOUD_TURN_SECRET:-parlwin_e2e_turn_ChangeMe_2026}"
+export TURN_HOST="coturn"
+
 BASE_URL="http://nextcloud-nginx:8080/index.php/apps/parlwin"
 STATUS_URL="http://nextcloud-nginx:8080/status.php"
 TEMP_DIR="$(mktemp -d)"
@@ -102,14 +122,23 @@ LAST_BODY=""
 TABLE_PREFIX=""
 
 cleanup() {
+  local status=0
   # Der Stack fällt nur im vollen Lauf dieses Skripts und nur ohne
   # PARLWIN_STACK_BEHALTEN=1; --nur, --liste und --umgebung lassen ihn stehen.
+  # Er fällt nur, wenn er diesem Checkout gehört; ein Abbau, der fehlschlägt,
+  # färbt den Lauf rot (stack_finish).
   if [[ "$MODUS" == "voll" && "${PARLWIN_STACK_BEHALTEN:-0}" != "1" ]]; then
-    docker compose down -v --remove-orphans >/dev/null 2>&1 || true
+    stack_down || status=1
   fi
   rm -rf "$TEMP_DIR"
+  return "$status"
 }
-trap cleanup EXIT
+STACK_CLEANUP=cleanup
+trap stack_finish EXIT
+# Ein Signal der Warteschlange beendet das Skript mit dem üblichen Code und lässt
+# die EXIT-Falle laufen; ohne diese Zeilen bliebe der Stack stehen.
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
 
 fail() {
   echo "E2E FEHLER: $1" >&2
@@ -193,8 +222,9 @@ occ() {
 
 sql() {
   local query="$1"
+  shift
   docker compose exec -T nextcloud-db mariadb -N -B \
-    -unextcloud "-p${NEXTCLOUD_DB_PASSWORD}" nextcloud -e "$query"
+    -unextcloud "-p${NEXTCLOUD_DB_PASSWORD}" nextcloud "$@" -e "$query"
 }
 
 api_request() {
@@ -339,14 +369,21 @@ http_status_as() {
 }
 
 websocket_expect_denied() {
-  docker compose exec -T parlwin-realtime /usr/bin/node -e '
+  local auth_b64="${1:-}"
+  docker compose exec -T -e "WS_AUTH_B64=${auth_b64}" parlwin-realtime /usr/bin/node -e '
     const WebSocket = require("ws");
-    const ws = new WebSocket("ws://127.0.0.1:3001/ws", { handshakeTimeout: 2500 });
-    let opened = false;
-    ws.on("open", () => { opened = true; ws.close(); });
-    ws.on("error", () => {});
-    ws.on("close", () => process.exit(opened ? 1 : 0));
-    setTimeout(() => process.exit(opened ? 1 : 0), 4000);
+    const auth = process.env.WS_AUTH_B64 || "";
+    const ws = new WebSocket("ws://127.0.0.1:3001/ws", {
+      handshakeTimeout: 3000,
+      headers: auth ? { Authorization: `Basic ${auth}` } : {},
+    });
+    ws.on("open", () => { ws.terminate(); process.exit(1); });
+    ws.on("unexpected-response", (_req, res) => {
+      res.resume();
+      process.exit([401, 403].includes(res.statusCode) ? 0 : 1);
+    });
+    ws.on("error", () => process.exit(1));
+    setTimeout(() => { ws.terminate(); process.exit(1); }, 5000);
   '
 }
 
@@ -380,8 +417,14 @@ websocket_expect_authorized() {
 }
 
 realtime_runtime_expect_non_root_and_immutable() {
-  docker compose exec -T parlwin-realtime /usr/bin/node -e '
+  local ws_version
+  ws_version="$(node -p "require('./realtime-server/package-lock.json').packages['node_modules/ws'].version")"
+  docker compose exec -T -e "WS_LOCK_VERSION=${ws_version}" parlwin-realtime /usr/bin/node -e '
     const fs = require("fs");
+    if (require("ws/package.json").version !== process.env.WS_LOCK_VERSION) {
+      console.error("Das ausgelieferte ws stimmt nicht mit der geprüften Lockdatei überein");
+      process.exit(1);
+    }
     const uid = typeof process.getuid === "function" ? process.getuid() : -1;
     if (uid === 0) {
       console.error("parlwin-realtime läuft als root");
@@ -449,7 +492,7 @@ assert_package_scripts_use_direct_compose() {
 }
 
 assert_admin_sync_error_messages_are_meaningful() {
-  grep -q 'Sicherheitsprüfung fehlgeschlagen (HTTP 412)' parlwin/templates/admin.php \
+  grep -q 'Sicherheitsprüfung ist fehlgeschlagen (HTTP 412)' parlwin/templates/admin.php \
     || fail "Admin-UI muss 412 mit aussagekräftiger Meldung statt nur Statuscode anzeigen"
 }
 
@@ -569,8 +612,15 @@ ab_start() {
     return 0
   fi
   assert_compose_project_isolation
-  docker compose down -v --remove-orphans >/dev/null 2>&1 || true
+  # Ein Stack, der nicht aufgelistet werden kann oder fremde Ressourcen hält,
+  # bleibt stehen, und der Lauf beginnt nicht.
+  stack_down || fail "Der Stack ${COMPOSE_PROJECT_NAME} konnte vor dem Start nicht entfernt werden"
   docker compose up -d "${BAU_ARG[@]}" --remove-orphans --force-recreate
+}
+
+# int:janus
+pr_janus() {
+  node "${PARLWIN_STACK_WURZEL:-$ROOT_DIR}/tests/regression/janus.mjs"
 }
 
 # aufbau:nextcloud
@@ -587,6 +637,175 @@ STATUS_BODY="$(docker compose exec -T nextcloud-php-fpm php -r 'echo @file_get_c
 jq -e '.installed == true' <<<"$STATUS_BODY" >/dev/null || fail "Nextcloud wurde nicht rechtzeitig initialisiert"
 }
 
+# int:talk-janus / int:talk-audio
+talk_projekt_pruefen() {
+  local ids id facts stack_wurzel="$ROOT_DIR" owner="${PARLWIN_STACK_OWNER:-${PACTA_LOCK_HOLDER_MACHINE:-}}"
+  if [[ -v PARLWIN_STACK_WURZEL ]]; then
+    stack_wurzel="$PARLWIN_STACK_WURZEL"
+  fi
+  [[ -n "$stack_wurzel" && -d "$stack_wurzel" ]] || {
+    echo '[E2E] Die gebundene Stackwurzel fehlt oder ist kein vorhandenes Verzeichnis' >&2
+    return 1
+  }
+  [[ -n "$owner" && ( -z "${PACTA_LOCK_HOLDER_MACHINE:-}" || "$owner" == "$PACTA_LOCK_HOLDER_MACHINE" ) ]] || {
+    echo '[E2E] Die Talk-Prüfung benötigt den tatsächlichen gespeicherten oder Queue-Ersteller' >&2
+    return 1
+  }
+  ids="$(docker ps --all --quiet --filter "label=com.docker.compose.project=${COMPOSE_PROJECT_NAME}")" || return 1
+  for id in $ids; do
+    [[ "$id" =~ ^[a-f0-9]{12,64}$ ]] || return 1
+    facts="$(docker inspect --format '{{json .Config.Labels}}' "$id")" || return 1
+    jq -e --arg project "$COMPOSE_PROJECT_NAME" --arg root "$stack_wurzel" --arg owner "$owner" '
+      .["com.docker.compose.project"] == $project
+      and .["com.docker.compose.project.working_dir"] == $root
+      and (.["claude.machine-run"] // "") == $owner
+    ' <<<"$facts" >/dev/null || {
+      echo '[E2E] Talk-Prüfung verweigert einen Container eines anderen Aufrufers oder Verzeichnisses' >&2
+      return 1
+    }
+  done
+}
+
+talk_runtime_starten() {
+  local image facts
+  TALK_RUNTIME_METADATA="${ROOT_DIR}/tests/e2e/talk-runtime.json"
+  TALK_RUNTIME_IMAGE_ID="$(jq -er '.imageId' "$TALK_RUNTIME_METADATA")" || return 1
+  image="$(jq -er '.image' "$TALK_RUNTIME_METADATA")" || return 1
+  [[ "$(docker image inspect --format '{{.Id}}' "$image")" == "$TALK_RUNTIME_IMAGE_ID" ]] || {
+    echo '[E2E] Das tatsächliche Talk-Testimage entspricht nicht dem vorbereiteten Stand' >&2
+    return 1
+  }
+  assert_compose_project_isolation || return 1
+  talk_projekt_pruefen || return 1
+  docker compose up -d --no-build --no-deps talk-media || return 1
+  talk_projekt_pruefen || return 1
+  TALK_RUNTIME_CONTAINER="$(docker compose ps --quiet talk-media)" || return 1
+  [[ "$TALK_RUNTIME_CONTAINER" =~ ^[a-f0-9]{12,64}$ ]] || return 1
+  facts="$(docker inspect --format '{"image":{{json .Image}},"user":{{json .Config.User}},"network":{{json .HostConfig.NetworkMode}},"privileged":{{json .HostConfig.Privileged}},"running":{{json .State.Running}}}' "$TALK_RUNTIME_CONTAINER")" || return 1
+  jq -e --arg image "$TALK_RUNTIME_IMAGE_ID" '.image == $image and .user == "pwuser" and .network != "host" and .privileged == false and .running == true' <<<"$facts" >/dev/null || {
+    echo '[E2E] Die tatsächliche Talk-Runtime verletzt Image-, Nutzer- oder Netzwerkvorgaben' >&2
+    return 1
+  }
+}
+
+talk_medien_pruefen() {
+  local selected="$1" metadata expected worker janus rc
+  local -x PARLWIN_TALK_CASE PARLWIN_TALK_OWNER PARLWIN_TALK_IMAGE_ID
+  local -x PARLWIN_TALK_SOURCE_HASHES PARLWIN_TALK_JANUS_IPS PARLWIN_TALK_ADMIN_PASSWORD
+  talk_runtime_starten || return 1
+  metadata="$TALK_RUNTIME_METADATA"
+  expected="$TALK_RUNTIME_IMAGE_ID"
+  worker="$TALK_RUNTIME_CONTAINER"
+  janus="$(docker compose ps --quiet janus)" || return 1
+  [[ "$janus" =~ ^[a-f0-9]{12,64}$ ]] || return 1
+  export PARLWIN_TALK_CASE="$selected"
+  export PARLWIN_TALK_OWNER="${PARLWIN_STACK_OWNER:-${PACTA_LOCK_HOLDER_MACHINE:-}}"
+  export PARLWIN_TALK_IMAGE_ID="$expected"
+  PARLWIN_TALK_SOURCE_HASHES="$(jq -c '.sources' "$metadata")"
+  PARLWIN_TALK_JANUS_IPS="$(docker inspect --format '{{json .NetworkSettings.Networks}}' "$janus" | jq -c '[.[] | .IPAddress, .GlobalIPv6Address | select(. != "")] | unique')"
+  export PARLWIN_TALK_SOURCE_HASHES PARLWIN_TALK_JANUS_IPS
+  export PARLWIN_TALK_ADMIN_PASSWORD="$NEXTCLOUD_ADMIN_PASSWORD"
+  export COMPOSE_PROJECT_NAME
+  rc=0
+  docker compose exec -T \
+    -e PARLWIN_TALK_CASE -e PARLWIN_TALK_OWNER -e PARLWIN_TALK_IMAGE_ID \
+    -e PARLWIN_TALK_SOURCE_HASHES -e PARLWIN_TALK_JANUS_IPS \
+    -e PARLWIN_TALK_ADMIN_PASSWORD -e COMPOSE_PROJECT_NAME \
+    talk-media python3 - <"${ROOT_DIR}/tests/e2e/talk-runtime.py" || rc=$?
+  return "$rc"
+}
+
+pr_talk_janus() { talk_medien_pruefen janus; }
+pr_talk_audio() { talk_medien_pruefen talk; }
+pr_talk_relay() { talk_medien_pruefen talk-relay; }
+
+turn_transport_pruefen() {
+  local selected="$1" rc=0
+  local -x PARLWIN_TALK_CASE PARLWIN_TALK_IMAGE_ID PARLWIN_TALK_SOURCE_HASHES
+  local -x TURN_TEST_HOST TURN_TEST_PORT TURN_TEST_SHARED_SECRET
+  talk_runtime_starten || return 1
+  export PARLWIN_TALK_CASE="turn-${selected}"
+  export PARLWIN_TALK_IMAGE_ID="$TALK_RUNTIME_IMAGE_ID"
+  PARLWIN_TALK_SOURCE_HASHES="$(jq -c '.sources' "$TALK_RUNTIME_METADATA")" || return 1
+  export PARLWIN_TALK_SOURCE_HASHES
+  export TURN_TEST_HOST=coturn
+  export TURN_TEST_PORT="${TURN_PORT:-3478}"
+  export TURN_TEST_SHARED_SECRET="$NEXTCLOUD_TURN_SECRET"
+  docker compose exec -T -e PARLWIN_TALK_CASE -e PARLWIN_TALK_IMAGE_ID -e PARLWIN_TALK_SOURCE_HASHES \
+    -e TURN_TEST_HOST -e TURN_TEST_PORT -e TURN_TEST_SHARED_SECRET \
+    talk-media python3 - <"${ROOT_DIR}/tests/e2e/talk-runtime.py" || rc=$?
+  return "$rc"
+}
+
+pr_talk_turn_udp() { turn_transport_pruefen udp; }
+pr_talk_turn_tcp() { turn_transport_pruefen tcp; }
+pr_talk_turn_authentication() { turn_transport_pruefen authentication; }
+
+pr_talk_turn_config() {
+  local expected source_file php_file signal_url rc=0 cleanup_rc=0 observed
+  local -x TALK_SIGNALING_URL
+  talk_runtime_starten || return 1
+  expected="$(jq -er '.sources["talk-turn-config.php"]' "$TALK_RUNTIME_METADATA")" || return 1
+  source_file="${TEMP_DIR}/talk-turn-config.php"
+  talk_projekt_pruefen || return 1
+  docker compose exec -T talk-media python3 -c '
+import hashlib, pathlib, sys
+p = pathlib.Path("/work/talk-media/talk-turn-config.php")
+if p.is_symlink() or not p.is_file(): raise RuntimeError("The canonical TURN consumer is not a regular image file")
+data = p.read_bytes()
+if hashlib.sha256(data).hexdigest() != sys.argv[1]: raise RuntimeError("The canonical TURN consumer differs from its image binding")
+sys.stdout.buffer.write(data)
+' "$expected" >"$source_file" || return 1
+  php_file="/tmp/parlwin-turn-contract-${BASHPID}.php"
+  talk_projekt_pruefen || return 1
+  observed="$(docker compose exec -T nextcloud-php-fpm php -r '
+$path = $argv[1];
+$handle = fopen($path, "x");
+if ($handle === false) { throw new RuntimeException("The private TURN source path already exists"); }
+fwrite(STDOUT, "PARLWIN_TURN_SOURCE_CREATED\n");
+fflush(STDOUT);
+try {
+    $source = stream_get_contents(STDIN);
+    if (fwrite($handle, $source) !== strlen($source)) { throw new RuntimeException("The private TURN source could not be completely written"); }
+    fclose($handle);
+    chmod($path, 0600);
+    echo hash_file("sha256", $path);
+} catch (Throwable $error) {
+    if (is_resource($handle)) { fclose($handle); }
+    unlink($path);
+    throw $error;
+}
+' "$php_file" <"$source_file")" || rc=$?
+  if [[ "$observed" != $'PARLWIN_TURN_SOURCE_CREATED\n'* ]]; then
+    echo '[E2E] Die eigene TURN-Prüfdatei konnte nicht angelegt werden' >&2
+    return 1
+  fi
+  observed="${observed#*$'\n'}"
+  if [[ "$observed" != "$expected" ]]; then
+    echo '[E2E] Die kopierte TURN-Prüfquelle entspricht nicht der gebundenen Imagequelle' >&2
+    rc=1
+  else
+    signal_url="$(occ config:app:get spreed signaling_servers | jq -er '.servers[0].server')" || rc=$?
+    if [[ "$rc" == 0 ]]; then
+      export TALK_SIGNALING_URL="$signal_url"
+      talk_projekt_pruefen || rc=$?
+      if [[ "$rc" == 0 ]]; then
+        docker compose exec -T -e NEXTCLOUD_TURN_CONTRACT=isolated -e TALK_SIGNALING_URL \
+          nextcloud-php-fpm php "$php_file" || rc=$?
+      fi
+    fi
+  fi
+  talk_projekt_pruefen || cleanup_rc=$?
+  if [[ "$cleanup_rc" == 0 ]]; then
+    docker compose exec -T nextcloud-php-fpm php -r '
+if (file_exists($argv[1]) && !unlink($argv[1])) { throw new RuntimeException("The private TURN source could not be removed"); }
+' "$php_file" || cleanup_rc=$?
+  fi
+  [[ "$rc" == 0 ]] || return "$rc"
+  return "$cleanup_rc"
+}
+
+
 # int:realtime
 pr_realtime() {
 echo "[E2E] Prüfe den Dienst parlwin-realtime"
@@ -600,6 +819,321 @@ for _ in $(seq 1 60); do
 done
 [[ "$REALTIME_OK" -eq 1 ]] || fail "Realtime-Broker ist nicht erreichbar"
 realtime_runtime_expect_non_root_and_immutable || fail "parlwin-realtime läuft nicht mit sicherem Runtime-User oder Build-Artefakte sind schreibbar"
+}
+
+# int:redis
+pr_redis() {
+  local PARLWIN_E2E_REDIS_IPC_FEHLER="${1:-0}"
+  export PARLWIN_E2E_REDIS_IPC_FEHLER
+  if [[ "$PARLWIN_E2E_REDIS_IPC_FEHLER" == 1 ]]; then
+    echo "[E2E] Prüfe die tatsächliche Redis-IPC-Frist und das Ende nach EOF"
+  else
+    echo "[E2E] Prüfe Redis-Cache und Dateisperren zwischen zwei echten PHP-Prozessen"
+  fi
+  docker compose exec -T -e PARLWIN_E2E_REDIS_IPC_FEHLER nextcloud-php-fpm php <<'PHP'
+<?php
+declare(strict_types=1);
+
+function redisPruefen(bool $erfuellt, string $meldung): void {
+    if (!$erfuellt) {
+        throw new RuntimeException($meldung);
+    }
+}
+
+function redisZeile($rohr, int $frist): string {
+    redisPruefen(stream_set_blocking($rohr, false), 'Die IPC-Pipe konnte nicht auf nonblocking gesetzt werden');
+    $zeile = '';
+    while (true) {
+        $rest = $frist - hrtime(true);
+        if ($rest <= 0) {
+            throw new RuntimeException('Die Redis-IPC-Frist ist abgelaufen');
+        }
+        $lesen = [$rohr];
+        $schreiben = null;
+        $ausnahmen = null;
+        $bereit = stream_select($lesen, $schreiben, $ausnahmen, intdiv($rest, 1000000000), intdiv($rest % 1000000000, 1000));
+        redisPruefen($bereit !== false, 'Der Zustand der IPC-Pipe konnte nicht gelesen werden');
+        if ($bereit === 0) {
+            continue;
+        }
+        $teil = fgets($rohr);
+        if ($teil === false) {
+            redisPruefen(!feof($rohr), 'Der zweite PHP-Prozess endete vor seiner IPC-Antwort');
+            continue;
+        }
+        $zeile .= $teil;
+        if (str_ends_with($zeile, "\n")) {
+            return $zeile;
+        }
+    }
+}
+
+function redisRest(array $rohre, int $frist): array {
+    $ausgabe = array_fill_keys(array_keys($rohre), '');
+    foreach ($rohre as $rohr) {
+        redisPruefen(stream_set_blocking($rohr, false), 'Die Ausgabe-Pipe konnte nicht auf nonblocking gesetzt werden');
+    }
+    while ($rohre !== []) {
+        foreach ($rohre as $nummer => $rohr) {
+            $teil = stream_get_contents($rohr);
+            redisPruefen($teil !== false, 'Die Ausgabe des zweiten PHP-Prozesses konnte nicht gelesen werden');
+            $ausgabe[$nummer] .= $teil;
+            if (feof($rohr)) {
+                unset($rohre[$nummer]);
+            }
+        }
+        if ($rohre === []) {
+            break;
+        }
+        $rest = $frist - hrtime(true);
+        redisPruefen($rest > 0, 'Die Redis-IPC-Frist beim Lesen bis EOF ist abgelaufen');
+        $lesen = array_values($rohre);
+        $schreiben = null;
+        $ausnahmen = null;
+        redisPruefen(stream_select($lesen, $schreiben, $ausnahmen, intdiv($rest, 1000000000), intdiv($rest % 1000000000, 1000)) !== false,
+            'Der Ausgabezustand des zweiten PHP-Prozesses konnte nicht gelesen werden');
+    }
+    return $ausgabe;
+}
+
+if (getenv('PARLWIN_E2E_REDIS_IPC_FEHLER') === '1') {
+    // Das eigene Kind antwortet erst nach EOF mit seinem tatsächlichen Ende.
+    $prozess = proc_open([PHP_BINARY, '-r', 'while (fgets(STDIN) !== false) {}'],
+        [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $rohre);
+    redisPruefen(is_resource($prozess), 'Die eigene IPC-Fehlerfixture konnte nicht gestartet werden');
+    $gemeldet = false;
+    $ursache = null;
+    $aufraeumFehler = [];
+    $ausgabe = [1 => '', 2 => ''];
+    $code = null;
+    $aufraeumen = static function (callable $aktion) use (&$aufraeumFehler): void {
+        try {
+            $aktion();
+        } catch (Throwable $exception) {
+            $aufraeumFehler[] = $exception->getMessage();
+        }
+    };
+    try {
+        redisZeile($rohre[1], hrtime(true) + 1000000000);
+    } catch (RuntimeException $exception) {
+        $gemeldet = $exception->getMessage() === 'Die Redis-IPC-Frist ist abgelaufen';
+        $ursache = $exception;
+    } finally {
+        $aufraeumen(static fn () => fclose($rohre[0]));
+        $aufraeumen(static function () use ($rohre, &$ausgabe): void {
+            $ausgabe = redisRest([1 => $rohre[1], 2 => $rohre[2]], hrtime(true) + 60000000000);
+        });
+        $aufraeumen(static fn () => fclose($rohre[1]));
+        $aufraeumen(static fn () => fclose($rohre[2]));
+        // Native Wartephase: Dieses eigene Fixture-Kind beendet seine Schleife auf EOF.
+        $aufraeumen(static function () use ($prozess, &$code): void {
+            $code = proc_close($prozess);
+        });
+    }
+    redisPruefen($gemeldet, 'Die tatsächlich ausbleibende IPC-Antwort löste ihre Frist nicht aus: ' . ($ursache?->getMessage() ?? 'keine Ausnahme'));
+    redisPruefen($code === 0 && $ausgabe[1] === '' && $ausgabe[2] === '' && $aufraeumFehler === [],
+        'Die IPC-Fehlerfixture endete nach EOF nicht erfolgreich: ' . $ausgabe[2] . implode(' / ', $aufraeumFehler));
+    echo json_encode(['ipc_frist_beobachtet' => true, 'kind_nach_eof_beendet' => true]), "\n";
+    exit(0);
+}
+
+define('OC_CONSOLE', true);
+require '/app/lib/base.php';
+$konfiguration = \OCP\Server::get(\OCP\IConfig::class);
+foreach (['memcache.distributed', 'memcache.locking'] as $einstellung) {
+    redisPruefen(ltrim($konfiguration->getSystemValue($einstellung, ''), '\\') === \OC\Memcache\Redis::class,
+        'Nextcloud verwendet Redis nicht für ' . $einstellung);
+}
+$redisKonfiguration = $konfiguration->getSystemValue('redis', []);
+redisPruefen(($redisKonfiguration['host'] ?? '') === getenv('REDIS_HOST'), 'Der wirksame Redis-Host entspricht nicht der Compose-Konfiguration');
+redisPruefen((int)($redisKonfiguration['port'] ?? 0) === (int)(getenv('REDIS_PORT') ?: 6379), 'Der wirksame Redis-Port entspricht nicht der Compose-Konfiguration');
+$fabrik = \OCP\Server::get(\OCP\ICacheFactory::class);
+$praefix = 'parlwin-e2e-redis/' . bin2hex(random_bytes(16));
+$cache = $fabrik->createDistributed($praefix);
+$sperrCache = $fabrik->createLocking($praefix);
+$sperren = \OCP\Server::get(\OCP\Lock\ILockingProvider::class);
+redisPruefen($cache instanceof \OC\Memcache\Redis, 'Der verteilte Cache ist keine tatsächliche Redis-Instanz');
+redisPruefen($sperrCache instanceof \OC\Memcache\Redis, 'Der Sperrcache ist keine tatsächliche Redis-Instanz');
+redisPruefen($sperren instanceof \OC\Lock\MemcacheLockingProvider, 'Nextcloud verwendet keinen MemcacheLockingProvider');
+$pfad = $praefix . '/datei';
+$wert = bin2hex(random_bytes(16));
+$gehalten = false;
+$prozess = null;
+$rohre = [];
+$kindProgramm = <<<'KIND'
+define('OC_CONSOLE', true);
+require '/app/lib/base.php';
+$praefix = $argv[1];
+$wert = $argv[2];
+$cache = \OCP\Server::get(\OCP\ICacheFactory::class)->createDistributed($praefix);
+$sperren = \OCP\Server::get(\OCP\Lock\ILockingProvider::class);
+$pfad = $praefix . '/datei';
+$gehalten = false;
+$fehler = null;
+try {
+    if (!$cache instanceof \OC\Memcache\Redis || $cache->get('wert') !== $wert) {
+        throw new RuntimeException('Der zweite PHP-Prozess liest den Wert des ersten Prozesses nicht aus Redis');
+    }
+    if (!$sperren->isLocked($pfad, \OCP\Lock\ILockingProvider::LOCK_EXCLUSIVE)) {
+        throw new RuntimeException('Der zweite PHP-Prozess sieht die exklusive Sperre des ersten Prozesses nicht');
+    }
+    $verweigert = false;
+    try {
+        $sperren->acquireLock($pfad, \OCP\Lock\ILockingProvider::LOCK_EXCLUSIVE);
+        $gehalten = true;
+    } catch (\OCP\Lock\LockedException $exception) {
+        $verweigert = $exception->getPath() === $pfad;
+    }
+    if (!$verweigert) {
+        throw new RuntimeException('Der zweite PHP-Prozess konnte die bereits exklusive Sperre erwerben');
+    }
+    echo json_encode(['phase' => 'verweigert', 'pid' => getmypid()]), "\n";
+    flush();
+    if (!stream_set_blocking(STDIN, false)) {
+        throw new RuntimeException('Der zweite PHP-Prozess konnte seine IPC-Pipe nicht auf nonblocking setzen');
+    }
+    $frist = (int)$argv[3];
+    $freigabe = '';
+    while (!str_ends_with($freigabe, "\n")) {
+        $rest = $frist - hrtime(true);
+        if ($rest <= 0) {
+            throw new RuntimeException('Die Redis-IPC-Frist des zweiten PHP-Prozesses ist abgelaufen');
+        }
+        $lesen = [STDIN];
+        $schreiben = null;
+        $ausnahmen = null;
+        $bereit = stream_select($lesen, $schreiben, $ausnahmen, intdiv($rest, 1000000000), intdiv($rest % 1000000000, 1000));
+        if ($bereit === false) {
+            throw new RuntimeException('Der zweite PHP-Prozess konnte seinen IPC-Zustand nicht lesen');
+        }
+        if ($bereit === 0) {
+            continue;
+        }
+        $teil = fgets(STDIN);
+        if ($teil === false && feof(STDIN)) {
+            throw new RuntimeException('Die IPC-Pipe des ersten PHP-Prozesses wurde geschlossen');
+        }
+        $freigabe .= $teil === false ? '' : $teil;
+    }
+    if ($freigabe !== "freigegeben\n") {
+        throw new RuntimeException('Die Freigabe des ersten PHP-Prozesses fehlt');
+    }
+    $sperren->acquireLock($pfad, \OCP\Lock\ILockingProvider::LOCK_EXCLUSIVE);
+    $gehalten = true;
+    if (!$cache->set('antwort', $wert)) {
+        throw new RuntimeException('Der zweite PHP-Prozess konnte seine Antwort nicht in Redis speichern');
+    }
+    echo json_encode(['phase' => 'erworben', 'pid' => getmypid()]), "\n";
+} catch (Throwable $exception) {
+    $fehler = $exception;
+} finally {
+    if ($gehalten) {
+        try {
+            $sperren->releaseLock($pfad, \OCP\Lock\ILockingProvider::LOCK_EXCLUSIVE);
+        } catch (Throwable $exception) {
+            $fehler = new RuntimeException(($fehler?->getMessage() ?? 'Die Testsperre konnte nicht freigegeben werden') .
+                ' Cleanup: ' . $exception->getMessage(), 0, $fehler ?? $exception);
+        }
+    }
+}
+if ($fehler !== null) {
+    fwrite(STDERR, $fehler->getMessage() . "\n");
+    exit(1);
+}
+KIND;
+
+$fehler = null;
+$aufraeumFehler = [];
+try {
+    redisPruefen($cache->set('wert', $wert), 'Der erste PHP-Prozess konnte seinen Wert nicht in Redis speichern');
+    $sperren->acquireLock($pfad, \OCP\Lock\ILockingProvider::LOCK_EXCLUSIVE);
+    $gehalten = true;
+    $frist = hrtime(true) + 60000000000;
+    $prozess = proc_open([PHP_BINARY, '-r', $kindProgramm, $praefix, $wert, (string)$frist],
+        [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $rohre);
+    redisPruefen(is_resource($prozess), 'Der zweite native PHP-Prozess konnte nicht gestartet werden');
+    $bereit = json_decode(redisZeile($rohre[1], $frist), true, 512, JSON_THROW_ON_ERROR);
+    redisPruefen(($bereit['phase'] ?? '') === 'verweigert' && ($bereit['pid'] ?? getmypid()) !== getmypid(),
+        'Die tatsächliche Sperrverweigerung im zweiten PHP-Prozess wurde nicht bestätigt');
+    $sperren->releaseLock($pfad, \OCP\Lock\ILockingProvider::LOCK_EXCLUSIVE);
+    $gehalten = false;
+    redisPruefen(fwrite($rohre[0], "freigegeben\n") === strlen("freigegeben\n"), 'Die Freigabe konnte nicht an den zweiten PHP-Prozess gesendet werden');
+    fflush($rohre[0]);
+    $erworben = json_decode(redisZeile($rohre[1], $frist), true, 512, JSON_THROW_ON_ERROR);
+    redisPruefen(($erworben['phase'] ?? '') === 'erworben' && ($erworben['pid'] ?? 0) === $bereit['pid'],
+        'Der zweite PHP-Prozess konnte die freigegebene Sperre nicht erwerben');
+    fclose($rohre[0]);
+    unset($rohre[0]);
+    $ausgabe = redisRest($rohre, $frist);
+    $rest = $ausgabe[1];
+    $diagnose = $ausgabe[2];
+    foreach ($rohre as $rohr) {
+        fclose($rohr);
+    }
+    $rohre = [];
+    // proc_close wartet nativ auf das tatsächliche Ende. Die Queue begrenzt den eigenen Stack.
+    $code = proc_close($prozess);
+    $prozess = null;
+    redisPruefen($code === 0 && $rest === '' && $diagnose === '', 'Der zweite PHP-Prozess schlug fehl: ' . $diagnose);
+    redisPruefen($cache->get('antwort') === $wert, 'Der erste PHP-Prozess liest die Antwort des zweiten Prozesses nicht aus Redis');
+    redisPruefen(!$sperren->isLocked($pfad, \OCP\Lock\ILockingProvider::LOCK_EXCLUSIVE), 'Die exklusive Testsperre blieb nach dem zweiten Prozess bestehen');
+    echo json_encode(['redis_host' => $redisKonfiguration['host'], 'redis_port' => $redisKonfiguration['port'],
+        'cache' => get_class($cache), 'sperrcache' => get_class($sperrCache), 'sperren' => get_class($sperren),
+        'erster_pid' => getmypid(), 'zweiter_pid' => $bereit['pid'], 'gemeinsamer_cache' => true,
+        'exklusive_sperre_verweigert' => true, 'nach_freigabe_erworben' => true], JSON_THROW_ON_ERROR), "\n";
+} catch (Throwable $exception) {
+    $fehler = $exception;
+} finally {
+    // Nur eigene Sperren und genau die beiden eindeutig benannten Testschlüssel entfernen.
+    $aufraeumen = static function (callable $aktion) use (&$aufraeumFehler): void {
+        try {
+            $aktion();
+        } catch (Throwable $exception) {
+            $aufraeumFehler[] = $exception->getMessage();
+        }
+    };
+    if ($gehalten) {
+        $aufraeumen(static fn () => $sperren->releaseLock($pfad, \OCP\Lock\ILockingProvider::LOCK_EXCLUSIVE));
+    }
+    // Diese Schritte bleiben auch bei einer fehlerhaften nativen Wartephase unabhängig möglich.
+    foreach (['wert', 'antwort'] as $schluessel) {
+        $aufraeumen(static fn () => $cache->remove($schluessel));
+    }
+    foreach ($rohre as $nummer => $rohr) {
+        $aufraeumen(static function () use ($nummer, $rohr): void {
+            if ($nummer !== 0) {
+                stream_set_blocking($rohr, false);
+                $reste = stream_get_contents($rohr);
+                if ($reste !== '' && $reste !== false) {
+                    file_put_contents('php://stderr', '[E2E] Zweiter PHP-Prozess: ' . $reste);
+                }
+            }
+            fclose($rohr);
+        });
+    }
+    if (is_resource($prozess)) {
+        // Ein Kind, das auch auf EOF nicht endet, beendet ausschliesslich die Queue mit dem eigenen Stack.
+        $aufraeumen(static function () use ($prozess): void {
+            $code = proc_close($prozess);
+            if ($code !== 0) {
+                throw new RuntimeException('Der zweite PHP-Prozess endete beim Cleanup mit ' . $code);
+            }
+        });
+        foreach (['wert', 'antwort'] as $schluessel) {
+            $aufraeumen(static fn () => $cache->remove($schluessel));
+        }
+    }
+}
+if ($fehler !== null || $aufraeumFehler !== []) {
+    throw new RuntimeException(($fehler?->getMessage() ?? 'Der Redis-Cleanup schlug fehl') .
+        ($aufraeumFehler === [] ? '' : ' Cleanup: ' . implode(' / ', $aufraeumFehler)), 0, $fehler);
+}
+PHP
+}
+
+# int:redis-ipc
+pr_redis_ipc() {
+  pr_redis 1
 }
 
 # int:php-speicher
@@ -642,7 +1176,7 @@ pr_tabellen() {
 # Alle App-Tabellen müssen nach den Migrationen existieren — eine still
 # übersprungene Migration führt sonst erst viel später zu irreführenden 500ern.
 echo "[E2E] Prüfe parlwin-Datenbanktabellen"
-for T in pw_geschaefte pw_sitzungen pw_sitzungstypen pw_vorstoesse pw_vorstoss_entwuerfe pw_fraktionsrollen pw_notiz_revisionen pw_sitzung_geschaeft pw_traktanden pw_mitglieder pw_kommissionen pw_fraktionen; do
+for T in pw_geschaefte pw_sitzungen pw_sitzungstypen pw_vorstoesse pw_vorstoss_entwuerfe pw_fraktionsrollen pw_notiz_revisionen pw_sitzung_geschaeft pw_traktanden pw_mitglieder pw_kommissionen pw_fraktionen pw_datei_texte; do
   CNT="$(docker compose exec -T nextcloud-db mariadb -N -B -unextcloud "-p${NEXTCLOUD_DB_PASSWORD}" nextcloud -e "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE '%${T}';")"
   if [[ "${CNT}" == "0" ]]; then
     echo "[E2E] Diagnose: parlwin-Migrationsmeldungen" >&2
@@ -702,6 +1236,206 @@ LOKAL_ERLAUBT="$(occ config:system:get allow_local_remote_servers 2>/dev/null | 
 occ user:setting admin core lang de >/dev/null 2>&1 || true
 }
 
+sync_protokoll_aufraeumen() {
+    local pr_exit_code=$? pr_index_count
+    sql "DELETE FROM oc_pw_ereignis WHERE lauf_id=\"${schluessel}\" OR titel=\"${titel}\";" >/dev/null || pr_exit_code=1
+    if pr_index_count="$(sql "SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='oc_pw_ereignis' AND INDEX_NAME='pw_ereignis_lauf';")"; then
+      if [[ "$pr_index_count" == 0 ]]; then
+        sql 'ALTER TABLE oc_pw_ereignis ADD UNIQUE INDEX pw_ereignis_lauf (lauf_id);' >/dev/null || pr_exit_code=1
+      elif [[ "$pr_index_count" != 1 ]]; then
+        pr_exit_code=1
+      fi
+    else
+      pr_exit_code=1
+    fi
+    exit "$pr_exit_code"
+}
+
+# int:sync-protokoll
+pr_sync_protokoll() (
+  local schluessel titel anzahl
+  schluessel="e2e-sync-${RANDOM}-${RANDOM}"
+  titel="E2E Sync-Protokoll ${schluessel}"
+  trap sync_protokoll_aufraeumen EXIT
+  sql "INSERT INTO oc_pw_ereignis (zeitpunkt,art,bereich,erfolg,titel) VALUES (UNIX_TIMESTAMP(),'budget_import','budget',1,'${titel}'),(UNIX_TIMESTAMP(),'budget_import','budget',1,'${titel}');" >/dev/null
+  if [[ "$(sql "SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='oc_pw_ereignis' AND INDEX_NAME='pw_ereignis_lauf';")" != 0 ]]; then
+    sql 'ALTER TABLE oc_pw_ereignis DROP INDEX pw_ereignis_lauf;' >/dev/null
+  fi
+  docker compose exec -T nextcloud-php-fpm php -r '
+    define("OC_CONSOLE", true);
+    require "/app/lib/base.php";
+    $appPfad = \OCP\Server::get(\OCP\App\IAppManager::class)->getAppPath("parlwin");
+    require_once $appPfad . "/lib/Migration/Version000061Date20261105120000.php";
+    $db = \OCP\Server::get(\OC\DB\Connection::class);
+    $migration = new \OC\DB\MigrationService("parlwin", $db);
+    $migration->executeStep("000061Date20261105120000");
+    $migration->executeStep("000061Date20261105120000");
+  ' || fail 'Die echte Migration konnte nicht wiederholt angewendet werden'
+  anzahl="$(sql "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='oc_pw_ereignis' AND COLUMN_NAME IN ('lauf_id','lauf_phase') AND IS_NULLABLE='YES';")"
+  assert_eq "$anzahl" 2 'Die nullable Laufspalten fehlen nach der Migration'
+  assert_eq "$(sql "SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='oc_pw_ereignis' AND INDEX_NAME='pw_ereignis_lauf' AND COLUMN_NAME='lauf_id' AND NON_UNIQUE=0;")" 1 'Der eindeutige Index für die Laufkennung fehlt'
+  sql "INSERT INTO oc_pw_ereignis (zeitpunkt,art,bereich,erfolg,titel,lauf_id,lauf_phase) VALUES (UNIX_TIMESTAMP(),'sync','',0,'${titel}','${schluessel}','abgebrochen');" >/dev/null
+  if sql "INSERT INTO oc_pw_ereignis (zeitpunkt,art,bereich,erfolg,titel,lauf_id,lauf_phase) VALUES (UNIX_TIMESTAMP(),'sync','',0,'${titel}','${schluessel}','abgebrochen');" >/dev/null 2>&1; then
+    fail 'Die Datenbank hat denselben Synchronisationslauf zweimal protokolliert'
+  fi
+  assert_eq "$(sql "SELECT COUNT(*) FROM oc_pw_ereignis WHERE lauf_id='${schluessel}';")" 1 'Der eindeutige Lauf fehlt nach der abgewiesenen Doppelanlage'
+  assert_eq "$(sql "SELECT COUNT(*) FROM oc_pw_ereignis WHERE titel='${titel}' AND lauf_id IS NULL AND lauf_phase IS NULL;")" 2 'Vorhandene gewöhnliche Ereignisse bleiben nach der Migration eigenständig'
+)
+
+# int:sync-protokoll-race
+pr_sync_protokoll_race() (
+  local schluessel titel
+  schluessel="e2e-sync-${RANDOM}-${RANDOM}"
+  titel="E2E Sync-Protokoll ${schluessel}"
+  trap sync_protokoll_aufraeumen EXIT
+  if [[ "$(sql "SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='oc_pw_ereignis' AND INDEX_NAME='pw_ereignis_lauf';")" == 0 ]]; then
+    sql 'ALTER TABLE oc_pw_ereignis ADD UNIQUE INDEX pw_ereignis_lauf (lauf_id);' >/dev/null
+  fi
+  docker compose exec -T -e "PW_SYNC_LAUF_ID=${schluessel}" -e "PW_SYNC_TITEL=${titel}" nextcloud-php-fpm php -r '
+    define("OC_CONSOLE", true);
+    require "/app/lib/base.php";
+    $appPfad = \OCP\Server::get(\OCP\App\IAppManager::class)->getAppPath("parlwin");
+    foreach (["AppInfo/Application.php", "Db/Ereignis.php", "Db/EreignisMapper.php", "Service/EinstellungsQuelle.php", "Service/EreignisService.php"] as $datei) require_once $appPfad . "/lib/" . $datei;
+    $db = \OCP\Server::get(\OCP\IDBConnection::class);
+    $id = getenv("PW_SYNC_LAUF_ID");
+    $titel = getenv("PW_SYNC_TITEL");
+    $zeit = \OCP\Server::get(\OCP\AppFramework\Utility\ITimeFactory::class);
+    $sitzung = \OCP\Server::get(\OCP\IUserSession::class);
+    $konfiguration = \OCP\Server::get(\OCP\IConfig::class);
+    $service = new \OCA\ParliamentWinterthur\Service\EreignisService(new \OCA\ParliamentWinterthur\Db\EreignisMapper($db), $zeit, $sitzung, $konfiguration);
+    $normalEins = $service->protokolliere("budget_import", "budget", true, $titel);
+    $normalZwei = $service->protokolliere("budget_import", "budget", true, $titel);
+    if ($normalEins->getId() === $normalZwei->getId() || array_key_exists("laufId", $normalEins->jsonSerialize())) {
+        throw new \RuntimeException("Gewöhnliche Ereignisse wurden zusammengefasst oder ihre sichtbaren Felder verändert");
+    }
+    $erster = $service->protokolliere("sync", "", false, $titel, "Erster Abschluss", "startnutzer", $id, "abgebrochen");
+    $mapper = new class($db) extends \OCA\ParliamentWinterthur\Db\EreignisMapper {
+        public int $lesevorgaenge = 0;
+        public function findByLaufId(string $id): ?\OCA\ParliamentWinterthur\Db\Ereignis {
+            if (++$this->lesevorgaenge === 1) return null;
+            return parent::findByLaufId($id);
+        }
+    };
+    $zweiterService = new \OCA\ParliamentWinterthur\Service\EreignisService($mapper, $zeit, $sitzung, $konfiguration);
+    $zweiter = $zweiterService->protokolliere("sync", "", false, $titel, "Verspäteter Abschluss", "abbruchnutzer", $id, "abgebrochen");
+    if ($mapper->lesevorgaenge !== 2 || $erster->getId() !== $zweiter->getId() || $zweiter->getAusgeloestVon() !== "startnutzer" || $zweiter->getMeldung() !== "Erster Abschluss") {
+        throw new \RuntimeException("Der echte Unique-Konflikt wurde nicht auf den bestehenden Abschluss aufgelöst");
+    }
+  ' || fail 'Der tatsächliche EreignisService hat den konkurrierenden Abschluss nicht aufgelöst'
+  assert_eq "$(sql "SELECT COUNT(*) FROM oc_pw_ereignis WHERE lauf_id='${schluessel}';")" 1 'Der Service hat denselben Synchronisationslauf mehrfach gespeichert'
+  assert_eq "$(sql "SELECT COUNT(*) FROM oc_pw_ereignis WHERE titel='${titel}' AND lauf_id IS NULL AND lauf_phase IS NULL;")" 2 'Neue gewöhnliche Ereignisse ohne Laufkennung bleiben eigenständig'
+)
+
+# int:quellbasis
+pr_quellbasis() {
+  local basis ausgabe vorher nachher anzahl
+  anzahl="$(sql 'SELECT COUNT(*) FROM oc_pw_geschaefte;')"
+  assert_int_ge "$anzahl" 1 'Die Quellprüfung braucht bereits synchronisierte Geschäfte'
+  vorher="$(sql 'SELECT * FROM oc_pw_geschaefte ORDER BY id;' | sha256sum)"
+  for basis in 'file:///etc' 'gopher://parlwin-quelle:8080' 'http:///parlament' 'http://jemand:parlwin-pruefwert@parlwin-quelle:9' 'http://parlwin-quelle:8080/?abfrage=1' 'http://parlwin-quelle:8080/#anker'; do
+    if ausgabe="$(docker compose exec -T -e "PARLWIN_QUELLE_BASE_URL=${basis}" nextcloud-php-fpm php occ parlwin:sync --nur-geschaefte --source=test-quellbasis 2>&1)"; then
+      fail 'Eine ungültige Parlamentsquelle wurde vom echten Sync angenommen'
+    fi
+    [[ "$ausgabe" == *PARLWIN_QUELLE_BASE_URL* ]] || fail 'Der Sync nennt die fehlerhafte Einstellung nicht'
+    [[ "$ausgabe" != *parlwin-pruefwert* ]] || fail 'Der Sync gibt das Passwort aus der Quelladresse aus'
+  done
+  nachher="$(sql 'SELECT * FROM oc_pw_geschaefte ORDER BY id;' | sha256sum)"
+  assert_eq "$nachher" "$vorher" 'Ungültige Quellen haben gespeicherte Geschäfte verändert'
+}
+
+# int:scraper-weiterleitung-erlaubt
+pr_scraper_weiterleitung_erlaubt() {
+  local kennung hash protokoll
+  kennung="e2e-redirect-$(date +%s)-${RANDOM}-${RANDOM}"
+  hash="$(sha256sum parlwin/tests/Fixtures/html/stadtratsbeschluesse-list.html)"
+  hash="${hash%% *}"
+  docker compose exec -T -e "PARLWIN_STADT_BASE_URL=http://parlwin-quelle:8080/_weiterleitung/eigen/${kennung}" \
+    -e PARLWIN_SRB_SEITEN=1 -e PARLWIN_SYNC_LIMIT_STADTRATSBESCHLUESSE=1 -e "PW_REDIRECT_HASH=${hash}" nextcloud-php-fpm php -r '
+    define("OC_CONSOLE", true);
+    require "/app/lib/base.php";
+    $appPfad = \OCP\Server::get(\OCP\App\IAppManager::class)->getAppPath("parlwin");
+    require_once $appPfad . "/lib/Service/ScraperService.php";
+    $clients = \OCP\Server::get(\OCP\Http\Client\IClientService::class);
+    $client = $clients->newClient();
+    if (!$client instanceof \OC\Http\Client\Client) throw new \RuntimeException("Der Test verwendet nicht den echten HTTP-Client von Nextcloud");
+    $basis = \OCA\ParliamentWinterthur\Service\ScraperService::stadtBasisUrl();
+    $antwort = $client->get($basis . "/stadtratsbeschluesse");
+    if ($antwort->getStatusCode() !== 200 || hash("sha256", $antwort->getBody()) !== getenv("PW_REDIRECT_HASH")) {
+        throw new \RuntimeException("Der echte HTTP-Client erhielt nach der erlaubten Weiterleitung nicht die gespeicherte Listenseite");
+    }
+    $scraper = new \OCA\ParliamentWinterthur\Service\ScraperService($clients, \OCP\Server::get(\Psr\Log\LoggerInterface::class));
+    $beschluesse = $scraper->ladeStadtratsbeschluesse();
+    $erster = $beschluesse[0] ?? [];
+    if (count($beschluesse) !== 1 || ($erster["nummer"] ?? "") !== "2026/1279"
+        || ($erster["titel"] ?? "") !== "Festlegung Legislaturschwerpunkte 2026-2030 (2. Lesung)"
+        || ($erster["publiziertAm"] ?? "") !== "2026-10-28" || count($erster["dokumente"] ?? []) !== 2) {
+        throw new \RuntimeException("Der öffentliche Scraperpfad liefert nach der erlaubten Weiterleitung nicht den vollständigen Beschluss der Quelle: " . json_encode($beschluesse));
+    }
+    echo json_encode(["client" => get_class($client), "nummer" => $erster["nummer"], "publiziertAm" => $erster["publiziertAm"], "dokumente" => count($erster["dokumente"])]), PHP_EOL;
+  ' || fail 'Die erlaubte Weiterleitung scheiterte im echten Nextcloud-Client oder im öffentlichen Scraperpfad'
+  protokoll="$(docker compose logs --no-color parlwin-quelle)"
+  grep -Fq "GET /_weiterleitung/eigen/${kennung}/liste " <<<"$protokoll" || fail 'Das erlaubte Weiterleitungsziel wurde laut echtem Zugriffsprotokoll nicht gelesen'
+  grep -Fq "GET /_weiterleitung/eigen/${kennung}/stadtratsbeschluesse/2026-10-21/20261279 " <<<"$protokoll" || fail 'Der öffentliche Scraper hat die echte Detailseite nicht gelesen'
+}
+
+# int:scraper-weiterleitung-fremd
+pr_scraper_weiterleitung_fremd() {
+  local kennung ziel hash protokoll
+  kennung="e2e-redirect-$(date +%s)-${RANDOM}-${RANDOM}"
+  ziel="/_weiterleitung/ziel-fremd/${kennung}"
+  hash="$(sha256sum parlwin/tests/Fixtures/html/stadtratsbeschluesse-list.html)"
+  hash="${hash%% *}"
+  protokoll="$(docker compose logs --no-color parlwin-quelle)"
+  if grep -Fq "GET ${ziel} " <<<"$protokoll"; then fail 'Die isolierte Kennung des fremden Weiterleitungsziels wurde bereits verwendet'; fi
+  docker compose exec -T -e "PARLWIN_STADT_BASE_URL=http://parlwin-quelle:8080/_weiterleitung/fremd/${kennung}" nextcloud-php-fpm php -r '
+    define("OC_CONSOLE", true);
+    require "/app/lib/base.php";
+    $appPfad = \OCP\Server::get(\OCP\App\IAppManager::class)->getAppPath("parlwin");
+    require_once $appPfad . "/lib/Service/ScraperService.php";
+    $clients = \OCP\Server::get(\OCP\Http\Client\IClientService::class);
+    if (!$clients->newClient() instanceof \OC\Http\Client\Client) throw new \RuntimeException("Der Test verwendet nicht den echten HTTP-Client von Nextcloud");
+    $scraper = new \OCA\ParliamentWinterthur\Service\ScraperService($clients, \OCP\Server::get(\Psr\Log\LoggerInterface::class));
+    try {
+        $scraper->ladeStadtratsbeschluesse();
+    } catch (\RuntimeException $e) {
+        for ($ursache = $e; $ursache !== null; $ursache = $ursache->getPrevious()) {
+            if (str_contains($ursache->getMessage(), "verlässt die Quelle.")) {
+                echo "Der echte Nextcloud-Client hat die fremde Weiterleitung abgewiesen", PHP_EOL;
+                exit(0);
+            }
+        }
+        throw $e;
+    }
+    throw new \RuntimeException("Der öffentliche Scraper hat eine fremde Weiterleitung angenommen");
+  ' || fail 'Der öffentliche Scraper hat die fremde Weiterleitung nicht vor dem Zielaufruf abgewiesen'
+  protokoll="$(docker compose logs --no-color parlwin-quelle)"
+  grep -Fq "GET /_weiterleitung/fremd/${kennung}/stadtratsbeschluesse " <<<"$protokoll" || fail 'Die echte Quelle hat die fremde Weiterleitung nicht geliefert'
+  if grep -Fq "GET ${ziel} " <<<"$protokoll"; then fail 'Der HTTP-Client hat das fremde Weiterleitungsziel vor der Ablehnung bereits gelesen'; fi
+  # Die Kontrolle liest dasselbe tatsächlich gelieferte Ziel direkt. Sein
+  # Rechner muss die IP genau dieses eigenen Quelle-Dienstes sein.
+  docker compose exec -T -e "PW_REDIRECT_KENNUNG=${kennung}" -e "PW_REDIRECT_HASH=${hash}" nextcloud-php-fpm php -r '
+    define("OC_CONSOLE", true);
+    require "/app/lib/base.php";
+    $client = \OCP\Server::get(\OCP\Http\Client\IClientService::class)->newClient();
+    $kennung = getenv("PW_REDIRECT_KENNUNG");
+    $antwort = $client->get("http://parlwin-quelle:8080/_weiterleitung/fremd/" . $kennung . "/stadtratsbeschluesse", ["allow_redirects" => false]);
+    $ziel = $antwort->getHeader("Location");
+    $teile = parse_url($ziel);
+    if ($antwort->getStatusCode() !== 302 || !is_array($teile) || ($teile["scheme"] ?? "") !== "http"
+        || ($teile["host"] ?? "") !== gethostbyname("parlwin-quelle") || ($teile["port"] ?? 0) !== 8080
+        || ($teile["path"] ?? "") !== "/_weiterleitung/ziel-fremd/" . $kennung
+        || isset($teile["user"]) || isset($teile["pass"]) || isset($teile["query"]) || isset($teile["fragment"])) {
+        throw new \RuntimeException("Das Kontrollziel ist nicht die tatsächlich gelieferte eigene Quelle-IP");
+    }
+    $kontrolle = $client->get($ziel, ["allow_redirects" => false]);
+    if ($kontrolle->getStatusCode() !== 200 || hash("sha256", $kontrolle->getBody()) !== getenv("PW_REDIRECT_HASH")) {
+        throw new \RuntimeException("Das fremde Kontrollziel ist nicht erreichbar oder liefert nicht die gespeicherte Listenseite");
+    }
+  ' || fail 'Die Kontrolle des tatsächlichen fremden Ziels ist fehlgeschlagen'
+  protokoll="$(docker compose logs --no-color parlwin-quelle)"
+  assert_eq "$(grep -Fc "GET ${ziel} " <<<"$protokoll")" 1 'Das fremde Ziel muss genau die anschliessende Kontrollanfrage protokollieren'
+}
+
 # int:websocket
 pr_websocket() {
 echo "[E2E] Prüfe WebSocket-Authentisierung"
@@ -709,6 +1443,160 @@ websocket_expect_denied || fail "WebSocket ohne Login wurde nicht blockiert"
 ADMIN_AUTH_B64="$(printf '%s' "admin:${ADMIN_TOKEN}" | base64 | tr -d '\n')"
 websocket_expect_authorized "$ADMIN_AUTH_B64" || fail "WebSocket mit gültigem Login wurde nicht akzeptiert"
 }
+
+# int:websocket-appfreigabe
+pr_websocket_appfreigabe() (
+  echo "[E2E] Prüfe WebSocket gegen die App-Freigabe von Nextcloud"
+  local vorher gruppe erlaubt ausgeschlossen vorher_mitglied vorher_protokoll
+  vorher="$(occ config:app:get parlwin enabled)"
+  assert_non_empty "$vorher" "Die bisherige App-Freigabe konnte nicht gelesen werden"
+  gruppe="parlwin_e2e_ws_freigabe"
+
+  ws_app_http_status() {
+    ws_app_http_warten "$1" "$2" ''
+  }
+  ws_app_http_warten() {
+    WS_APP_USER="$1" WS_APP_TOKEN="$2" WS_APP_EXPECTED="$3" \
+      WS_APP_TIMEOUT="${PARLWIN_E2E_APPFREIGABE_TIMEOUT-15}" node --input-type=commonjs <<'NODE'
+const { spawnSync } = require('node:child_process')
+const { performance } = require('node:perf_hooks')
+const seconds = Number(process.env.WS_APP_TIMEOUT)
+const milliseconds = seconds * 1000
+if (!Number.isFinite(seconds) || seconds <= 0 || !Number.isFinite(milliseconds)) {
+  console.error('[E2E] PARLWIN_E2E_APPFREIGABE_TIMEOUT muss eine positive endliche Zahl in Sekunden sein')
+  process.exit(2)
+}
+const deadline = performance.now() + milliseconds
+const epochDeadline = Date.now() / 1000 + seconds
+if (!Number.isFinite(deadline) || !Number.isFinite(epochDeadline)) {
+  console.error('[E2E] Die HTTP-Gesamtfrist kann nicht dargestellt werden')
+  process.exit(2)
+}
+const php = String.raw`
+$remaining = (float)getenv("WS_APP_DEADLINE") - microtime(true);
+if (!is_finite($remaining) || $remaining <= 0) {
+    fwrite(STDERR, "[E2E] HTTP-Gesamtfrist vor dem Containerabruf abgelaufen\n");
+    exit(1);
+}
+$deadline = hrtime(true) + $remaining * 1000000000;
+$expected = getenv("WS_APP_EXPECTED");
+$attempt = 0;
+while (true) {
+    $remaining = ($deadline - hrtime(true)) / 1000000000;
+    $timeoutMs = (int)floor(min($remaining * 1000, 2147483647));
+    if ($timeoutMs < 1) {
+        fwrite(STDERR, "[E2E] HTTP-Gesamtfrist vor dem nächsten Abruf abgelaufen\n");
+        exit(1);
+    }
+    $handle = curl_init("http://nextcloud-nginx:8080/index.php/apps/parlwin/realtime/auth");
+    if ($handle === false) {
+        fwrite(STDERR, "[E2E] cURL für App-Freigabe konnte nicht angelegt werden\n");
+        exit(1);
+    }
+    curl_setopt_array($handle, [
+        CURLOPT_HTTPHEADER => [
+            "Authorization: Basic " . base64_encode(getenv("WS_APP_USER") . ":" . getenv("WS_APP_TOKEN")),
+            "OCS-APIRequest: true", "Accept: application/json", "Content-Type: application/json",
+            "User-Agent: parlwin-realtime-auth/1.0",
+        ],
+        CURLOPT_FOLLOWLOCATION => false,
+        CURLOPT_CONNECTTIMEOUT_MS => $timeoutMs,
+        CURLOPT_TIMEOUT_MS => $timeoutMs,
+        CURLOPT_NOSIGNAL => true,
+        CURLOPT_WRITEFUNCTION => static fn ($curl, $body) => strlen($body),
+    ]);
+    $result = curl_exec($handle);
+    $status = (string)curl_getinfo($handle, CURLINFO_RESPONSE_CODE);
+    $number = curl_errno($handle);
+    $error = curl_error($handle);
+    unset($handle);
+    ++$attempt;
+    fwrite(STDERR, "[E2E] App-Freigabe HTTP Benutzer=" . getenv("WS_APP_USER") .
+        " Versuch=" . $attempt . " Status=" . $status . " Erwartet=" . $expected .
+        " cURL=" . $number . "\n");
+    if (hrtime(true) >= $deadline) {
+        fwrite(STDERR, "[E2E] HTTP-Gesamtfrist nach dem Abruf abgelaufen\n");
+        exit(1);
+    }
+    if ($result === false) {
+        fwrite(STDERR, "[E2E] App-Freigabe konnte nicht abgerufen werden: " . $error . "\n");
+        exit(1);
+    }
+    if ($expected === "") {
+        echo $status;
+        exit(0);
+    }
+    if ($status === $expected) {
+        echo $status;
+        exit(0);
+    }
+    if (!in_array($status, ["200", "403", "412"], true)) {
+        fwrite(STDERR, "[E2E] Unerwarteter HTTP-Status der App-Freigabe: " . $status . "\n");
+        exit(1);
+    }
+    $remaining = ($deadline - hrtime(true)) / 1000000000;
+    if ($remaining <= 0) {
+        fwrite(STDERR, "[E2E] HTTP-Gesamtfrist nach der Statusprüfung abgelaufen\n");
+        exit(1);
+    }
+    usleep((int)floor(min(1, $remaining) * 1000000));
+}
+`
+const result = spawnSync('docker', ['compose', 'exec', '-T',
+  '-e', 'WS_APP_USER', '-e', 'WS_APP_TOKEN', '-e', 'WS_APP_EXPECTED', '-e', 'WS_APP_DEADLINE',
+  'nextcloud-php-fpm', 'php', '-r', php], {
+  encoding: 'utf8',
+  env: { ...process.env, WS_APP_DEADLINE: String(epochDeadline) },
+})
+if (result.stdout) process.stdout.write(result.stdout)
+if (result.stderr) process.stderr.write(result.stderr)
+if (performance.now() >= deadline) {
+  console.error('[E2E] HTTP-Gesamtfrist nach dem beendeten Docker-Aufruf abgelaufen')
+  process.exit(1)
+}
+if (result.error) {
+  console.error('[E2E] Docker-Aufruf für App-Freigabe fehlgeschlagen: ' + result.error.message)
+  process.exit(1)
+}
+if (result.status === 0 && process.env.WS_APP_EXPECTED && result.stdout.trim() !== process.env.WS_APP_EXPECTED) {
+  console.error('[E2E] Unerwarteter HTTP-Status der App-Freigabe: ' + result.stdout.trim())
+  process.exit(1)
+}
+process.exit(result.status ?? 1)
+NODE
+  }
+
+  ws_freigabe_zuruecksetzen() {
+    trap - EXIT
+    occ config:app:set parlwin enabled --value="$vorher" || exit 1
+    assert_eq "$(occ config:app:get parlwin enabled)" "$vorher" "Die gespeicherte App-Freigabe wurde nicht wiederhergestellt"
+    ws_app_http_warten parlwin_mitglied "$MITGLIED_TOKEN" "$vorher_mitglied" || exit 1
+    ws_app_http_warten parlwin_protokoll "$PROTOKOLL_TOKEN" "$vorher_protokoll" || exit 1
+    websocket_expect_authorized "$ausgeschlossen" || exit 1
+  }
+
+  vorher_mitglied="$(ws_app_http_status parlwin_mitglied "$MITGLIED_TOKEN")" || fail "HTTP-Baseline des Mitglieds konnte nicht gemessen werden"
+  vorher_protokoll="$(ws_app_http_status parlwin_protokoll "$PROTOKOLL_TOKEN")" || fail "HTTP-Baseline des Protokollführers konnte nicht gemessen werden"
+  assert_eq "$vorher_mitglied" 200 "Die allgemeine App-Freigabe ist für das Mitglied über HTTP nicht wirksam"
+  assert_eq "$vorher_protokoll" 200 "Die allgemeine App-Freigabe ist für den Protokollführer über HTTP nicht wirksam"
+  erlaubt="$(printf '%s' "parlwin_protokoll:${PROTOKOLL_TOKEN}" | base64 | tr -d '\n')"
+  ausgeschlossen="$(printf '%s' "parlwin_mitglied:${MITGLIED_TOKEN}" | base64 | tr -d '\n')"
+  trap ws_freigabe_zuruecksetzen EXIT
+  if ! occ group:list --output=json | jq -e --arg gruppe "$gruppe" 'has($gruppe)' >/dev/null; then
+    occ group:add "$gruppe" || fail "Testgruppe konnte nicht angelegt werden"
+  fi
+  occ group:adduser "$gruppe" parlwin_protokoll || fail "Testbenutzer konnte nicht der App-Gruppe zugeteilt werden"
+
+  # Bei allgemeiner App-Freigabe braucht ein Benutzer keine besondere Gruppe.
+  websocket_expect_authorized "$ausgeschlossen" || fail "Allgemeine App-Freigabe erlaubt dem angemeldeten Benutzer keine Verbindung"
+  occ app:enable --groups "$gruppe" parlwin || fail "App konnte nicht auf die Testgruppe beschränkt werden"
+  assert_eq "$(occ config:app:get parlwin enabled)" "[\"${gruppe}\"]" "Die App-Freigabe nennt nicht ausschliesslich die Testgruppe"
+  ws_app_http_warten parlwin_mitglied "$MITGLIED_TOKEN" 412 || fail "Die App-Gruppenfreigabe ist für das ausgeschlossene Mitglied über HTTP nicht wirksam"
+  ws_app_http_warten parlwin_protokoll "$PROTOKOLL_TOKEN" 200 || fail "Die App-Gruppenfreigabe sperrt ihr Mitglied über HTTP"
+  websocket_expect_authorized "$erlaubt" || fail "App-Gruppe erlaubt ihrem Mitglied keine WebSocket-Verbindung"
+  websocket_expect_denied "$ausgeschlossen" || fail "WebSocket umgeht die App-Gruppenfreigabe von Nextcloud"
+  ws_freigabe_zuruecksetzen
+)
 
 # aufbau:abgleich
 ab_abgleich() {
@@ -770,8 +1658,11 @@ ab_budget() {
   # budget-datenfluss.spec.js und handy-bedienung.spec.js).
   echo "[E2E] Budgetjahr 2026 einlesen"
   api_expect_status POST "admin" "$ADMIN_TOKEN" "/budget/2026/import" "201"
+  # F91: Ein älteres Budget mit echter Novemberbrief-Beilage, für den manuellen Datenfluss.
+  api_expect_status POST "admin" "$ADMIN_TOKEN" "/budget/2022/import" "201"
   api_expect_status GET "admin" "$ADMIN_TOKEN" "/budget/jahre" "200"
   assert_json 'any(.[]; (.jahr|tostring) == "2026")' "Das Budgetjahr 2026 fehlt nach dem Einlesen"
+  assert_json 'any(.[]; (.jahr|tostring) == "2022")' "Das Budgetjahr 2022 für den Novemberbrief fehlt nach dem Einlesen"
 }
 
 # int:gegenstelle
@@ -839,6 +1730,125 @@ pr_eigenes_ueberlebt() {
 # Geschäft als gelöscht, sobald der Sync mehr Geschäfte holte als das Listenlimit.
 api_expect_status GET "admin" "$ADMIN_TOKEN" "/geschaefte/${EIGEN_VOR_SYNC_GID}" "200"
 assert_json '.geloescht == false' "Eigenes Geschäft wurde vom Sync gelöscht (Feature «eigene Geschäfte bleiben unberührt» verletzt)"
+}
+
+# int:geschaeft-verschwindet
+pr_geschaeft_verschwindet() {
+  docker compose exec -T nextcloud-php-fpm php <<'PHP'
+<?php
+declare(strict_types=1);
+define('OC_CONSOLE', true);
+require '/app/lib/base.php';
+$app = \OCP\Server::get(\OCP\App\IAppManager::class)->getAppPath('parlwin');
+foreach (['Db/Geschaeft', 'Db/VorstossEntwurf', 'Db/GeschaeftEreignis', 'Db/GeschaeftMapper', 'Db/VorstossEntwurfMapper', 'Db/GeschaeftEreignisMapper', 'Service/ScraperService', 'Service/GeschaeftService', 'Service/SyncLockService'] as $datei) {
+    require_once $app . '/lib/' . $datei . '.php';
+}
+$db = \OCP\Server::get(\OCP\IDBConnection::class);
+$logger = \OCP\Server::get(\Psr\Log\LoggerInterface::class);
+$clients = \OCP\Server::get(\OCP\Http\Client\IClientService::class);
+$basis = \OCA\ParliamentWinterthur\Service\ScraperService::basisUrl();
+if ($basis !== 'http://parlwin-quelle:8080') {
+    throw new \RuntimeException('Der Nachweis verlangt die eigene kontrollierte Parlamentsquelle.');
+}
+$bereichsLimit = getenv('PARLWIN_SYNC_LIMIT_GESCHAEFTE');
+$limit = $bereichsLimit !== false && $bereichsLimit !== '' ? $bereichsLimit : getenv('PARLWIN_SYNC_LIMIT_ALL');
+if ($limit !== false && ctype_digit((string) $limit) && (int) $limit > 0) {
+    throw new \RuntimeException('Der Nachweis braucht die vollständige Geschäftsliste ohne Sync-Limit.');
+}
+$http = static function (string $methode, string $pfad, string $inhalt = '') use ($basis): array {
+    $handle = curl_init($basis . $pfad);
+    // Dieselbe HTTP-Frist wie api_request; die eigene Quelle liefert gespeicherte Dateien.
+    curl_setopt_array($handle, [CURLOPT_RETURNTRANSFER => true, CURLOPT_CUSTOMREQUEST => $methode, CURLOPT_TIMEOUT => 120]);
+    if ($methode === 'PUT') curl_setopt($handle, CURLOPT_POSTFIELDS, $inhalt);
+    $body = curl_exec($handle);
+    $status = (int) curl_getinfo($handle, CURLINFO_RESPONSE_CODE);
+    $fehler = curl_error($handle);
+    unset($handle);
+    if ($body === false) throw new \RuntimeException($methode . ' ' . $pfad . ': ' . $fehler);
+    return [$status, $body];
+};
+$verlangen = static function (bool $richtig, string $meldung): void {
+    if (!$richtig) throw new \RuntimeException($meldung);
+};
+$lesen = static function (string $externId) use ($db): array {
+    $qb = $db->getQueryBuilder();
+    $qb->select('*')->from('pw_geschaefte')->where($qb->expr()->eq('extern_id', $qb->createNamedParameter($externId)));
+    $result = $qb->executeQuery();
+    try { return $result->fetchAllAssociative(); } finally { $result->closeCursor(); }
+};
+$service = new \OCA\ParliamentWinterthur\Service\GeschaeftService(
+    new \OCA\ParliamentWinterthur\Db\GeschaeftMapper($db),
+    new \OCA\ParliamentWinterthur\Db\VorstossEntwurfMapper($db),
+    new \OCA\ParliamentWinterthur\Db\GeschaeftEreignisMapper($db),
+    new \OCA\ParliamentWinterthur\Service\ScraperService($clients, $logger),
+    $logger,
+);
+// Derselbe Geschäftsabgleich wie im SyncCommand, unter dessen wirklicher Sperre.
+// Der getrennte Dokumentimport gehört nicht zur Markierung einer fehlenden ID.
+$lock = new \OCA\ParliamentWinterthur\Service\SyncLockService();
+$verlangen($lock->acquire(), 'Ein anderer Sync hält die Sperre; die Quelle bleibt unverändert.');
+$steuerung = '/_steuerung/politbusiness.html';
+$geaendert = false;
+$fehler = null;
+$vorher = null;
+$externId = '';
+try {
+    [$status] = $http('GET', $steuerung);
+    $verlangen($status === 404, 'Eine vorhandene Steuerdatei für die Geschäftsliste gehört nicht diesem Nachweis.');
+    [$status, $original] = $http('GET', '/politbusiness');
+    $verlangen($status === 200, 'Die ursprüngliche Geschäftsliste antwortet mit HTTP ' . $status);
+    $verlangen(preg_match('/data-entities="([^"]*)"/', $original, $match) === 1, 'Die gespeicherte Geschäftsliste trägt kein data-entities-Attribut.');
+    $daten = json_decode(html_entity_decode($match[1], ENT_QUOTES | ENT_HTML5, 'UTF-8'), true, 512, JSON_THROW_ON_ERROR);
+    $verlangen(is_array($daten['data'] ?? null) && count($daten['data']) > 1, 'Die tatsächliche Quelle enthält keine vollständige Geschäftsliste.');
+    foreach ($daten['data'] as $index => $eintrag) {
+        if (trim((string) ($eintrag['_nummer'] ?? '')) === '' || preg_match('~/_rte/information/(\d+)~', (string) ($eintrag['title'] ?? ''), $kennung) !== 1) continue;
+        $zeilen = $lesen($kennung[1]);
+        if (count($zeilen) === 1 && (int) $zeilen[0]['geloescht'] === 0) {
+            $externId = $kennung[1];
+            $vorher = $zeilen[0];
+            array_splice($daten['data'], $index, 1);
+            break;
+        }
+    }
+    $verlangen($vorher !== null, 'Kein aktives, bereits aus der echten Quelle importiertes Geschäft gefunden.');
+    $attribut = htmlspecialchars(json_encode($daten, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    $gefiltert = preg_replace_callback('/data-entities="([^"]*)"/', static fn () => 'data-entities="' . $attribut . '"', $original, 1);
+    $geaendert = true;
+    [$status] = $http('PUT', $steuerung, $gefiltert);
+    $verlangen($status === 201, 'Die eigene Quelle nimmt die veränderte Liste nicht an: HTTP ' . $status);
+    [$status, $geliefert] = $http('GET', '/politbusiness');
+    $verlangen($status === 200 && $geliefert === $gefiltert, 'Die Quelle liefert die gezielt geänderte Liste nicht bytegleich aus.');
+    $statistik = $service->synchronisieren();
+    $nachher = $lesen($externId);
+    $verlangen(count($nachher) === 1, 'Das verschwundene Geschäft wurde aus der Datenbank entfernt oder dupliziert.');
+    $verlangen((int) $nachher[0]['geloescht'] === 1, 'Das erstmals aus der Quelle verschwundene Geschäft wurde nicht als gelöscht markiert.');
+    $erwartet = $vorher;
+    $ist = $nachher[0];
+    unset($erwartet['geloescht'], $erwartet['aktualisiert_am'], $ist['geloescht'], $ist['aktualisiert_am']);
+    $verlangen($ist === $erwartet, 'Die Löschmarkierung hat gespeicherte Geschäftsangaben verändert.');
+    $verlangen(($statistik['geloescht'] ?? null) === 1, 'Die Statistik weist die eine erstmalige Löschmarkierung nicht aus.');
+    echo json_encode(['externId' => $externId, 'id' => $nachher[0]['id'], 'geloescht' => true, 'datensatz_erhalten' => true], JSON_THROW_ON_ERROR), PHP_EOL;
+} catch (\Throwable $ursache) {
+    $fehler = $ursache;
+} finally {
+    try {
+        if ($geaendert) {
+            [$status] = $http('DELETE', $steuerung);
+            $verlangen(in_array($status, [204, 404], true), 'Die eigene Steuerdatei liess sich nicht entfernen: HTTP ' . $status);
+            [$status, $wieder] = $http('GET', '/politbusiness');
+            $verlangen($status === 200 && $wieder === $original, 'Die ursprüngliche Geschäftsliste wurde nicht bytegleich wiederhergestellt.');
+            $service->synchronisieren();
+            $zeilen = $lesen($externId);
+            $verlangen(count($zeilen) === 1 && (int) $zeilen[0]['geloescht'] === 0 && $zeilen[0]['id'] === $vorher['id'], 'Der echte Wiederabgleich hat das ursprüngliche Geschäft nicht unter derselben ID wiederhergestellt.');
+        }
+    } catch (\Throwable $cleanup) {
+        $fehler = new \RuntimeException(($fehler ? $fehler->getMessage() . PHP_EOL : '') . 'Wiederherstellung: ' . $cleanup->getMessage(), 0, $fehler ?? $cleanup);
+    } finally {
+        $lock->release();
+    }
+}
+if ($fehler !== null) throw $fehler;
+PHP
 }
 
 # int:stammdaten
@@ -1392,6 +2402,17 @@ api_expect_status GET "admin" "$ADMIN_TOKEN" "/geschaefte/${FIRST_ID}" "200"
 jq -e '.id and .titel' <<<"$LAST_BODY" >/dev/null || fail "Geschäft-Detail fehlen Felder"
 }
 
+# int:notify-push
+pr_notify_push() {
+echo "[E2E] Client Push: Redis-Nachricht, Datenbank und Rückverbindung"
+local ergebnis
+if ! ergebnis="$(occ notify_push:self-test --no-ansi 2>&1)"; then
+  printf '%s\n' "$ergebnis" >&2
+  fail "Der tatsächliche Client-Push-Selbsttest ist fehlgeschlagen"
+fi
+printf '%s\n' "$ergebnis"
+}
+
 # int:einrichtungsuebersicht
 pr_einrichtungsuebersicht() {
 echo "[E2E] Einrichtungsübersicht von Nextcloud ohne Warnungen (F122)"
@@ -1441,7 +2462,7 @@ done
 # hohe Schwelle dafür, die Grösse der InnoDB-Logdatei und eine gemeldete
 # Replikation, die es auf einem einzelnen Server nicht gibt. Alle vier gehören
 # dem Image von MariaDB, wie schon dessen Version.
-SETUP_ERLAUBT='HttpsUrlGeneration|SecurityHeaders|BruteForceThrottler|ForwardedForHeaders|SupportedDatabase|DaemonCheck|TwoFactorConfiguration|LogErrors|DatabaseChecks|InternetConnectivity'  # Die Prüfung der Internetverbindung ruft vier Webseiten ausserhalb auf und warnt, sobald keine antwortet: Ihr Ergebnis hängt am Netz des Rechners, der Stack liest seine Daten aus parlwin-quelle.
+SETUP_ERLAUBT='HttpsUrlGeneration|SecurityHeaders|BruteForceThrottler|ForwardedForHeaders|SupportedDatabase|DaemonCheck|TwoFactorConfiguration|LogErrors|DatabaseChecks|InternetConnectivity|RecordingBackend|SIPConfiguration'  # RecordingBackend und SIPConfiguration von Talk melden als Hinweis, dass kein Aufzeichnungs- und kein SIP-Dienst eingerichtet ist; der Stack betreibt beide bewusst nicht (gemessen im Lauf vom 2026-12-01, Schweregrad «info»). Die Prüfung der Internetverbindung ruft vier Webseiten ausserhalb auf und warnt, sobald keine antwortet: Ihr Ergebnis hängt am Netz des Rechners, der Stack liest seine Daten aus parlwin-quelle.
 docker compose exec -T nextcloud-php-fpm php -r '
   $proc = proc_open(["/usr/bin/php", "/app/occ", "setupchecks", "--output=json", "--no-ansi"],
     [1 => ["pipe", "w"], 2 => ["file", "/dev/null", "w"]], $pipes);
@@ -1512,28 +2533,108 @@ DOK_GESAMT="$(sql "SELECT COUNT(*) FROM ${TABLE_PREFIX}pw_geschaeft_dokumente;")
 occ parlwin:dokumente-lesen --anzahl=5 --no-ansi
 DOK_GELESEN="$(sql "SELECT COUNT(*) FROM ${TABLE_PREFIX}pw_geschaeft_dokumente WHERE markdown IS NOT NULL AND markdown <> '';")"
 [[ "${DOK_GELESEN:-0}" -gt 0 ]] || fail "Kein einziges Dokument wurde gelesen (Markdown leer)"
-DOK_GID="$(sql "SELECT geschaeft_id FROM ${TABLE_PREFIX}pw_geschaeft_dokumente WHERE markdown IS NOT NULL AND markdown <> '' LIMIT 1;")"
+local auswahl="FROM ${TABLE_PREFIX}pw_geschaeft_dokumente WHERE markdown IS NOT NULL AND markdown <> '' AND CHAR_LENGTH(volltext) > 200 ORDER BY id LIMIT 1"
+DOK_GID="$(sql "SELECT geschaeft_id ${auswahl};")"
+[[ "$DOK_GID" =~ ^[1-9][0-9]*$ ]] || fail "Kein gelesenes Dokument mit ausreichend langem Volltext vorhanden"
 api_expect_status GET "parlwin_mitglied" "$MITGLIED_TOKEN" "/geschaefte/${DOK_GID}/amtliche-dokumente" "200"
 jq -e 'length > 0 and (.[0].titel | length > 0)' <<<"$LAST_BODY" >/dev/null \
   || fail "Die amtlichen Dokumente des Geschäfts ${DOK_GID} fehlen oder tragen keinen Titel"
-# Ein Wort aus dem Inhalt eines gelesenen Dokuments muss sein Geschäft finden.
-# Gewählt wird ein einzelnes langes Wort aus Buchstaben: Der Volltext trägt
-# Zeilenumbrüche, Zahlen und Satzzeichen, und ein über einen Umbruch hinweg
-# geschnittenes Stück («2021\nGGR-Nr.») steht so in keinem Dokument.
-DOK_TEXT="$(sql "SELECT LEFT(volltext, 2000) FROM ${TABLE_PREFIX}pw_geschaeft_dokumente WHERE CHAR_LENGTH(volltext) > 200 LIMIT 1;")"
-# Gewählt wird ein Wort, das im Volltext ZWISCHEN Leerzeichen steht. Eine
-# blosse Buchstabenfolge genügt nicht: In einem Dokument mit Tabellen stehen
-# Zellen ohne Trennzeichen beieinander, und dann ist «nbetreffend» eine
-# Buchstabenfolge, aber kein Wort — die Suche zerlegt den Text in Wörter und
-# findet es zu Recht nicht (gemessen am 2026-10-15; die Vorstösse, die Antwort
-# des Stadtrats, die Medienmitteilung und das Drehbuch liefern alle saubere
-# Wörter, das Budgetbuch nicht).
-DOK_WORT="$(printf '%s' "${DOK_TEXT}" | grep -oE '(^| )[A-Za-zÄÖÜäöü]{8,}( |$)' | head -n 1 | tr -d ' ')"
-if [[ -n "${DOK_WORT}" ]]; then
-  api_expect_status GET "parlwin_mitglied" "$MITGLIED_TOKEN" "/geschaefte/dokumentsuche?begriff=$(printf '%s' "${DOK_WORT}" | jq -sRr @uri)" "200"
-  jq -e 'length > 0' <<<"$LAST_BODY" >/dev/null \
-    || fail "Die Dokumentsuche findet «${DOK_WORT}» nicht, obwohl das Wort im Volltext steht"
-fi
+# Ein langer Buchstabenbegriff aus dem gespeicherten Text muss dessen Geschäft
+# finden. Nur diese Abfrage verwendet --raw: Die Batchausgabe des Clients
+# stellt echte Zeilenumbrüche und Tabulatoren sonst als Backslashfolgen dar.
+DOK_TEXT="$(sql "SELECT LEFT(volltext, 2000) ${auswahl};" --raw)"
+DOK_WORT="$(printf '%s' "${DOK_TEXT}" | grep -oE '(^|[[:space:]])[A-Za-zÄÖÜäöü]{8,}([[:space:]]|$)' | head -n 1 | tr -d '[:space:]' || true)"
+[[ -n "${DOK_WORT}" ]] || fail "Kein geeigneter langer Suchbegriff im gespeicherten Dokumenttext vorhanden"
+api_expect_status GET "parlwin_mitglied" "$MITGLIED_TOKEN" "/geschaefte/dokumentsuche?begriff=$(printf '%s' "${DOK_WORT}" | jq -sRr @uri)" "200"
+jq -e --argjson gid "$DOK_GID" 'index($gid) != null' <<<"$LAST_BODY" >/dev/null \
+  || fail "Die Dokumentsuche findet das Ursprungsgeschäft ${DOK_GID} zu «${DOK_WORT}» nicht"
+}
+
+# int:dateien-suche
+pr_dateien_suche() {
+echo "[E2E] Dateien im Fraktionsordner: Text lesen und durchsuchen (F36)"
+# Je eine Datei jeder lesbaren Art liegt im Ordner einer bestehenden Sitzung;
+# jede trägt ein Wort, das nur in ihr steht. Das PDF ist ein amtliches
+# Dokument der Testquelle.
+DATEI_SITZUNG_ID="$(sql "SELECT id FROM ${TABLE_PREFIX}pw_sitzungen WHERE geloescht = 0 AND datum <> '' ORDER BY datum DESC, id DESC LIMIT 1;")"
+[[ "$DATEI_SITZUNG_ID" =~ ^[1-9][0-9]*$ ]] || fail "Keine Sitzung für die Dateien vorhanden"
+local datum pdf_url
+datum="$(sql "SELECT datum FROM ${TABLE_PREFIX}pw_sitzungen WHERE id=${DATEI_SITZUNG_ID};")"
+pdf_url="$(sql "SELECT url FROM ${TABLE_PREFIX}pw_geschaeft_dokumente WHERE volltext IS NOT NULL AND CHAR_LENGTH(volltext) > 200 ORDER BY id LIMIT 1;")"
+[[ -n "$pdf_url" ]] || fail "Kein gelesenes amtliches Dokument als PDF-Vorlage vorhanden"
+docker compose exec -T nextcloud-php-fpm php -r '
+  define("OC_CONSOLE", true);
+  require "/app/lib/base.php";
+  [, $datum, $pdfUrl] = $argv;
+  $ordner = \OCP\Server::get(\OCP\Files\IRootFolder::class)->getUserFolder("admin");
+  $pfad = "Fraktion/10_Sitzungen/" . substr($datum, 0, 4);
+  if (!$ordner->nodeExists($pfad)) { $ordner->newFolder($pfad); }
+  $ziel = $ordner->get($pfad);
+  $zip = function (array $eintraege): string {
+    $datei = tempnam(sys_get_temp_dir(), "pwz");
+    $z = new ZipArchive(); $z->open($datei, ZipArchive::OVERWRITE);
+    foreach ($eintraege as $n => $i) { $z->addFromString($n, $i); }
+    $z->close(); $inhalt = file_get_contents($datei); unlink($datei); return $inhalt;
+  };
+  $dateien = [
+    "e2e-docx.docx" => $zip(["word/document.xml" => "<w:document xmlns:w=\"w\"><w:body><w:p><w:r><w:t>Dateiwortdocx im Antrag</w:t></w:r></w:p></w:body></w:document>"]),
+    "e2e-odt.odt" => $zip(["mimetype" => "application/vnd.oasis.opendocument.text", "content.xml" => "<office:document-content><office:body><office:text><text:p>Dateiwortodt im Bericht</text:p></office:text></office:body></office:document-content>"]),
+    "e2e-txt.txt" => "Dateiworttxt in der Notiz",
+    "e2e-md.md" => "# Dateiwortmd\n\nVorbereitung",
+    "e2e-pdf.pdf" => (string) file_get_contents($pdfUrl),
+  ];
+  foreach ($dateien as $name => $inhalt) {
+    $voll = $datum . "-" . $name;
+    if ($ziel->nodeExists($voll)) { $ziel->get($voll)->putContent($inhalt); } else { $ziel->newFile($voll, $inhalt); }
+  }
+  echo "Dateien abgelegt\n";
+' -- "$datum" "$pdf_url" || fail "Die Dateien liessen sich nicht im Fraktionsordner ablegen"
+# Messung: erster Lauf liest alle Dateien, der zweite keine, weil sich nichts geändert hat.
+echo "[E2E] Messung erster Lauf: $(occ parlwin:dateien-lesen --anzahl=1000 --no-ansi)"
+local zweiter
+zweiter="$(occ parlwin:dateien-lesen --anzahl=1000 --no-ansi)"
+echo "[E2E] Messung zweiter Lauf: ${zweiter}"
+[[ "$zweiter" == *", 0 gelesen,"* ]] || fail "Der zweite Lauf hat unveränderte Dateien noch einmal gelesen: ${zweiter}"
+local wort pdf_wort
+for wort in Dateiwortdocx Dateiwortodt Dateiworttxt Dateiwortmd; do
+  api_expect_status GET "parlwin_mitglied" "$MITGLIED_TOKEN" "/sitzungen/suche?begriff=${wort}" "200"
+  jq -e --argjson sid "$DATEI_SITZUNG_ID" '.sitzungIds | index($sid) != null' <<<"$LAST_BODY" >/dev/null \
+    || fail "Die Suche findet die Sitzung ${DATEI_SITZUNG_ID} über «${wort}» im Text ihrer Datei nicht"
+done
+pdf_wort="$(sql "SELECT text FROM ${TABLE_PREFIX}pw_datei_texte WHERE pfad LIKE '%e2e-pdf.pdf';" --raw | grep -oE '[A-Za-zÄÖÜäöü]{10,}' | head -n 1 || true)"
+[[ -n "$pdf_wort" ]] || fail "Der Text des PDF im Fraktionsordner fehlt"
+api_expect_status GET "parlwin_mitglied" "$MITGLIED_TOKEN" "/sitzungen/suche?begriff=${pdf_wort}" "200"
+jq -e --argjson sid "$DATEI_SITZUNG_ID" '.sitzungIds | index($sid) != null' <<<"$LAST_BODY" >/dev/null \
+  || fail "Die Suche findet die Sitzung ${DATEI_SITZUNG_ID} über «${pdf_wort}» im PDF des Fraktionsordners nicht"
+# Eingegrenzt auf andere Sitzungen findet der Server dieselbe Datei nicht.
+api_expect_status GET "parlwin_mitglied" "$MITGLIED_TOKEN" "/sitzungen/suche?begriff=Dateiwortdocx&sitzungen=999999999" "200"
+jq -e '.sitzungIds == []' <<<"$LAST_BODY" >/dev/null || fail "Die Suche greift über die angegebenen Sitzungen hinaus"
+}
+
+# int:amtliche-dokumente-original
+pr_amtliche_dokumente_original() {
+echo "[E2E] Amtliche Dokumente: Original-PDF wird nachgeholt, ohne neu zu lesen (F121)"
+# Ein gelesenes Dokument ohne Original, wie es vor 1.10.3 gespeichert wurde
+# (NULL), bekommt seine Datei mit `parlwin:dokumente-lesen`. Die Datei ist
+# dieselbe wie beim letzten Lesen, also wird sie nicht zerlegt.
+local tabelle="${TABLE_PREFIX}pw_geschaeft_dokumente"
+DOK_ORIGINAL_ID="$(sql "SELECT id FROM ${tabelle} WHERE markdown IS NOT NULL AND markdown <> '' AND original_hash IS NOT NULL AND original_hash NOT IN ('', 'fehlt') ORDER BY datum DESC, id DESC LIMIT 1;")"
+[[ "$DOK_ORIGINAL_ID" =~ ^[1-9][0-9]*$ ]] || fail "Kein gelesenes Dokument trägt ein Original-PDF"
+local hash_vorher gelesen_vorher gid_original durchgang
+hash_vorher="$(sql "SELECT original_hash FROM ${tabelle} WHERE id=${DOK_ORIGINAL_ID};")"
+gelesen_vorher="$(sql "SELECT gelesen_am FROM ${tabelle} WHERE id=${DOK_ORIGINAL_ID};")"
+gid_original="$(sql "SELECT geschaeft_id FROM ${tabelle} WHERE id=${DOK_ORIGINAL_ID};")"
+sql "UPDATE ${tabelle} SET original_hash = NULL WHERE id=${DOK_ORIGINAL_ID};"
+api_expect_status GET "parlwin_mitglied" "$MITGLIED_TOKEN" "/geschaefte/${gid_original}/amtliche-dokumente/${DOK_ORIGINAL_ID}/original" "404"
+# Vor ihm stehen höchstens die ungelesenen, neueren Dokumente; jeder Durchgang
+# liest fünf. Die Grenze von 40 Durchgängen deckt 200 davon.
+for durchgang in $(seq 1 40); do
+  occ parlwin:dokumente-lesen --anzahl=5 --no-ansi >/dev/null
+  [[ "$(sql "SELECT COALESCE(original_hash, '') FROM ${tabelle} WHERE id=${DOK_ORIGINAL_ID};")" == "" ]] || break
+done
+assert_eq "$(sql "SELECT COALESCE(original_hash, '') FROM ${tabelle} WHERE id=${DOK_ORIGINAL_ID};")" "$hash_vorher" "Das Dokument ohne Original hat seine Datei mit parlwin:dokumente-lesen nicht bekommen"
+assert_eq "$(sql "SELECT gelesen_am FROM ${tabelle} WHERE id=${DOK_ORIGINAL_ID};")" "$gelesen_vorher" "Das Dokument ohne Original wurde noch einmal zerlegt"
+api_expect_status GET "parlwin_mitglied" "$MITGLIED_TOKEN" "/geschaefte/${gid_original}/amtliche-dokumente/${DOK_ORIGINAL_ID}/original" "200"
 }
 
 # int:gleiche-liste
@@ -1996,17 +3097,34 @@ assert_json 'all(.[]; (.tage | length) == 7)' "Standard-Zeitplan gilt nicht an a
 ABSCHNITTE=(
   "int:projekt-statisch|pr_projekt_statisch|pruefung||1"
   "aufbau:start|ab_start|aufbau||1"
+  "int:janus|pr_janus|pruefung|aufbau:start|1"
   "aufbau:nextcloud|ab_nextcloud|aufbau||1"
   "int:realtime|pr_realtime|pruefung|aufbau:nextcloud|1"
   "int:php-speicher|pr_php_speicher|pruefung|aufbau:nextcloud|1"
+  "int:redis|pr_redis|pruefung|aufbau:nextcloud|1"
+  "int:redis-ipc|pr_redis_ipc|pruefung|aufbau:nextcloud|1"
   "aufbau:app|ab_app|aufbau|aufbau:nextcloud|1"
   "int:tabellen|pr_tabellen|pruefung|aufbau:app|1"
+  "int:sync-protokoll|pr_sync_protokoll|pruefung|aufbau:app|1"
+  "int:sync-protokoll-race|pr_sync_protokoll_race|pruefung|aufbau:app|1"
   "aufbau:benutzer|ab_benutzer|aufbau|aufbau:app|1"
+  "int:talk-janus|pr_talk_janus|pruefung|aufbau:benutzer|1"
+  "int:talk-audio|pr_talk_audio|pruefung|aufbau:benutzer|1"
+  "int:talk-relay|pr_talk_relay|pruefung|aufbau:benutzer|1"
+  "int:talk-turn-udp|pr_talk_turn_udp|pruefung|aufbau:benutzer|1"
+  "int:talk-turn-tcp|pr_talk_turn_tcp|pruefung|aufbau:benutzer|1"
+  "int:talk-turn-authentication|pr_talk_turn_authentication|pruefung|aufbau:benutzer|1"
+  "int:talk-turn-config|pr_talk_turn_config|pruefung|aufbau:benutzer|1"
   "int:websocket|pr_websocket|pruefung|aufbau:benutzer|1"
+  "int:quellbasis|pr_quellbasis|pruefung|aufbau:abgleich|1"
+  "int:scraper-weiterleitung-erlaubt|pr_scraper_weiterleitung_erlaubt|pruefung|aufbau:benutzer|1"
+  "int:scraper-weiterleitung-fremd|pr_scraper_weiterleitung_fremd|pruefung|aufbau:benutzer|1"
+  "int:websocket-appfreigabe|pr_websocket_appfreigabe|pruefung|aufbau:benutzer|1"
   "aufbau:abgleich|ab_abgleich|aufbau|aufbau:benutzer|1"
   "aufbau:budget|ab_budget|aufbau|aufbau:abgleich|1"
   "int:gegenstelle|pr_gegenstelle|pruefung|aufbau:abgleich|1"
   "int:eigenes-ueberlebt|pr_eigenes_ueberlebt|pruefung|aufbau:abgleich|1"
+  "int:geschaeft-verschwindet|pr_geschaeft_verschwindet|pruefung|aufbau:abgleich|1"
   "int:stammdaten|pr_stammdaten|pruefung|aufbau:abgleich|1"
   "int:anlegen-ohne-titel|pr_anlegen_ohne_titel|pruefung|aufbau:benutzer|1"
   "int:startseite|pr_startseite|pruefung|aufbau:benutzer|1"
@@ -2022,8 +3140,11 @@ ABSCHNITTE=(
   "int:filter-beschluss|pr_filter_beschluss|pruefung|int:geschaeft-aktionen|1"
   "int:db-tabellen|pr_db_tabellen|pruefung|int:geschaeft-aktionen,int:zustaendigkeiten,int:sitzung-traktandum,int:rechte-sitzungsmodus|1"
   "int:liste-gegen-db|pr_liste_gegen_db|pruefung|aufbau:abgleich|1"
+  "int:notify-push|pr_notify_push|pruefung|aufbau:benutzer|1"
   "int:einrichtungsuebersicht|pr_einrichtungsuebersicht|pruefung|aufbau:benutzer|1"
   "int:amtliche-dokumente|pr_amtliche_dokumente|pruefung|aufbau:abgleich|1"
+  "int:amtliche-dokumente-original|pr_amtliche_dokumente_original|pruefung|int:amtliche-dokumente|1"
+  "int:dateien-suche|pr_dateien_suche|pruefung|int:amtliche-dokumente,int:fraktionsraum|1"
   "int:gleiche-liste|pr_gleiche_liste|pruefung|aufbau:abgleich|1"
   "int:fraktionsraum|pr_fraktionsraum|pruefung|aufbau:benutzer|1"
   "int:sitzungstyp-anlegen|pr_sitzungstyp_anlegen|pruefung|aufbau:benutzer|1"
@@ -2046,13 +3167,21 @@ case "$MODUS" in
     exit 0
     ;;
   umgebung)
-    for name in COMPOSE_FILE COMPOSE_PROJECT_NAME NEXTCLOUD_DB_PASSWORD NEXTCLOUD_ADMIN_PASSWORD NEXTCLOUD_HTTP_PORT HOST PROTOCOL \
+    for name in COMPOSE_FILE COMPOSE_PROJECT_NAME E2E_OWNER COMPOSE_DISABLE_ENV_FILE NEXTCLOUD_DB_PASSWORD NEXTCLOUD_ADMIN_PASSWORD NEXTCLOUD_SIGNALING_SECRET NEXTCLOUD_TURN_SECRET TURN_HOST NEXTCLOUD_HTTP_PORT HOST PROTOCOL \
         PARLWIN_REALTIME_WS_URL PARLWIN_REALTIME_PUBLISH_URL PARLWIN_REALTIME_SECRET PARLWIN_REALTIME_AUTH_REQUIRED \
         PARLWIN_NEXTCLOUD_BASE_URL PARLWIN_SYNC_LIMIT_GESCHAEFTE PARLWIN_SYNC_LIMIT_SITZUNGEN PARLWIN_SYNC_LIMIT_MITGLIEDER \
         PARLWIN_SYNC_LIMIT_KOMMISSIONEN PARLWIN_SYNC_LIMIT_FRAKTIONEN PW_U1 PW_P1 PW_U2 PW_P2 PW_U3 PW_P3 PW_ADMIN_PASS; do
       printf '%s=%s\n' "$name" "${!name}"
     done
     exit 0
+    ;;
+  abbau)
+    # npm run stop:e2e: nur der Stack dieses Checkouts, und nur wenn alle seine
+    # Container, Volumes und Netze sein Label tragen.
+    trap - EXIT
+    rm -rf "$TEMP_DIR"
+    stack_down
+    exit $?
     ;;
 esac
 

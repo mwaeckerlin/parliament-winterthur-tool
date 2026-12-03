@@ -204,11 +204,12 @@ class GeschaeftMapper extends QBMapper
     /**
      * Die nicht gelöschten Geschäfte mit diesen IDs, erledigte eingeschlossen,
      * in Blöcken von 500 IDs. Eine ID ohne Geschäft fehlt im Ergebnis.
+     * `inklusiveGeloescht` erhält auch die gelöschten Geschäfte an Traktanden.
      *
      * @param int[] $ids
      * @return Geschaeft[]
      */
-    public function findByIds(array $ids): array
+    public function findByIds(array $ids, bool $inklusiveGeloescht = false): array
     {
         $geschaefte = [];
         foreach (array_chunk(array_values(array_unique(array_map('intval', $ids))), 500) as $block) {
@@ -216,11 +217,37 @@ class GeschaeftMapper extends QBMapper
             $qb->select('*')
                 ->from($this->getTableName())
                 ->where($qb->expr()->in('id', $qb->createNamedParameter($block, IQueryBuilder::PARAM_INT_ARRAY)))
-                ->andWhere($qb->expr()->eq('geloescht', $qb->createNamedParameter(false, IQueryBuilder::PARAM_BOOL)))
                 ->orderBy('datum', 'DESC');
+            if (!$inklusiveGeloescht) {
+                $qb->andWhere($qb->expr()->eq('geloescht', $qb->createNamedParameter(false, IQueryBuilder::PARAM_BOOL)));
+            }
             $geschaefte = [...$geschaefte, ...$this->findEntities($qb)];
         }
         return $geschaefte;
+    }
+
+    /**
+     * Die IDs der Geschäfte mit diesen Nummern, für die Dateien im
+     * Fraktionsordner, die mit der Nummer beginnen.
+     *
+     * @param string[] $nummern
+     * @return int[]
+     */
+    public function findIdsByNummern(array $nummern): array
+    {
+        $ids = [];
+        foreach (array_chunk(array_values(array_unique($nummern)), 500) as $block) {
+            $qb = $this->db->getQueryBuilder();
+            $qb->select('id')
+                ->from($this->getTableName())
+                ->where($qb->expr()->in('nummer', $qb->createNamedParameter($block, IQueryBuilder::PARAM_STR_ARRAY)));
+            $ergebnis = $qb->executeQuery();
+            while (($zeile = $ergebnis->fetch()) !== false) {
+                $ids[] = (int) $zeile['id'];
+            }
+            $ergebnis->closeCursor();
+        }
+        return $ids;
     }
 
     /**

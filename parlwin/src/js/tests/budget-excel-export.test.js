@@ -138,6 +138,6 @@ describe('Excel-Export der Budgetanträge', () => {
     expect(ROUTEN.match(/antraege-excel/g).length, 'es fehlt eine der beiden Routen').toBe(2)
     expect(CONTROLLER).toContain('public function antraegeExcel(int $jahr)')
     expect(CONTROLLER).toContain('public function antraegeExcelAblegen(int $jahr)')
-    expect(CONTROLLER, 'die Datei liegt nicht beim Budgetjahr').toContain("'Fraktion/50_Budget/' . \$jahr")
+    expect(CONTROLLER, 'die Datei liegt nicht beim Budgetjahr').toContain("'Fraktion/50_Budget/' . $jahr")
   })
 })

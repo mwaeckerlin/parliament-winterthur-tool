@@ -145,6 +145,24 @@ describe('Docker-Marken der Pipeline', () => {
 describe('Bau und Veröffentlichung der Pipeline', () => {
   const workflow = () => readFileSync(WORKFLOW, 'utf8')
 
+  it.each(['docker', 'release'])('übergibt dem wiederverwendeten Workflow im Job %s ausschliesslich den benötigten Docker-Hub-Token', (id) => {
+    const job = workflow().split(`\n  ${id}:\n`)[1].split(/\n {2}\S/)[0]
+    expect(job).not.toMatch(/^ {4}secrets:\s*inherit\s*$/m)
+    expect(job).toMatch(/^ {4}secrets:\n {6}DOCKERHUB_TOKEN: \$\{\{ secrets\.DOCKERHUB_TOKEN \}\}$/m)
+    expect(job.split('\n    secrets:\n')[1].split(/\n {4}\S/)[0].trim()).toBe('DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}')
+    const weitergegeben = [...job.matchAll(/\$\{\{\s*secrets\.([^}\s]+)/g)].map((m) => m[1])
+    expect(weitergegeben).toEqual(['DOCKERHUB_TOKEN'])
+  })
+
+  it('gibt dem Release-Aufruf ausschliesslich Leserechte auf den Repository-Inhalt', () => {
+    const release = workflow().split('\n  release:\n')[1]
+    expect(release).toMatch(/^ {4}permissions:\n {6}contents: read$/m)
+    expect(release.split('\n    permissions:\n')[1].split(/\n {4}\S/)[0].trim()).toBe('contents: read')
+    expect(release).not.toMatch(/^ {6}(?:contents|actions): write$/m)
+    expect(release).toMatch(/^ {6}ref: \$\{\{ inputs.ref \}\}$/m)
+    expect(release).toMatch(/^ {6}test: npm run test:image$/m)
+  })
+
   it('baut bei jedem Push auf master und auf jeden Linien-Zweig', () => {
     expect(workflow()).toMatch(/^ {4}branches: \[master, "nc\*"\]$/m)
   })

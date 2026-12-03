@@ -68,7 +68,7 @@ class GeschaeftDokumentMapper extends QBMapper
     }
 
     /** Die Spalten, die die Übersicht von einem Dokument liest: alles ausser dem Text. */
-    public const KOPF_SPALTEN = ['id', 'geschaeft_id', 'extern_id', 'titel', 'kategorie', 'datum', 'url', 'seiten', 'gelesen_am', 'fehler'];
+    public const KOPF_SPALTEN = ['id', 'geschaeft_id', 'extern_id', 'titel', 'kategorie', 'datum', 'url', 'seiten', 'gelesen_am', 'fehler', 'original_hash'];
 
     /**
      * Die Köpfe der Dokumente mehrerer Geschäfte, nach Geschäft gruppiert,
@@ -125,7 +125,13 @@ class GeschaeftDokumentMapper extends QBMapper
                 $qb->expr()->eq('quelle_hash', $qb->createNamedParameter(''))
             )
         );
-        $bedingungen = [$offen];
+        // Dazu jedes Dokument ohne gespeichertes Original-PDF: Der Lauf holt
+        // die Datei und liest sie nur neu, wenn sie sich geändert hat.
+        $ohneOriginal = $qb->expr()->orX(
+            $qb->expr()->isNull('original_hash'),
+            $qb->expr()->eq('original_hash', $qb->createNamedParameter(''))
+        );
+        $bedingungen = [$offen, $ohneOriginal];
         if ($fassung !== '') {
             // Dazu, was eine frühere Fassung des Lesers abgelegt hat: Die Datei
             // ist dieselbe, der abgelegte Inhalt trotzdem veraltet.
@@ -162,8 +168,15 @@ class GeschaeftDokumentMapper extends QBMapper
                 $qb->expr()->isNull('markdown'),
                 $qb->expr()->eq('markdown', $qb->createNamedParameter('')),
             ));
+        $offen = $qb->executeStatement();
 
-        return $qb->executeStatement();
+        // Ein Original, dessen Abruf gescheitert ist, steht ebenso wieder offen.
+        $original = $this->db->getQueryBuilder();
+        $original->update($this->getTableName())
+            ->set('original_hash', $original->createNamedParameter(''))
+            ->where($original->expr()->eq('original_hash', $original->createNamedParameter(GeschaeftDokument::ORIGINAL_FEHLT)));
+
+        return $offen + $original->executeStatement();
     }
 
     /**
@@ -201,23 +214,30 @@ class GeschaeftDokumentMapper extends QBMapper
      *
      * @return int[]
      */
-    public function findGeschaeftIdsMitText(string $begriff): array
+    public function findGeschaeftIdsMitText(string $begriff, ?array $nurGeschaefte = null): array
     {
         $begriff = trim($begriff);
-        if ($begriff === '') {
+        if ($begriff === '' || $nurGeschaefte === []) {
             return [];
         }
-        $qb = $this->db->getQueryBuilder();
         $muster = '%' . $this->db->escapeLikeParameter($begriff) . '%';
-        $qb->selectDistinct('geschaeft_id')
-            ->from($this->getTableName())
-            ->where($qb->expr()->iLike('volltext', $qb->createNamedParameter($muster)));
-        $ergebnis = $qb->executeQuery();
+        // Mit einer Auswahl liest die Abfrage nur den Text dieser Geschäfte.
+        $bloecke = $nurGeschaefte === null ? [null] : array_chunk(array_values(array_unique(array_map('intval', $nurGeschaefte))), 500);
         $ids = [];
-        foreach ($ergebnis->fetchAll() as $zeile) {
-            $ids[] = (int) $zeile['geschaeft_id'];
+        foreach ($bloecke as $block) {
+            $qb = $this->db->getQueryBuilder();
+            $qb->selectDistinct('geschaeft_id')
+                ->from($this->getTableName())
+                ->where($qb->expr()->iLike('volltext', $qb->createNamedParameter($muster)));
+            if ($block !== null) {
+                $qb->andWhere($qb->expr()->in('geschaeft_id', $qb->createNamedParameter($block, IQueryBuilder::PARAM_INT_ARRAY)));
+            }
+            $ergebnis = $qb->executeQuery();
+            foreach ($ergebnis->fetchAll() as $zeile) {
+                $ids[] = (int) $zeile['geschaeft_id'];
+            }
+            $ergebnis->closeCursor();
         }
-        $ergebnis->closeCursor();
         return $ids;
     }
 }

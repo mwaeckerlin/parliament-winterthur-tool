@@ -1,10 +1,7 @@
 /**
- * Eine Tabellendatei in Zeilen und Spalten (F127).
- *
- * CSV wird hier gelesen, `.xlsx` ebenso: eine solche Datei ist ein ZIP mit
- * XML darin, und für die Übernahme von Anträgen genügen die Zeichenketten und
- * die Zahlen des ersten Blattes. Ohne Bibliothek, damit die Anwendung keine
- * weitere Abhängigkeit trägt.
+ * F127: Liest Zeilen und Spalten für die Übernahme von Anträgen.
+ * CSV wird zeilenweise ausgewertet; bei XLSX werden Text- und Zahlenwerte
+ * aus xl/worksheets/sheet1.xml und der gemeinsamen Zeichenkettentabelle gelesen.
  */
 
 /** Trennt eine CSV-Zeile; Anführungszeichen schützen Trennzeichen im Feld. */
@@ -24,7 +21,7 @@ export function csvZeile(zeile, trenner) {
   return felder
 }
 
-/** Das Trennzeichen der Datei: Semikolon oder Komma, je nachdem was häufiger vorkommt. */
+/** Wählt anhand der ersten Zeile das häufigere Trennzeichen, bei Gleichstand Semikolon. */
 export function trennzeichen(text) {
   const kopf = text.split(/\r?\n/)[0] || ''
   const semikolon = (kopf.match(/;/g) || []).length
@@ -42,7 +39,7 @@ export function csvLesen(text) {
 }
 
 /**
- * Die Zeilen des ersten Blattes einer `.xlsx`-Datei. `zip` ist eine Abbildung
+ * Die Zeilen aus sheet1.xml einer `.xlsx`-Datei. `zip` ist eine Abbildung
  * von Dateinamen auf Text, wie sie der Aufrufer aus dem Archiv gewinnt.
  */
 export function xlsxLesen(zip) {
@@ -74,7 +71,7 @@ function zeichenketten(xml) {
   })
 }
 
-/** «A» → 0, «B» → 1, «AA» → 26. */
+/** Wandelt Spaltenbuchstaben in nullbasierte Nummern um: A ist 0, AA ist 26. */
 function spaltenNummer(buchstaben) {
   let n = 0
   for (const b of buchstaben) { n = n * 26 + (b.charCodeAt(0) - 64) }
@@ -116,9 +113,9 @@ export function zeilenPruefen(zeilen, positionOptionen) {
       || String(o.label).toLowerCase() === roh.position.toLowerCase()
       || String(o.nummer || '') === roh.position
     )
-    if (!treffer) { return { ...roh, fehler: 'Unbekannte Position' } }
+    if (!treffer) { return { ...roh, fehler: 'Die Position wurde nicht gefunden' } }
     const zahl = Number(String(roh.betrag).replace(/[’'\s]/g, '').replace(',', '.'))
-    if (roh.betrag === '' || isNaN(zahl)) { return { ...roh, fehler: 'Betrag ist keine Zahl' } }
+    if (roh.betrag === '' || isNaN(zahl)) { return { ...roh, fehler: 'Der Betrag muss eine Zahl sein' } }
     // Ohne Angabe ist ein Antrag eine Kürzung: die Spalte «Richtung» oder ein
     // ausdrückliches Pluszeichen am Betrag macht eine Mehrausgabe daraus.
     const mehrausgabe = /mehr|erhöh|aufstock|\+/i.test(roh.richtung)

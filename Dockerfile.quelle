@@ -52,15 +52,20 @@ WORKDIR /weisungen
 COPY parlwin/tests/Fixtures/html/politbusiness-list.html ./liste.html
 COPY parlwin/tests/Fixtures/html/geschaeft-detail-2990959.html ./vorlage.html
 COPY parlwin/tests/Fixtures/budget/ ./budget/
+COPY parlwin/tests/Fixtures/novemberbrief/ ./novemberbrief/
 RUN mkdir -p out/html out/doc
 RUN for jahr in $(ls budget); do \
-      id="$(grep -o "information.\{0,20\}Budget ${jahr} und Festsetzung" liste.html \
+      id="$(grep -o "information.\{0,80\}Budgets\? ${jahr} und Festsetzung" liste.html \
             | grep -o '[0-9]\{6,\}' | head -n 1)"; \
       [ -n "$id" ] || continue; \
       sed -e "s/7242604/${jahr}604/g" -e "s/7242610/${jahr}610/g" \
           -e "s/Budget 2027/Budget ${jahr}/g" vorlage.html > "out/html/geschaeft-detail-${id}.html"; \
       cp "budget/${jahr}/teil-a.pdf" "out/doc/${jahr}604.pdf"; \
       cp "budget/${jahr}/teil-b.pdf" "out/doc/${jahr}610.pdf"; \
+      if [ -f "novemberbrief/${jahr}/novemberbrief.pdf" ]; then \
+        sed -i "s#</body>#<a href=\"/_doc/${jahr}620\">Novemberbrief ${jahr}</a></body>#" "out/html/geschaeft-detail-${id}.html"; \
+        cp "novemberbrief/${jahr}/novemberbrief.pdf" "out/doc/${jahr}620.pdf"; \
+      fi; \
       echo "Weisung ${jahr}: Geschäft ${id}, Dokumente ${jahr}604 und ${jahr}610"; \
     done
 RUN ls out/html | wc -l

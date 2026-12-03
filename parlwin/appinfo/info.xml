@@ -3,19 +3,23 @@
       xsi:noNamespaceSchemaLocation="https://apps.nextcloud.com/schema/apps/info.xsd">
     <id>parlwin</id>
     <name>Parlament Winterthur Tool</name>
-    <summary>Fraktionsarbeitstool für das Winterthurer Parlament</summary>
+    <summary>Fraktionsarbeit im Winterthurer Parlament</summary>
     <description><![CDATA[
-Dieses Plugin synchronisiert nach Zeitplan die öffentlich zugänglichen Daten des Parlaments Winterthur (https://parlament.winterthur.ch/) und die Beschlüsse des Stadtrats (https://stadt.winterthur.ch/stadtratsbeschluesse) in die Nextcloud-Datenbank und stellt sie der konfigurierten Fraktion als strukturierte Arbeitsoberfläche zur Verfügung.
+Das Parlament Winterthur Tool verbindet öffentliche Parlamentsdaten mit der Vorbereitung und Beratung in der Fraktion. Geschäfte, amtliche Unterlagen und der Arbeitsstand der Fraktion stehen gemeinsam in Nextcloud.
 
-Funktionen:
-- Automatische Synchronisation von Geschäften, Sitzungen, Mitgliedern, Kommissionen, Fraktionen und Stadtratsbeschlüssen, standardmässig täglich um 10:00 und 18:00; der Zeitplan lässt sich in der Verwaltung einstellen
-- Fraktionsinterne Bearbeitung pro Geschäft (Priorität, Zuständigkeit, Beschluss, Votum, Notizen, Dokumente)
-- Notizen der Fraktion zu jedem Stadtratsbeschluss
-- Sitzungsvorbereitung mit Traktanden und Notizen
-- Automatische Kalendereinträge für Sitzungen
-- Synchronisation der Fraktionsmitglieder als Nextcloud-Gruppe
+- Geschäfte, Sitzungen, Traktanden, Mitglieder, Kommissionen, Fraktionen und Stadtratsbeschlüsse nach Zeitplan übernehmen, standardmässig täglich um 10:00 und 18:00 Uhr.
+- An Geschäften Prioritäten und Zuständigkeiten festlegen, Beschlüsse und Voten erfassen sowie Notizen und Dokumente ablegen.
+- Eigene und fremde Vorstösse vorbereiten, ihren Status und die Haltung der Fraktion festhalten und sie mit dem amtlichen Geschäft verknüpfen.
+- Budgetbücher einlesen, Einzel- und Pauschalanträge beraten, ihre Wirkung auf Ergebnis und Steuerfuss vergleichen und Entscheide festhalten.
+- Fragen für die Fragestunde sammeln, kommentieren und einer Fragestunde und einem Mitglied zuweisen.
+- Stadtratsbeschlüsse mit eigenen Notizen ergänzen.
+- Sitzungen mit Traktanden, verknüpften Geschäften, Dokumenten und Notizen vorbereiten.
+- Aus Sitzungen Kalendereinträge erzeugen.
+- Bei der Synchronisation von Mitgliedern, Fraktionen und Kommissionen bestehende Nextcloud-Benutzer über ihre E-Mail-Adresse der Fraktionsgruppe zuordnen und bei fehlendem Konto eine Einladung senden. Beim ausdrücklichen Abgleich ausgewählter Fraktionsmitglieder fehlende Konten anlegen und einladen.
+
+Die öffentlichen Quellen sind https://parlament.winterthur.ch/ und https://stadt.winterthur.ch/stadtratsbeschluesse. Der Administrator stellt den Zeitplan, die Fraktion und ihre Nextcloud-Gruppe ein. Die Nextcloud-App-Freigabe bestimmt, wer auf die fraktionsinternen Daten zugreifen kann. Für einen auf die Fraktion beschränkten Zugang muss die App entsprechend freigegeben sein.
     ]]></description>
-    <version>1.10.1</version>
+    <version>1.10.3</version>
     <licence>mit</licence>
     <author mail="marc@waeckerlin.org" homepage="https://github.com/mwaeckerlin">Marc Wäckerlin</author>
     <namespace>ParliamentWinterthur</namespace>
@@ -23,7 +27,7 @@ Funktionen:
     <bugs>https://github.com/mwaeckerlin/parliament-winterthur-tool/issues</bugs>
     <screenshot>https://raw.githubusercontent.com/mwaeckerlin/parliament-winterthur-tool/main/screenshots/main.png</screenshot>
     <dependencies>
-        <php min-version="8.0"/>
+        <php min-version="8.2"/>
         <nextcloud min-version="25" max-version="1000"/>
     </dependencies>
     <background-jobs>
@@ -41,6 +45,7 @@ Funktionen:
         <command>OCA\ParliamentWinterthur\Command\SyncCancelCommand</command>
         <command>OCA\ParliamentWinterthur\Command\BudgetReimportCommand</command>
         <command>OCA\ParliamentWinterthur\Command\DokumenteLesenCommand</command>
+        <command>OCA\ParliamentWinterthur\Command\DateienLesenCommand</command>
         <command>OCA\ParliamentWinterthur\Command\MigrationenPruefenCommand</command>
     </commands>
     <navigations>

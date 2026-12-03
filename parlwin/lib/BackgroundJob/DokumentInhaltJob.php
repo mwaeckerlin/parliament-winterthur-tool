@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OCA\ParliamentWinterthur\BackgroundJob;
 
+use OCA\ParliamentWinterthur\Service\DateiTextService;
 use OCA\ParliamentWinterthur\Service\GeschaeftDokumentService;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\BackgroundJob\TimedJob;
@@ -24,6 +25,7 @@ class DokumentInhaltJob extends TimedJob
         ITimeFactory $time,
         private readonly GeschaeftDokumentService $service,
         private readonly LoggerInterface $logger,
+        private readonly ?DateiTextService $dateien = null,
     ) {
         parent::__construct($time);
         $this->setInterval(3600);
@@ -38,6 +40,12 @@ class DokumentInhaltJob extends TimedJob
             }
         } catch (\Throwable $e) {
             $this->logger->error('Parlament Winterthur: Dokumente nicht gelesen: ' . $e->getMessage());
+        }
+        // Dazu der Text der Dateien im Fraktionsordner, für die Suche.
+        try {
+            $this->dateien?->aktualisiere();
+        } catch (\Throwable $e) {
+            $this->logger->error('Parlament Winterthur: Dateien im Fraktionsordner nicht gelesen: ' . $e->getMessage());
         }
     }
 }

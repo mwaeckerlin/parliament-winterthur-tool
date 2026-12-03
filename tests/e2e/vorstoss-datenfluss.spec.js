@@ -151,6 +151,80 @@ test.describe('Vorstösse: Datenfluss end-to-end (kein Datenverlust)', () => {
     expect(jsFehler, `JavaScript-Fehler: ${jsFehler.join(' | ')}`).toEqual([])
   })
 
+  test('Vorstoss: Feldänderung bleibt mit Autor und Werten im Verlauf, vorhandene Notizen bleiben erhalten', async ({ page }) => {
+    await login(page, USER)
+    const erstellt = page.waitForResponse(r => r.request().method() === 'POST' && /\/vorstoesse\/?$/.test(new URL(r.url()).pathname))
+    const alt = await erstelleVorstossUndOeffne(page, 'Verlauf')
+    const anlegen = await erstellt
+    expect(anlegen.ok()).toBeTruthy()
+    const id = Number((await anlegen.json()).id)
+    expect(id).toBeGreaterThan(0)
+    try {
+      const notiz = `Erhaltene Notiz ${id}`
+      await neueNotizTippen(page, notiz)
+      const neu = `${alt} geändert`
+      const modal = page.locator('.pw-modal').first()
+      const gespeichert = page.waitForResponse(r => r.request().method() === 'PUT' && new URL(r.url()).pathname.endsWith(`/vorstoesse/${id}`))
+      await modal.locator('input.pw-input').first().fill(neu)
+      await modal.locator('h3').first().click()
+      expect((await gespeichert).ok()).toBeTruthy()
+      const verlauf = modal.locator('.pw-timeline-eintrag').filter({ hasText: 'Angaben geändert' })
+      await expect(verlauf).toHaveCount(1)
+      await expect(verlauf).toContainText(`Titel: «${alt}» → «${neu}»`)
+      await expect(verlauf.locator('.pw-timeline-autor')).not.toHaveText('unbekannt')
+      await expect(modal.locator('.pw-notizen-liste .pw-notiz-eintrag')).toContainText(notiz)
+      await expect(modal.locator('.pw-notizen-liste')).not.toContainText('Angaben geändert')
+
+      await page.evaluate(() => {
+        window.__vorstossVerlaufFehlte = false
+        const modal = document.querySelector('.pw-modal')
+        window.__vorstossVerlaufObserver = new MutationObserver(() => {
+          if (![...modal.querySelectorAll('.pw-timeline-eintrag')].some(e => e.textContent.includes('Angaben geändert'))) window.__vorstossVerlaufFehlte = true
+        })
+        window.__vorstossVerlaufObserver.observe(modal, { childList: true, subtree: true })
+      })
+      const notizBearbeitet = `${notiz} bearbeitet`
+      const eintrag = modal.locator('.pw-notizen-liste .pw-notiz-eintrag').filter({ hasText: notiz })
+      await eintrag.locator('.pw-notiz-inhalt').click()
+      const editor = eintrag.locator('.ProseMirror')
+      await editor.fill(notizBearbeitet)
+      const notizGespeichert = page.waitForResponse(r => r.request().method() === 'PUT' && new URL(r.url()).pathname.includes(`/vorstoesse/${id}/notizen/`))
+      await eintrag.locator('.pw-notiz-bearbeiten-aktionen button[title="Speichern"]').click()
+      expect((await notizGespeichert).ok()).toBeTruthy()
+      await expect(modal.locator('.pw-notizen-liste .pw-notiz-eintrag')).toContainText(notizBearbeitet)
+      await expect(verlauf).toHaveCount(1)
+      expect(await page.evaluate(() => {
+        window.__vorstossVerlaufObserver.disconnect()
+        return window.__vorstossVerlaufFehlte
+      })).toBe(false)
+
+      await oeffneVorstoesse(page)
+      const karte = page.locator('.pw-vorstoesse .pw-tabelle-vorstoesse tbody tr, .pw-vorstoesse .pw-data-card')
+        .filter({ hasText: neu }).locator('visible=true').first()
+      const titelzelle = karte.locator('.pw-col-titel')
+      await (await titelzelle.count() > 0 ? titelzelle.first() : karte).click()
+      await expect(page.locator('.pw-modal input.pw-input').first()).toHaveValue(neu)
+      await expect(page.locator('.pw-modal .pw-timeline-eintrag').filter({ hasText: 'Angaben geändert' })).toContainText(`Titel: «${alt}» → «${neu}»`)
+      await expect(page.locator('.pw-modal .pw-notizen-liste .pw-notiz-eintrag')).toContainText(notizBearbeitet)
+
+      const token = await page.evaluate(() => window.OC?.requestToken || '')
+      const antwort = await page.request.get(`${BASE_URL}/index.php/apps/parlwin/vorstoesse`, { headers: { requesttoken: token } })
+      expect(antwort.ok()).toBeTruthy()
+      const daten = (await antwort.json()).find(v => Number(v.id) === id)
+      const aenderungen = daten.aktionen.filter(a => a.aktionTyp === 'aenderung')
+      expect(aenderungen).toHaveLength(1)
+      expect(aenderungen[0]).toMatchObject({ aktionCode: 'angaben_geaendert', autorUid: USER.name, titel: 'Angaben geändert' })
+      const notizen = daten.aktionen.filter(a => a.aktionTyp === 'notiz')
+      expect(notizen).toHaveLength(1)
+      expect(notizen[0].text).toContain(notizBearbeitet)
+      expect(jsFehler).toEqual([])
+    } finally {
+      const token = await page.evaluate(() => window.OC?.requestToken || '')
+      const geloescht = await page.request.delete(`${BASE_URL}/index.php/apps/parlwin/vorstoesse/${id}`, { headers: { requesttoken: token } })
+      expect(geloescht.ok()).toBeTruthy()
+    }
+  })
+
   test('Notiz bearbeiten, löschen und wiederherstellen — identisch zum Geschäft', async ({ page }) => {
     const bearbeitet = `${NOTIZ} bearbeitet`
     await login(page, USER)

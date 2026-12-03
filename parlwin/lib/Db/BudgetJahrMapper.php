@@ -40,4 +40,16 @@ class BudgetJahrMapper extends QBMapper {
             return false;
         }
     }
+
+    /** Änderungen und Novemberbrief-Marke werden gemeinsam übernommen. */
+    public function transaktion(callable $aktion): void {
+        $this->db->beginTransaction();
+        try {
+            $aktion();
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+    }
 }

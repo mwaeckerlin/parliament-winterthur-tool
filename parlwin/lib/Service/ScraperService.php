@@ -42,8 +42,7 @@ class ScraperService
      */
     public static function basisUrl(): string
     {
-        $wert = trim((string) getenv('PARLWIN_QUELLE_BASE_URL'));
-        return $wert === '' ? self::BASE_URL_STANDARD : rtrim($wert, '/');
+        return self::validierteBasisUrl('PARLWIN_QUELLE_BASE_URL', self::BASE_URL_STANDARD, 'Parlamentswebseite');
     }
 
     /** Die Adresse einer Liste, oder null für einen unbekannten Bereich. */
@@ -1499,7 +1498,7 @@ class ScraperService
         }
 
         if ($parallel <= 1 || !$this->kannNativeParallelDownloads()) {
-            return $this->ladeHtmlSequenziell($urls);
+            return $this->ladeHtmlSequenziell($urls, $onComplete);
         }
 
         $ergebnisse = [];
@@ -1536,75 +1535,81 @@ class ScraperService
             $aktiv[(int) $ch] = ['handle' => $ch, 'url' => $url, 'ziel' => $ziel, 'schritte' => $schritte];
         };
 
-        while ($next < count($queue) || $aktiv !== []) {
-            while ($next < count($queue) && count($aktiv) < $parallel) {
-                $starteHandle($queue[$next], $queue[$next], 0);
-                $next++;
-            }
+        try {
+            while ($next < count($queue) || $aktiv !== []) {
+                while ($next < count($queue) && count($aktiv) < $parallel) {
+                    $starteHandle($queue[$next], $queue[$next], 0);
+                    $next++;
+                }
 
-            do {
-                $status = curl_multi_exec($mh, $running);
-            } while ($status === CURLM_CALL_MULTI_PERFORM);
+                do {
+                    $status = curl_multi_exec($mh, $running);
+                } while ($status === CURLM_CALL_MULTI_PERFORM);
 
-            while (($info = curl_multi_info_read($mh)) !== false) {
-                $ch = $info['handle'];
-                $id = (int) $ch;
-                $url = (string) ($aktiv[$id]['url'] ?? '');
-                $ziel = (string) ($aktiv[$id]['ziel'] ?? $url);
-                $schritte = (int) ($aktiv[$id]['schritte'] ?? 0);
-                $body = (string) curl_multi_getcontent($ch);
-                $errno = curl_errno($ch);
-                $httpCode = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
-                $weiter = $httpCode >= 300 && $httpCode < 400 ? (string) curl_getinfo($ch, CURLINFO_REDIRECT_URL) : '';
-                curl_multi_remove_handle($mh, $ch);
-                unset($aktiv[$id]);
-                if ($url !== '' && $errno === 0 && $weiter !== '') {
-                    if ($schritte < self::WEITERLEITUNGEN_HOECHSTENS && self::darfWeiterleiten($url, $weiter)) {
-                        $starteHandle($url, $weiter, $schritte + 1);
-                        continue;
+                while (($info = curl_multi_info_read($mh)) !== false) {
+                    $ch = $info['handle'];
+                    $id = (int) $ch;
+                    $url = (string) ($aktiv[$id]['url'] ?? '');
+                    $ziel = (string) ($aktiv[$id]['ziel'] ?? $url);
+                    $schritte = (int) ($aktiv[$id]['schritte'] ?? 0);
+                    $body = (string) curl_multi_getcontent($ch);
+                    $errno = curl_errno($ch);
+                    $httpCode = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+                    $weiter = $httpCode >= 300 && $httpCode < 400 ? (string) curl_getinfo($ch, CURLINFO_REDIRECT_URL) : '';
+                    curl_multi_remove_handle($mh, $ch);
+                    unset($aktiv[$id]);
+                    if ($url !== '' && $errno === 0 && $weiter !== '') {
+                        if ($schritte < self::WEITERLEITUNGEN_HOECHSTENS && self::darfWeiterleiten($url, $weiter)) {
+                            $starteHandle($url, $weiter, $schritte + 1);
+                            continue;
+                        }
+                        $this->logger->warning('Parlament Winterthur: Weiterleitung nicht gefolgt', [
+                            'url' => $url,
+                            'nach' => $weiter,
+                            'schritte' => $schritte,
+                        ]);
                     }
-                    $this->logger->warning('Parlament Winterthur: Weiterleitung nicht gefolgt', [
-                        'url' => $url,
-                        'nach' => $weiter,
-                        'schritte' => $schritte,
-                    ]);
-                }
-                $erfolg = false;
-                if ($url !== '' && $errno === 0 && $weiter === '' && $httpCode >= 200 && $httpCode < 300 && $body !== '') {
-                    $ergebnisse[$url] = $body;
-                    $this->merkeEffektiveAdresse($url, $ziel);
-                    $erfolg = true;
-                } elseif ($url !== '' && $weiter === '') {
-                    $this->logger->warning('Parlament Winterthur: Parallel-Download fehlgeschlagen', [
-                        'url' => $url,
-                        'errno' => $errno,
-                        'httpCode' => $httpCode,
-                    ]);
-                }
+                    $erfolg = false;
+                    if ($url !== '' && $errno === 0 && $weiter === '' && $httpCode >= 200 && $httpCode < 300 && $body !== '') {
+                        $ergebnisse[$url] = $body;
+                        $this->merkeEffektiveAdresse($url, $ziel);
+                        $erfolg = true;
+                    } elseif ($url !== '' && $weiter === '') {
+                        $this->logger->warning('Parlament Winterthur: Parallel-Download fehlgeschlagen', [
+                            'url' => $url,
+                            'errno' => $errno,
+                            'httpCode' => $httpCode,
+                        ]);
+                    }
 
-                // Kein curl_close(): Seit PHP 8.0 wirkt es nicht mehr, und seit
-                // 8.5 ist es verworfen. Der Handle verschwindet mit $aktiv.
+                    // Kein curl_close(): Seit PHP 8.0 wirkt es nicht mehr, und seit
+                    // 8.5 ist es verworfen. Der Handle verschwindet mit $aktiv.
 
-                if ($onComplete !== null && $url !== '') {
-                    try {
+                    if ($onComplete !== null && $url !== '' && ($erfolg || !$mitSequenziellemFallback)) {
                         $onComplete($url, $erfolg, count($ergebnisse), count($urls));
-                    } catch (\Throwable $e) {
-                        $this->logger->warning('Parlament Winterthur: onComplete-Callback fehlgeschlagen: ' . $e->getMessage());
                     }
                 }
-            }
 
-            if ($running > 0) {
-                curl_multi_select($mh, 1.0);
+                if ($running > 0) {
+                    curl_multi_select($mh, 1.0);
+                }
             }
+        } finally {
+            foreach ($aktiv as $eintrag) {
+                curl_multi_remove_handle($mh, $eintrag['handle']);
+            }
+            curl_multi_close($mh);
         }
-
-        curl_multi_close($mh);
 
         // Optionaler Fallback für einzelne fehlgeschlagene URLs.
         if ($mitSequenziellemFallback && count($ergebnisse) < count($urls)) {
             $fehlend = array_values(array_diff($urls, array_keys($ergebnisse)));
-            $ergebnisse += $this->ladeHtmlSequenziell($fehlend);
+            $bereits = count($ergebnisse);
+            $gesamt = count($urls);
+            $fallbackFortschritt = $onComplete === null ? null : static function (string $url, bool $erfolg, int $erledigt) use ($onComplete, $bereits, $gesamt): void {
+                $onComplete($url, $erfolg, $bereits + $erledigt, $gesamt);
+            };
+            $ergebnisse += $this->ladeHtmlSequenziell($fehlend, $fallbackFortschritt);
         }
 
         return $ergebnisse;
@@ -1614,17 +1619,22 @@ class ScraperService
      * @param array<int, string> $urls
      * @return array<string, string>
      */
-    private function ladeHtmlSequenziell(array $urls): array
+    private function ladeHtmlSequenziell(array $urls, ?callable $onComplete = null): array
     {
         $ergebnisse = [];
         foreach ($urls as $url) {
+            $erfolg = false;
             try {
                 $ergebnisse[$url] = $this->ladeHtml($url);
+                $erfolg = true;
             } catch (\Throwable $e) {
                 $this->logger->warning('Parlament Winterthur: Download fehlgeschlagen', [
                     'url' => $url,
                     'error' => $e->getMessage(),
                 ]);
+            }
+            if ($onComplete !== null) {
+                $onComplete($url, $erfolg, count($ergebnisse), count($urls));
             }
         }
         return $ergebnisse;
@@ -2162,9 +2172,14 @@ class ScraperService
      */
     public static function stadtBasisUrl(): string
     {
-        $wert = trim((string) getenv('PARLWIN_STADT_BASE_URL'));
+        return self::validierteBasisUrl('PARLWIN_STADT_BASE_URL', self::BASE_URL_STADT_STANDARD, 'Stadt-Webseite');
+    }
+
+    private static function validierteBasisUrl(string $schluessel, string $standard, string $webseite): string
+    {
+        $wert = trim((string) getenv($schluessel));
         if ($wert === '') {
-            return self::BASE_URL_STADT_STANDARD;
+            return $standard;
         }
         $teile = parse_url($wert);
         $mangel = match (true) {
@@ -2178,8 +2193,8 @@ class ScraperService
         };
         if ($mangel !== '') {
             throw new \RuntimeException(
-                'PARLWIN_STADT_BASE_URL ist keine gültige Adresse der Stadt-Webseite: ' . $mangel
-                . '. Erlaubt ist etwa https://stadt.winterthur.ch.'
+                $schluessel . ' ist keine gültige Adresse der ' . $webseite . ': ' . $mangel
+                . '. Erlaubt ist etwa ' . $standard . '.'
             );
         }
         return rtrim($wert, '/');
@@ -2309,7 +2324,11 @@ class ScraperService
             }
         }
 
-        $eintraege = $this->wendeSyncLimitAn('stadtratsbeschluesse', $eintraege);
+        $eindeutig = [];
+        foreach ($eintraege as $eintrag) {
+            $eindeutig[(string) $eintrag['externId']] ??= $eintrag;
+        }
+        $eintraege = $this->wendeSyncLimitAn('stadtratsbeschluesse', array_values($eindeutig));
         return $this->reichereBeschluesseMitDetailsAn($eintraege, $fortschritt, $zuLesen);
     }
 

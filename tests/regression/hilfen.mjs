@@ -4,12 +4,67 @@ import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createHash } from 'node:crypto'
 
 export const WURZEL = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
+
+/** Der Eigentümer der Compose-Projekte eines Checkouts: dieselben acht Zeichen wie E2E_OWNER in tests/stack.sh. */
+export function eigentuemer(wurzel = WURZEL) {
+  return createHash('sha256').update(fs.realpathSync(wurzel)).digest('hex').slice(0, 8)
+}
+
+/**
+ * Eine Kopie oder ein Git-Worktree: nur der Haupt-Checkout hat .git als
+ * Verzeichnis. Eine Variante der Doppelprüfung unter tests/.regression/ hat ein
+ * eigenes .git-Verzeichnis und gilt trotzdem als Kopie (wie stack_ist_kopie in tests/stack.sh).
+ */
+export function istKopie(wurzel = WURZEL) {
+  const echt = fs.realpathSync(wurzel)
+  if (echt.split(path.sep).includes('.regression')) return true
+  try { return !fs.statSync(path.join(echt, '.git')).isDirectory() } catch { return true }
+}
+
+/** Die Images der Testläufe eines Checkouts, getaggt mit seinem Hash. */
+export function testBilder(wurzel = WURZEL) {
+  const hash = eigentuemer(wurzel)
+  return [`parlwin-php-test:${hash}`, `parlwin-composer-audit:${hash}`]
+}
+
+/**
+ * Entfernt die genannten Images, soweit sie vorhanden sind; sie werden mit
+ * `docker image ls --filter reference=` gefunden. Gibt die Fehler zurück: eine
+ * Auflistung oder ein Entfernen, das fehlschlägt, ist einer.
+ */
+export function bilderEntfernen(bilder) {
+  const fehler = []
+  for (const bild of bilder) {
+    const liste = lesen('docker', ['image', 'ls', '--quiet', '--filter', `reference=${bild}`])
+    if (liste.code !== 0) { fehler.push(`das Image ${bild} konnte nicht aufgelistet werden (${liste.code}): ${liste.stderr.trim()}`); continue }
+    if (!liste.stdout.trim()) continue
+    const r = lesen('docker', ['image', 'rm', bild])
+    if (r.code !== 0) fehler.push(`das Image ${bild} konnte nicht entfernt werden (${r.code}): ${r.stderr.trim()}`)
+  }
+  return fehler
+}
 // PARLWIN_REGRESSION_ABLAGE legt Journal, Protokoll und Zusatzdatei für Compose
 // woanders ab; die Komponententests des Laufs schreiben so in ein eigenes
 // Verzeichnis und nie in das Journal eines laufenden Laufs.
 export const ABLAGE = process.env.PARLWIN_REGRESSION_ABLAGE || path.join(WURZEL, 'tests', '.regression')
+/** Journal und abgeleitete Dateien liegen im Projekt oder in einer eigenen temporären Ablage. */
+export function ablagePruefen(datei) {
+  const ziel = path.resolve(datei)
+  const basis = path.resolve(ABLAGE)
+  const erlaubt = (p, wurzel) => p === wurzel || p.startsWith(`${wurzel}${path.sep}`)
+  if ((!erlaubt(basis, path.join(WURZEL, 'tests', '.regression')) && !erlaubt(basis, path.join(WURZEL, '.claude', 'runs')) && !erlaubt(basis, '/tmp')) || !erlaubt(ziel, basis)) throw new Error(`Unzulässige Testablage: ${ziel}`)
+  let teil = path.parse(ziel).root
+  for (const name of ziel.slice(teil.length).split(path.sep)) {
+    if (/^(?:\.aws|\.ssh|\.gnupg|\.git|\.agents|\.codex|\.env(?:\..*)?)$/.test(name)) throw new Error(`Geschützter Pfad in der Testablage: ${ziel}`)
+    teil = path.join(teil, name)
+    if (fs.existsSync(teil) && fs.lstatSync(teil).isSymbolicLink()) throw new Error(`Die Testablage enthält einen symbolischen Link: ${teil}`)
+  }
+  return ziel
+}
+ablagePruefen(ABLAGE)
 fs.mkdirSync(ABLAGE, { recursive: true })
 
 const PROTOKOLL = path.join(ABLAGE, 'lauf.log')
@@ -34,6 +89,20 @@ export class LaufFehler extends Error {
   }
 }
 
+/** Prüft die gewählte Quelle vor dem Lesen, auch bei einer privaten Variantenwurzel. */
+export function quelleUnter(wurzel, datei) {
+  const teile = datei.split(/[\\/]/)
+  const alleTeile = [...wurzel.split(path.sep), ...teile]
+  if (path.isAbsolute(datei) || alleTeile.some((t) => ['..', '.env', '.aws', '.ssh', '.git', '.codex', '.agents'].includes(t) || (t.startsWith('.env.') && t !== '.env.sample'))) throw new LaufFehler(`Unzulässige Quelle der Doppelprüfung: ${datei}`)
+  let ort = wurzel
+  if (fs.lstatSync(ort).isSymbolicLink()) throw new LaufFehler(`Die Quellwurzel ist ein symbolischer Link: ${ort}`)
+  for (const teil of teile) {
+    ort = path.join(ort, teil)
+    if (fs.lstatSync(ort).isSymbolicLink()) throw new LaufFehler(`Die Quelle enthält einen symbolischen Link: ${ort}`)
+  }
+  return ort
+}
+
 /**
  * Startet einen Befehl ohne Shell. Jede Zeile von stdout und stderr geht an
  * `zeile(text, kanal)` und in `protokoll` (Datei), wenn angegeben. `eingabe`
@@ -46,7 +115,7 @@ export function ausfuehren(befehl, argumente, { env = {}, cwd = WURZEL, zeile = 
   return new Promise((fertig, fehler) => {
     const kind = spawn(befehl, argumente, {
       cwd,
-      env: { ...process.env, ...env },
+      env: { ...process.env, ...env, ...(befehl === 'docker' && argumente[0] === 'compose' ? { COMPOSE_DISABLE_ENV_FILE: '1' } : {}) },
       stdio: [eingabe ? 'pipe' : 'ignore', 'pipe', 'pipe'],
     })
     const log = protokoll ? fs.createWriteStream(protokoll, { flags: 'a' }) : null
@@ -75,7 +144,10 @@ export function ausfuehren(befehl, argumente, { env = {}, cwd = WURZEL, zeile = 
     kind.on('error', (e) => fehler(new LaufFehler(`${befehl} liess sich nicht starten: ${e.message}`, { befehl, argumente })))
     kind.on('close', (code, signal) => {
       for (const kanal of ['stdout', 'stderr']) {
-        if (reste[kanal] && zeile) zeile(reste[kanal], kanal)
+        if (reste[kanal]) {
+          if (zeile) zeile(reste[kanal], kanal)
+          if (!still && !reste[kanal].startsWith('##')) process.stdout.write(`${reste[kanal]}\n`)
+        }
       }
       const schliessen = []
       if (log) schliessen.push(new Promise((r) => log.end(r)))
@@ -87,7 +159,7 @@ export function ausfuehren(befehl, argumente, { env = {}, cwd = WURZEL, zeile = 
 
 /** Kurzer Befehl, dessen Ausgabe als Text gebraucht wird. */
 export function lesen(befehl, argumente, { env = {}, cwd = WURZEL } = {}) {
-  const r = spawnSync(befehl, argumente, { cwd, env: { ...process.env, ...env }, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
+  const r = spawnSync(befehl, argumente, { cwd, env: { ...process.env, ...env, ...(befehl === 'docker' && argumente[0] === 'compose' ? { COMPOSE_DISABLE_ENV_FILE: '1' } : {}) }, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
   return { code: r.status ?? 1, stdout: r.stdout || '', stderr: r.stderr || '' }
 }
 
@@ -95,6 +167,7 @@ export const warte = (ms) => new Promise((weiter) => setTimeout(weiter, ms))
 
 /** Schreibt eine Datei atomar: erst daneben, dann umbenannt. */
 export function atomarSchreiben(datei, inhalt) {
+  if (path.resolve(datei).startsWith(`${path.resolve(ABLAGE)}${path.sep}`)) ablagePruefen(datei)
   fs.mkdirSync(path.dirname(datei), { recursive: true })
   const neu = `${datei}.${process.pid}.neu`
   fs.writeFileSync(neu, inhalt)

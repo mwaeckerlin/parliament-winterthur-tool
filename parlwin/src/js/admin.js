@@ -1,5 +1,8 @@
 import { generateUrl } from '@nextcloud/router'
 import axios from '@nextcloud/axios'
+import { beobachteZeitstempel } from './zeitstempel'
+
+beobachteZeitstempel()
 
 let kurzelSaveTimer = null
 const KURZEL_SAVE_DELAY = 5000

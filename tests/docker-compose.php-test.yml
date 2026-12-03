@@ -2,11 +2,20 @@
 # docker compose. tests/php-suite.sh baut es und startet daraus je Suite einen
 # Container. Der Kontext ist das Wurzelverzeichnis des Projekts, weil
 # Dockerfile.php-test dort liegt und das ganze Projekt kopiert.
-name: parlwin-php-test
+# Das Projekt gehört dem Checkout: E2E_OWNER ist der Hash seines Pfads
+# (tests/stack.sh); jeder Aufrufer setzt ihn, und ohne ihn bricht Compose ab.
+name: parlwin-php-test-${E2E_OWNER:?E2E_OWNER fehlt, der Aufrufer setzt den Hash des Checkouts}
+
+networks:
+  default:
+    labels:
+      parlwin.e2e-owner: "${E2E_OWNER}"
 
 services:
   php-test:
+    labels:
+      parlwin.e2e-owner: "${E2E_OWNER}"
     build:
       context: ..
       dockerfile: Dockerfile.php-test
-    image: parlwin-php-test:lokal
+    image: parlwin-php-test:${E2E_OWNER}

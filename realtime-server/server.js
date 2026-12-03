@@ -14,7 +14,7 @@ const NEXTCLOUD_AUTH_URL = (process.env.PARLWIN_NEXTCLOUD_AUTH_URL || '').trim()
 const clients = new Set()
 const effectiveAuthUrl = NEXTCLOUD_AUTH_URL !== ''
   ? NEXTCLOUD_AUTH_URL
-  : (NEXTCLOUD_BASE_URL !== '' ? `${NEXTCLOUD_BASE_URL}/ocs/v2.php/cloud/user?format=json` : '')
+  : (NEXTCLOUD_BASE_URL !== '' ? `${NEXTCLOUD_BASE_URL}/index.php/apps/parlwin/realtime/auth` : '')
 
 function jsonResponse(res, statusCode, payload) {
   res.writeHead(statusCode, { 'Content-Type': 'application/json' })

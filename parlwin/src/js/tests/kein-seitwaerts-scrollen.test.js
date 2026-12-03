@@ -144,7 +144,7 @@ describe('Nichts geht über den Bildschirm hinaus', () => {
     expect(titel.slice(0, 300), 'der Spaltentitel bricht nicht um').toMatch(/white-space:\s*normal/)
     expect(titel.slice(0, 300), 'der Titel bricht ohne Silbentrennung').toMatch(/hyphens:\s*auto/)
     expect(titel.slice(0, 300), 'der Titel darf mitten im Wort brechen').not.toMatch(/overflow-wrap:\s*break-word/)
-    const wert = schirm.slice(schirm.indexOf('Eine Zahl bleibt zusammen'))
+    const wert = schirm.slice(schirm.indexOf('Zahlen werden innerhalb ihrer Zelle nicht umgebrochen'))
     expect(wert.slice(0, 250), 'die Zahl darf umbrechen').toMatch(/white-space:\s*nowrap/)
   })
 })

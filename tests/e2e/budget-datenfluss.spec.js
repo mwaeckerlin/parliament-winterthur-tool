@@ -1,4 +1,5 @@
-import { test, expect, sperreVorAllem } from './fixtures.js'
+import { druckMitschreiben, pruefeDruckZeitpunkte } from './zeitstempel-druck.js'
+import { test, expect, request, sperreVorAllem } from './fixtures.js'
 import { login } from './anmeldung.js'
 
 // Die Sperre aus sperre.js steht vor jedem anderen `beforeAll` dieser Datei,
@@ -26,6 +27,131 @@ const USERS = {
 }
 
 const JAHR = 2026
+
+test('Budget neu einlesen: ein Quellfehler erhält bestehende Anträge, Notizen und Zahlen', async ({ page }) => {
+  await login(page, USERS.u1)
+  await gotoBudget(page)
+  await sorgeFuerBudgetjahr(page, JAHR)
+  const stand = await (await api(page, 'get', `/budget/${JAHR}`)).json()
+  const gruppe = stand.produktegruppen.find((g) => !g.kuenstlich)
+  expect(gruppe).toBeTruthy()
+  const begruendung = eindeutig('Neu-Einlesen Antrag')
+  const notiz = eindeutig('Neu-Einlesen Notiz')
+  const anlegen = await api(page, 'post', `/budget/${JAHR}/antraege`, {
+    bereich: 'globalbudget', zielRef: String(gruppe.code), betragDelta: '-1234',
+    begruendung, herkunft: 'eigene', antragsteller: USERS.u1.name,
+  })
+  expect(anlegen.status(), await anlegen.text()).toBe(201)
+  const antrag = await anlegen.json()
+  const fehlerUrl = `${process.env.PARLWIN_QUELLE_URL || 'http://parlwin-quelle:8080'}/_steuerung/parlament-fehler`
+  try {
+    const notiert = await api(page, 'post', `/budget/antraege/${antrag.id}/notizen`, { text: notiz })
+    expect(notiert.ok(), await notiert.text()).toBeTruthy()
+    const vorher = await (await api(page, 'get', `/budget/${JAHR}`)).json()
+    await gotoBudget(page)
+    expect((await page.request.put(fehlerUrl, { data: '1' })).ok()).toBeTruthy()
+    await page.getByRole('button', { name: 'Budget neu einlesen', exact: true }).click()
+    const dialog = page.locator('.pw-modal', { has: page.getByRole('heading', { name: /^Budget \d{4} neu einlesen$/ }) })
+    const bestaetigen = dialog.getByRole('button', { name: 'Neu einlesen', exact: true })
+    await expect(bestaetigen).toBeDisabled()
+    await dialog.locator('.checkbox-radio-switch', { hasText: 'Ich bestätige die unwiederbringliche Löschung dieser Anträge mitsamt Notizen und Notizfassungen sowie der Pauschalanträge und Entscheide.' }).locator('.checkbox-radio-switch__content').click()
+    await expect(bestaetigen).toBeEnabled()
+    const antwort = page.waitForResponse((r) => new URL(r.url()).pathname.endsWith(`/budget/${JAHR}/reimport`) && r.request().method() === 'POST')
+    await bestaetigen.click()
+    expect((await antwort).status()).toBe(500)
+    const nachher = await (await api(page, 'get', `/budget/${JAHR}`)).json()
+    expect(nachher.antraege).toEqual(vorher.antraege)
+    expect(nachher.jahr).toEqual(vorher.jahr)
+    expect(nachher.produktegruppen).toEqual(vorher.produktegruppen)
+    const notizen = await api(page, 'get', `/budget/antraege/${antrag.id}/notizen`)
+    expect(notizen.ok()).toBeTruthy()
+    expect((await notizen.json()).some((n) => String(n.text || '').includes(notiz))).toBeTruthy()
+    await gotoBudget(page)
+    const zeile = page.locator('.pw-budget-antraege li', { has: page.locator('.pw-antrag-begruendung', { hasText: begruendung }) })
+    await expect(zeile).toBeVisible()
+    await zeile.locator('.pw-antrag-notizen summary').click()
+    await expect(zeile.getByText(notiz, { exact: true })).toBeVisible()
+  } finally {
+    expect((await page.request.delete(fehlerUrl)).ok()).toBeTruthy()
+    const loeschen = await api(page, 'delete', `/budget/antraege/${antrag.id}`)
+    expect([200, 404]).toContain(loeschen.status())
+  }
+})
+
+test('Novemberbrief: gespeicherter Stand funktioniert bei Quellenausfall und übernimmt Korrekturen genau einmal', async ({ page }) => {
+  // Der echte Jahrgang 2022 wird am Anfang und zum Wiederherstellen gelesen;
+  // wie beim alten Jahrgang unten braucht der Parser dafür Minuten.
+  test.setTimeout(600_000)
+  await login(page, USERS.u1)
+  await gotoBudget(page)
+  const admin = await request.newContext({
+    httpCredentials: { username: 'admin', password: process.env.PW_ADMIN_PASS || '', send: 'always' },
+    extraHTTPHeaders: { 'OCS-APIRequest': 'true' },
+  })
+  const configUrl = `${BASE_URL}/ocs/v2.php/apps/provisioning_api/api/v1/config/apps/parlwin/budget_novemberbrief_2022?format=json`
+  const fehlerUrl = `${process.env.PARLWIN_QUELLE_URL || 'http://parlwin-quelle:8080'}/_steuerung/parlament-fehler`
+  const lesen = await admin.get(configUrl + '&defaultValue=__nicht_gesetzt__')
+  expect(lesen.ok(), await lesen.text()).toBeTruthy()
+  const vorherConfig = (await lesen.json()).ocs.data.data
+  const vorherAntwort = await api(page, 'get', '/budget/2022')
+  expect(vorherAntwort.ok()).toBeTruthy()
+  const vorherImportiert = Boolean((await vorherAntwort.json()).jahr.novemberbriefImportiert)
+  const standSetzen = async (gefundenAm) => {
+    const r = await admin.post(configUrl, { form: { value: JSON.stringify({ verfuegbar: true, gefundenAm, geprueftAm: gefundenAm }) } })
+    expect(r.ok(), await r.text()).toBeTruthy()
+    expect((await r.json()).ocs.meta.status).toBe('ok')
+  }
+  const jahrOeffnen = async () => {
+    await gotoBudget(page)
+    await page.getByLabel('Budgetjahr', { exact: true }).click()
+    const antwort = page.waitForResponse((r) => new URL(r.url()).pathname.endsWith('/budget/2022') && r.request().method() === 'GET')
+    await page.getByRole('option', { name: '2022', exact: true }).click()
+    expect((await antwort).ok(), 'Die Ansicht muss auch bei ausgefallener Quelle laden').toBeTruthy()
+    await expect(page.locator('.pw-budget-tabpanel .pw-data-card').first()).toBeVisible()
+  }
+  const gruppe = (daten) => daten.produktegruppen.find((g) => String(g.code) === '263')
+  try {
+    const grundlage = await api(page, 'post', '/budget/2022/import', {}, 180_000)
+    expect(grundlage.ok(), await grundlage.text()).toBeTruthy()
+    const vorher = gruppe(await grundlage.json())
+    expect(vorher).toBeTruthy()
+    const fehler = await page.request.put(fehlerUrl, { data: '1' })
+    expect(fehler.ok()).toBeTruthy()
+    const quelle = await page.request.get(`${process.env.PARLWIN_QUELLE_URL || 'http://parlwin-quelle:8080'}/_rte/information/2990959`)
+    expect(quelle.status()).toBe(500)
+    await standSetzen(Math.floor(Date.now() / 1000))
+    await jahrOeffnen()
+    const knopf = page.getByRole('button', { name: 'Novemberbrief einlesen', exact: true })
+    await expect(knopf).toHaveCount(0)
+    await standSetzen(Math.floor(Date.now() / 1000) - 172_810)
+    await jahrOeffnen()
+    await expect(knopf).toBeVisible()
+    expect((await page.request.delete(fehlerUrl)).ok()).toBeTruthy()
+    const eingelesen = page.waitForResponse((r) => new URL(r.url()).pathname.endsWith('/budget/2022/novemberbrief') && r.request().method() === 'POST')
+    await knopf.click()
+    expect((await eingelesen).ok()).toBeTruthy()
+    const nachherAntwort = await api(page, 'get', '/budget/2022')
+    const nachher = gruppe(await nachherAntwort.json())
+    for (const [feld, delta] of [['globalkredit', 800346], ['aufwand', 528000], ['ertrag', -272346]]) {
+      expect(Number(nachher[feld].soll), feld).toBe(Number(vorher[feld].soll) + delta)
+    }
+    const karte = page.locator('.pw-budget-tabpanel .pw-data-card', { has: page.getByText('Produktegruppe 263', { exact: true }) })
+    const zahl = Math.round(Number(nachher.globalkredit.soll))
+    const sichtbar = (zahl < 0 ? '−' : '') + String(Math.abs(zahl)).replace(/\B(?=(\d{3})+(?!\d))/g, '’')
+    await expect(karte.locator('.pw-budget-betrag').first()).toContainText(sichtbar)
+    await expect(knopf).toHaveCount(0)
+    expect((await api(page, 'post', '/budget/2022/novemberbrief', {}, 180_000)).ok()).toBeTruthy()
+    expect(gruppe(await (await api(page, 'get', '/budget/2022')).json()).globalkredit).toEqual(nachher.globalkredit)
+  } finally {
+    await page.request.delete(fehlerUrl)
+    const wiederhergestellt = vorherConfig === '__nicht_gesetzt__'
+      ? await admin.delete(configUrl)
+      : await admin.post(configUrl, { form: { value: vorherConfig } })
+    expect(wiederhergestellt.ok(), await wiederhergestellt.text()).toBeTruthy()
+    expect((await api(page, 'post', '/budget/2022/import', { mitNovemberbrief: vorherImportiert ? '1' : '0' }, 180_000)).ok()).toBeTruthy()
+    await admin.dispose()
+  }
+})
 
 function eindeutig(prefix) {
   return `E2E-${prefix} ${Date.now()}-${Math.floor(performance.now())}`
@@ -887,6 +1013,108 @@ test.describe('Budget: Grafische Übersicht (F111)', () => {
 })
 
 test.describe('Budget: Antragsmodell — Herkunft, Betrag, Haltung, Pauschal, Notizen (F94–F104)', () => {
+  test('Zwei Pauschalanträge desselben Jahres kumulieren und bleiben nach Neuladen erhalten (F100)', async ({ page }) => {
+    const jsFehler = fehlerWaechter(page)
+    await login(page, USERS.u1)
+    await gotoBudget(page)
+    await sorgeFuerBudgetjahr(page, JAHR)
+    const eigeneIds = []
+    const betraege = [1000, 2000]
+    let vorher
+    let ursache
+    const cleanupFehler = []
+    const ansichtLesen = async () => {
+      const antwort = await api(page, 'get', `/budget/${JAHR}`)
+      expect(antwort.ok(), await antwort.text()).toBeTruthy()
+      return antwort.json()
+    }
+    const jahrOeffnen = async () => {
+      await gotoBudget(page)
+      await page.getByLabel('Budgetjahr', { exact: true }).click()
+      await page.getByRole('option', { name: String(JAHR), exact: true }).click()
+      const kasten = page.locator('.pw-pauschalantraege')
+      await expect(kasten).toBeVisible()
+      if (await kasten.getAttribute('open') === null) await kasten.locator('summary').click()
+      return kasten
+    }
+    const eigeneWirkung = (daten) => daten.antraege
+      .filter((a) => eigeneIds.includes(Number(a.verteilungId)))
+      .map((a) => ({ verteilungId: Number(a.verteilungId), zielRef: a.zielRef, betragDelta: Number(a.betragDelta), haltung: a.haltung }))
+      .sort((a, b) => a.verteilungId - b.verteilungId || String(a.zielRef).localeCompare(String(b.zielRef)))
+    const pruefeWirkung = (daten) => {
+      const eigene = daten.pauschalantraege.filter((p) => eigeneIds.includes(Number(p.id)))
+      expect(eigene).toHaveLength(2)
+      for (const [index, id] of eigeneIds.entries()) {
+        expect(eigene.find((p) => Number(p.id) === id)).toMatchObject({ jahr: JAHR, betrag: -betraege[index], prozent: 0, modus: 'fest', haltung: 'einreichen' })
+        const kinder = eigeneWirkung(daten).filter((a) => a.verteilungId === id)
+        expect(kinder.length).toBeGreaterThan(0)
+        expect(kinder.every((a) => Number.isSafeInteger(a.betragDelta))).toBe(true)
+        expect(kinder.every((a) => a.haltung === 'einreichen')).toBe(true)
+        expect(kinder.reduce((summe, a) => summe + a.betragDelta, 0)).toBe(-betraege[index])
+      }
+      expect(eigeneWirkung(daten).reduce((summe, a) => summe + a.betragDelta, 0)).toBe(-3000)
+    }
+    try {
+      const kasten = await jahrOeffnen()
+      vorher = await ansichtLesen()
+      const bekannteIds = new Set(vorher.pauschalantraege.map((p) => Number(p.id)))
+      await expect(kasten.locator('.pw-pauschal-form')).toHaveCount(bekannteIds.size)
+      for (const [index, betrag] of betraege.entries()) {
+        const erstellt = page.waitForResponse((r) => new URL(r.url()).pathname.endsWith(`/budget/${JAHR}/pauschal`) && r.request().method() === 'POST')
+        await kasten.getByRole('button', { name: '+ Pauschalantrag', exact: true }).click()
+        const antwort = await erstellt
+        expect(antwort.status(), await antwort.text()).toBe(201)
+        const stand = await antwort.json()
+        const neu = stand.pauschalantraege.filter((p) => !bekannteIds.has(Number(p.id)))
+        expect(neu).toHaveLength(1)
+        const id = Number(neu[0].id)
+        expect(Number.isSafeInteger(id) && id > 0).toBe(true)
+        eigeneIds.push(id)
+        bekannteIds.add(id)
+        await expect(kasten.locator('.pw-pauschal-form')).toHaveCount(bekannteIds.size)
+        const form = kasten.locator('.pw-pauschal-form').nth(vorher.pauschalantraege.length + index)
+        const gespeichert = page.waitForResponse((r) => new URL(r.url()).pathname.endsWith(`/budget/pauschal/${id}`) && r.request().method() === 'PUT'
+          && r.request().postDataJSON()?.betrag === -betrag && r.request().postDataJSON()?.prozent === 0)
+        await form.getByLabel('Einsparung CHF', { exact: true }).fill(String(betrag))
+        const speichern = await gespeichert
+        expect(speichern.ok(), await speichern.text()).toBeTruthy()
+        await expect(form.getByLabel('Einsparung CHF', { exact: true })).toHaveValue(String(betrag))
+      }
+      const gemeinsam = await ansichtLesen()
+      pruefeWirkung(gemeinsam)
+      const wirkung = eigeneWirkung(gemeinsam)
+      const nachNeuladen = await jahrOeffnen()
+      await expect(nachNeuladen.locator('.pw-pauschal-form')).toHaveCount(vorher.pauschalantraege.length + 2)
+      for (const [index, betrag] of betraege.entries()) {
+        await expect(nachNeuladen.locator('.pw-pauschal-form').nth(vorher.pauschalantraege.length + index).getByLabel('Einsparung CHF', { exact: true })).toHaveValue(String(betrag))
+      }
+      const gespeichert = await ansichtLesen()
+      pruefeWirkung(gespeichert)
+      expect(eigeneWirkung(gespeichert)).toEqual(wirkung)
+    } catch (e) {
+      ursache = e
+    } finally {
+      for (const id of [...eigeneIds].reverse()) {
+        try {
+          const antwort = await api(page, 'delete', `/budget/pauschal/${id}`)
+          expect(antwort.ok(), await antwort.text()).toBeTruthy()
+        } catch (e) { cleanupFehler.push(e) }
+      }
+      if (vorher) {
+        try {
+          const nachher = await ansichtLesen()
+          expect(nachher.pauschalantraege).toEqual(vorher.pauschalantraege)
+          expect(eigeneWirkung(nachher)).toEqual([])
+        } catch (e) { cleanupFehler.push(e) }
+      }
+      try { expect(jsFehler, `JS-Fehler: ${jsFehler.join(' / ')}`).toEqual([]) } catch (e) { cleanupFehler.push(e) }
+    }
+    if (ursache || cleanupFehler.length) {
+      const fehler = [...(ursache ? [ursache] : []), ...cleanupFehler]
+      throw new AggregateError(fehler, fehler.map((e) => e.message).join('\n'))
+    }
+  })
+
   test('Antragsform und Pauschal-Bedienung zeigen die neuen Felder und sind bedienbar', async ({ page }) => {
     const jsFehler = fehlerWaechter(page)
     await login(page, USERS.u1)
@@ -961,6 +1189,104 @@ test.describe('Budget: Antragsmodell — Herkunft, Betrag, Haltung, Pauschal, No
     await expect(antrag.locator('.pw-antrag-notizen[open]'), 'Notiz-Bereich öffnet nicht (F103)').toBeVisible()
 
     expect(jsFehler, `JS-Fehler: ${jsFehler.join(' | ')}`).toEqual([])
+  })
+
+  test('Pauschalantrag speichert Ziel-Typ und Zielbetrag über HTTP und nach Neuladen (F84)', async ({ page }) => {
+    const jsFehler = fehlerWaechter(page)
+    await login(page, USERS.u1)
+    await gotoBudget(page)
+    await sorgeFuerBudgetjahr(page, JAHR)
+    const eigeneIds = []
+    let vorher
+    let ursache
+    let zielAngefordert = false
+    const cleanupFehler = []
+    const ansichtLesen = async () => {
+      const r = await api(page, 'get', `/budget/${JAHR}`)
+      expect(r.ok(), await r.text()).toBeTruthy()
+      return r.json()
+    }
+    const jahrOeffnen = async () => {
+      await gotoBudget(page)
+      await page.getByLabel('Budgetjahr', { exact: true }).click()
+      await page.getByRole('option', { name: String(JAHR), exact: true }).click()
+      const kasten = page.locator('.pw-pauschalantraege')
+      await expect(kasten).toBeVisible()
+      if (await kasten.getAttribute('open') === null) await kasten.locator('summary').click()
+      return kasten
+    }
+    try {
+      const kasten = await jahrOeffnen()
+      vorher = await ansichtLesen()
+      const bekannteIds = new Set(vorher.pauschalantraege.map((p) => Number(p.id)))
+      await expect(kasten.locator('.pw-pauschal-form')).toHaveCount(bekannteIds.size)
+      const erstellt = page.waitForResponse((r) => new URL(r.url()).pathname.endsWith(`/budget/${JAHR}/pauschal`) && r.request().method() === 'POST')
+      await kasten.getByRole('button', { name: '+ Pauschalantrag', exact: true }).click()
+      const erzeugt = await erstellt
+      expect(erzeugt.status(), await erzeugt.text()).toBe(201)
+      const neu = (await erzeugt.json()).pauschalantraege.filter((p) => !bekannteIds.has(Number(p.id)))
+      expect(neu).toHaveLength(1)
+      const id = Number(neu[0].id)
+      expect(Number.isSafeInteger(id) && id > 0).toBe(true)
+      eigeneIds.push(id)
+      await expect(kasten.locator('.pw-pauschal-form')).toHaveCount(bekannteIds.size + 1)
+      const form = kasten.locator('.pw-pauschal-form').nth(bekannteIds.size)
+      const zielGespeichert = page.waitForResponse((r) => new URL(r.url()).pathname.endsWith(`/budget/pauschal/${id}`) && r.request().method() === 'PUT'
+        && r.request().postDataJSON()?.zielModus === 'festes_defizit' && r.request().postDataJSON()?.zielBetrag === 0)
+      await form.getByLabel('Ziel', { exact: true }).click()
+      zielAngefordert = true
+      await page.getByRole('option', { name: 'Festes Defizit', exact: true }).click()
+      const zielAntwort = await zielGespeichert
+      expect(zielAntwort.ok(), await zielAntwort.text()).toBeTruthy()
+      expect((await zielAntwort.json()).pauschalantraege.find((p) => Number(p.id) === id))
+        .toMatchObject({ modus: 'ziel', zielTyp: 'festes_defizit', zielModus: 'festes_defizit', zielBetrag: 0 })
+      const betragGespeichert = page.waitForResponse((r) => new URL(r.url()).pathname.endsWith(`/budget/pauschal/${id}`) && r.request().method() === 'PUT'
+        && r.request().postDataJSON()?.zielModus === 'festes_defizit' && r.request().postDataJSON()?.zielBetrag === -2000)
+      await form.getByLabel('Defizit CHF', { exact: true }).fill('2000')
+      const betragAntwort = await betragGespeichert
+      expect(betragAntwort.ok(), await betragAntwort.text()).toBeTruthy()
+      const erwartet = { id, jahr: JAHR, modus: 'ziel', zielTyp: 'festes_defizit', zielModus: 'festes_defizit', zielBetrag: -2000 }
+      expect((await betragAntwort.json()).pauschalantraege.find((p) => Number(p.id) === id)).toMatchObject(erwartet)
+      expect((await ansichtLesen()).pauschalantraege.find((p) => Number(p.id) === id)).toMatchObject(erwartet)
+      const nachNeuladen = await jahrOeffnen()
+      await expect(nachNeuladen.locator('.pw-pauschal-form')).toHaveCount(bekannteIds.size + 1)
+      const gespeichert = nachNeuladen.locator('.pw-pauschal-form').nth(bekannteIds.size)
+      await expect(gespeichert.getByText('Festes Defizit', { exact: true })).toBeVisible()
+      await expect(gespeichert.getByLabel('Defizit CHF', { exact: true })).toHaveValue('2000')
+      expect((await ansichtLesen()).pauschalantraege.find((p) => Number(p.id) === id)).toMatchObject(erwartet)
+    } catch (e) {
+      ursache = e
+    } finally {
+      for (const id of eigeneIds) {
+        try {
+          const r = await api(page, 'delete', `/budget/pauschal/${id}`)
+          expect(r.ok(), await r.text()).toBeTruthy()
+        } catch (e) { cleanupFehler.push(e) }
+      }
+      for (const ziel of zielAngefordert ? vorher.pauschalantraege.filter((p) => p.modus === 'ziel') : []) {
+        try {
+          const r = await api(page, 'put', `/budget/pauschal/${ziel.id}`, {
+            zielModus: ziel.zielTyp, zielBetrag: ziel.zielBetrag, betrag: ziel.betrag, prozent: ziel.prozent,
+          })
+          expect(r.ok(), await r.text()).toBeTruthy()
+          if (!ziel.automatikEin) {
+            const ausnahmen = Object.fromEntries(ziel.ausnahmen.map((code, i) => [`ausnahmen[${i}]`, code]))
+            const alt = await api(page, 'put', `/budget/${JAHR}/verteilung`, {
+              automatikEin: '0', zielModus: ziel.zielModus, zielBetrag: ziel.zielBetrag, haltung: ziel.haltung, ...ausnahmen,
+            })
+            expect(alt.ok(), await alt.text()).toBeTruthy()
+          }
+        } catch (e) { cleanupFehler.push(e) }
+      }
+      if (vorher) {
+        try { expect((await ansichtLesen()).pauschalantraege).toEqual(vorher.pauschalantraege) } catch (e) { cleanupFehler.push(e) }
+      }
+      try { expect(jsFehler, `JS-Fehler: ${jsFehler.join(' / ')}`).toEqual([]) } catch (e) { cleanupFehler.push(e) }
+    }
+    if (ursache || cleanupFehler.length) {
+      const fehler = [...(ursache ? [ursache] : []), ...cleanupFehler]
+      throw new AggregateError(fehler, fehler.map((e) => e.message).join('\n'))
+    }
   })
 
   // Bug 2026-08-28 (F101): der Schalter an der Produktegruppe und die Ausnahmen-
@@ -1134,7 +1460,9 @@ test.describe('Budget: Zielwerte in der Antragsübersicht und im PDF (F109)', ()
       // die Ansicht mit ihrer Anmeldung für das Aufräumen stehen bleibt.
       const druck = await page.context().newPage()
       try {
+        await druck.addInitScript(druckMitschreiben)
         await druck.goto(`${BASE_URL}/index.php/apps/parlwin/budget/${JAHR}/antraege-pdf`)
+        await pruefeDruckZeitpunkte(druck, 1, 'budget-antraege-druckansicht')
         const pdfZeile = druck.locator('tr', { hasText: begruendung })
         await expect(pdfZeile, 'der Antrag fehlt im Antrags-PDF').toHaveCount(1)
         const betragsSpalte = pdfZeile.locator('td.betrag').first()
@@ -1152,5 +1480,222 @@ test.describe('Budget: Zielwerte in der Antragsübersicht und im PDF (F109)', ()
       for (const a of angelegt) { await api(page, 'delete', `/budget/antraege/${a.id}`) }
     }
     expect(jsFehler, `JS-Fehler: ${jsFehler.join(' | ')}`).toEqual([])
+  })
+})
+
+// Viele Anträge anlegen (F126, F127): Eine Zeile verschwindet erst nach dem
+// bestätigten Speichern. Den zweiten Antrag lehnt der echte Server ab: Auf eine
+// künstliche Produktegruppe (F89) legt `BudgetService::antragErstellen` keinen
+// Antrag an und wirft eine Ausnahme, die `FehlerMiddleware` als 400 mit ihrem Text
+// ausliefert. Die Positionen in der Auswahl enthalten auch die künstlichen
+// Gruppen, die Zeile lässt sich also wählen.
+test.describe('Budget: Anträge erfassen und übernehmen melden das Ergebnis je Antrag (F126, F127)', () => {
+  const BETRAEGE = [1111, 2222, 3333]
+  const ABLEHNUNG = 'Auf eine künstliche Produktegruppe sind keine Anträge möglich'
+
+  /** Drei Positionen: eine normale, eine künstliche (der Server lehnt sie ab) und noch eine normale. */
+  async function codes(page) {
+    const res = await api(page, 'get', `/budget/${JAHR}`)
+    const ansicht = await res.json()
+    const normale = ansicht.produktegruppen.filter((g) => !g.kuenstlich).map((g) => String(g.code))
+    const kuenstliche = ansicht.produktegruppen.filter((g) => g.kuenstlich).map((g) => String(g.code))
+    expect(kuenstliche.length, `im Budgetjahr ${JAHR} gibt es keine künstliche Produktegruppe, die der Server ablehnen könnte`).toBeGreaterThan(0)
+    expect(normale.length).toBeGreaterThan(1)
+    return { codes: [normale[0], kuenstliche[0], normale[1]], ansicht }
+  }
+
+  async function angelegte(page) {
+    const res = await api(page, 'get', `/budget/${JAHR}`)
+    return ((await res.json()).antraege || []).filter((a) => BETRAEGE.some((b) => Math.abs(a.betragDelta) === b))
+  }
+
+  async function aufraeumen(page) {
+    for (const a of await angelegte(page)) { await api(page, 'delete', `/budget/antraege/${a.id}`) }
+  }
+
+  test('Erfassungstabelle: Die abgelehnte Zeile bleibt mit ihrem Grund, die gespeicherten verschwinden, die Meldung nennt beide Zahlen', async ({ page }) => {
+    await login(page, USERS.u1)
+    await sorgeFuerBudgetjahr(page, JAHR)
+    const { codes: gruppen } = await codes(page)
+    await aufraeumen(page)
+    await gotoBudget(page)
+    await tabOeffnen(page, 'Anträge')
+    try {
+      await page.locator('summary', { hasText: 'Anträge erfassen' }).click()
+      const tabelle = page.locator('.pw-erfassen-tabelle')
+      for (let i = 0; i < 3; i++) {
+        const zeile = tabelle.locator('.pw-erfassen-zeile').nth(i)
+        const position = zeile.getByLabel('Position', { exact: true })
+        await position.fill(gruppen[i])
+        await page.keyboard.press('Enter')
+        const chf = zeile.getByLabel('CHF', { exact: true })
+        await chf.fill(String(BETRAEGE[i]))
+        await chf.press('Enter')
+      }
+      await expect(tabelle.locator('.pw-erfassen-zeile')).toHaveCount(4)
+      await page.getByRole('button', { name: '3 Anträge anlegen' }).click()
+
+      const meldung = page.locator('.pw-erfassen-meldung')
+      await expect(meldung).toHaveText('2 Anträge gespeichert, 1 nicht gespeichert (Grund in der Zeile).', { timeout: 30_000 })
+      // Die abgelehnte Zeile bleibt mit Betrag und Grund; die gespeicherten sind weg.
+      await expect(tabelle.locator('.pw-erfassen-zeilenfehler')).toHaveText(ABLEHNUNG)
+      await expect(tabelle.locator('.pw-erfassen-zeile').filter({ has: page.locator('.pw-erfassen-zeilenfehler') }).getByLabel('CHF', { exact: true })).toHaveValue(String(BETRAEGE[1]))
+      const gespeichert = (await angelegte(page)).map((a) => Math.abs(a.betragDelta)).sort((a, b) => a - b)
+      expect(gespeichert, 'der Server hat genau die beiden angenommenen Anträge gespeichert').toEqual([BETRAEGE[0], BETRAEGE[2]])
+    } finally {
+      await aufraeumen(page)
+    }
+  })
+
+  test('Erfassungstabelle: Eine verlorene Antwort bleibt «Ergebnis unbekannt», der Server hat den Antrag genau einmal, und die Zeile geht nicht noch einmal hinaus', async ({ page }) => {
+    await login(page, USERS.u1)
+    await sorgeFuerBudgetjahr(page, JAHR)
+    const { ansicht } = await codes(page)
+    const gruppen = ansicht.produktegruppen.filter((g) => !g.kuenstlich).slice(0, 3).map((g) => String(g.code))
+    await aufraeumen(page)
+    await gotoBudget(page)
+    await tabOeffnen(page, 'Anträge')
+    // Der Server führt den zweiten Antrag aus; seine Antwort erreicht den Browser nie.
+    const url = new RegExp(`/apps/parlwin/budget/${JAHR}/antraege$`)
+    let gesendet = 0
+    await page.route(url, async (route) => {
+      if (route.request().method() !== 'POST') return route.continue()
+      gesendet += 1
+      if (gesendet === 2) {
+        await route.fetch()
+        return route.abort('failed')
+      }
+      return route.continue()
+    })
+    try {
+      await page.locator('summary', { hasText: 'Anträge erfassen' }).click()
+      const tabelle = page.locator('.pw-erfassen-tabelle')
+      for (let i = 0; i < 3; i++) {
+        const zeile = tabelle.locator('.pw-erfassen-zeile').nth(i)
+        await zeile.getByLabel('Position', { exact: true }).fill(gruppen[i])
+        await page.keyboard.press('Enter')
+        const chf = zeile.getByLabel('CHF', { exact: true })
+        await chf.fill(String(BETRAEGE[i]))
+        await chf.press('Enter')
+      }
+      await page.getByRole('button', { name: '3 Anträge anlegen' }).click()
+      await expect(page.locator('.pw-erfassen-meldung')).toHaveText('2 Anträge gespeichert, 1 Ergebnis unbekannt (Zeile prüfen).', { timeout: 30_000 })
+      await expect(tabelle.locator('.pw-erfassen-zeilenfehler')).toContainText('Ergebnis unbekannt')
+      // Länger als die Wartezeiten des früheren automatischen Wiederholens: Es gibt kein drittes Senden.
+      await page.waitForTimeout(10_000)
+      expect(gesendet, 'die Zeile mit unbekanntem Ergebnis wurde noch einmal gesendet').toBe(3)
+      const gespeichert = (await angelegte(page)).map((a) => Math.abs(a.betragDelta)).sort((a, b) => a - b)
+      expect(gespeichert, 'jeder Antrag steht genau einmal auf dem Server').toEqual(BETRAEGE)
+      // Die Zeile mit unbekanntem Ergebnis ist von «Anträge anlegen» ausgenommen, bis der Benutzer sie freigibt.
+      await expect(page.getByRole('button', { name: /Anträge anlegen/ })).toBeDisabled()
+    } finally {
+      await page.unroute(url).catch(() => {})
+      await aufraeumen(page)
+    }
+  })
+
+  test('Erfassungstabelle: Ein Wechsel von Budgetjahr und Phase während der ersten Anfrage lenkt keinen Antrag um', async ({ page }) => {
+    // Das zweite Budgetjahr entsteht über den echten Import (Minuten), falls es noch fehlt.
+    test.setTimeout(600_000)
+    await login(page, USERS.u1)
+    await sorgeFuerBudgetjahr(page, JAHR)
+    const quellen = await (await api(page, 'get', '/budget/verfuegbar')).json()
+    const anderes = (quellen.verfuegbar || []).map(Number).filter((j) => j && j !== JAHR).sort((a, b) => b - a)[0]
+    expect(anderes, `neben ${JAHR} ist kein zweites Budgetjahr synchronisiert (verfügbar: ${JSON.stringify(quellen.verfuegbar || [])})`).toBeTruthy()
+    await sorgeFuerBudgetjahr(page, anderes)
+    const { codes: gruppen } = await codes(page)
+    const normale = (await (await api(page, 'get', `/budget/${JAHR}`)).json()).produktegruppen.filter((g) => !g.kuenstlich).slice(0, 2).map((g) => String(g.code))
+    const alleAntraege = async (jahr) => ((await (await api(page, 'get', `/budget/${jahr}`)).json()).antraege || [])
+      .filter((a) => BETRAEGE.some((b) => Math.abs(a.betragDelta) === b))
+    const raeumen = async () => {
+      for (const jahr of [JAHR, anderes]) {
+        for (const a of await alleAntraege(jahr)) { await api(page, 'delete', `/budget/antraege/${a.id}`) }
+      }
+    }
+    expect(gruppen.length).toBe(3)
+    await raeumen()
+    await gotoBudget(page)
+    const jahrWaehlen = async (jahr) => {
+      const feld = page.locator('#pw-filter-slot').getByLabel('Budgetjahr', { exact: true })
+      await feld.click()
+      await feld.fill(String(jahr))
+      await page.keyboard.press('Enter')
+      await expect(page.locator('#pw-filter-slot .vs__selected').first()).toContainText(String(jahr), { timeout: 30_000 })
+      await page.waitForLoadState('networkidle')
+    }
+    await jahrWaehlen(JAHR)
+    await tabOeffnen(page, 'Anträge')
+
+    // Die erste Anfrage wartet im Browser, bis der Benutzer Jahr und Phase gewechselt hat.
+    const url = new RegExp(`/apps/parlwin/budget/\\d+/antraege$`)
+    let freigeben
+    const gehalten = new Promise((weiter) => { freigeben = weiter })
+    const gesendet = []
+    await page.route(url, async (route) => {
+      if (route.request().method() !== 'POST') return route.continue()
+      gesendet.push(route.request().url())
+      if (gesendet.length === 1) await gehalten
+      return route.continue()
+    })
+    try {
+      await page.locator('summary', { hasText: 'Anträge erfassen' }).click()
+      const tabelle = page.locator('.pw-erfassen-tabelle')
+      for (let i = 0; i < 2; i++) {
+        const zeile = tabelle.locator('.pw-erfassen-zeile').nth(i)
+        await zeile.getByLabel('Position', { exact: true }).fill(normale[i])
+        await page.keyboard.press('Enter')
+        const chf = zeile.getByLabel('CHF', { exact: true })
+        await chf.fill(String(BETRAEGE[i]))
+        await chf.press('Enter')
+      }
+      await page.getByRole('button', { name: '2 Anträge anlegen' }).click()
+      await expect.poll(() => gesendet.length, { timeout: 20_000 }).toBe(1)
+
+      // Während die erste Anfrage hängt: Sitzungsmodus ein und anderes Budgetjahr.
+      await page.locator('#pw-filter-slot .checkbox-radio-switch__content').first().click()
+      await jahrWaehlen(anderes)
+      freigeben()
+
+      // Beide Anträge stehen im ursprünglichen Jahr, auf ihrer Position, in der Phase «fraktion».
+      await expect.poll(async () => (await alleAntraege(JAHR)).length, { timeout: 60_000 }).toBe(2)
+      const gespeichert = (await alleAntraege(JAHR)).sort((a, b) => Math.abs(a.betragDelta) - Math.abs(b.betragDelta))
+      expect(gespeichert.map((a) => [Math.abs(a.betragDelta), String(a.zielRef), a.phase || 'fraktion'])).toEqual([
+        [BETRAEGE[0], normale[0], 'fraktion'],
+        [BETRAEGE[1], normale[1], 'fraktion'],
+      ])
+      expect(await alleAntraege(anderes), `ein Antrag ging in das Budgetjahr ${anderes}`).toEqual([])
+      expect(gesendet.every((u) => u.includes(`/budget/${JAHR}/antraege`)), `Anfragen gingen in ein anderes Jahr: ${gesendet.join(', ')}`).toBeTruthy()
+      // Die Ansicht zeigt weiter das neu gewählte Jahr.
+      await expect(page.locator('#pw-filter-slot .vs__selected').first()).toContainText(String(anderes))
+    } finally {
+      freigeben()
+      await page.unroute(url).catch(() => {})
+      await raeumen()
+    }
+  })
+
+  test('Übernahme aus einer Datei: Die abgelehnte Zeile bleibt in der Vorschau, die gespeicherten verschwinden, die Meldung nennt beide Zahlen', async ({ page }) => {
+    await login(page, USERS.u1)
+    await sorgeFuerBudgetjahr(page, JAHR)
+    const { codes: gruppen } = await codes(page)
+    await aufraeumen(page)
+    await gotoBudget(page)
+    await tabOeffnen(page, 'Anträge')
+    try {
+      await page.locator('summary', { hasText: 'Anträge erfassen' }).click()
+      const csv = ['Position;Richtung;Betrag;Begründung', ...gruppen.map((g, i) => `${g};Reduktion;${BETRAEGE[i]};E2E Übernahme`)].join('\n') + '\n'
+      await page.locator('input.pw-uebernahme-feld').setInputFiles({ name: 'antraege.csv', mimeType: 'text/csv', buffer: Buffer.from(csv, 'utf8') })
+      const vorschau = page.locator('.pw-uebernahme-vorschau tbody tr')
+      await expect(vorschau).toHaveCount(3, { timeout: 30_000 })
+      await page.getByRole('button', { name: '3 Anträge übernehmen' }).click()
+
+      await expect(page.locator('.pw-uebernahme-meldung')).toHaveText('2 Anträge gespeichert, 1 nicht gespeichert (Grund in der Vorschau).', { timeout: 30_000 })
+      await expect(vorschau).toHaveCount(1)
+      await expect(vorschau.first()).toContainText(`nicht gespeichert: ${ABLEHNUNG}`)
+      const gespeichert = (await angelegte(page)).map((a) => Math.abs(a.betragDelta)).sort((a, b) => a - b)
+      expect(gespeichert).toEqual([BETRAEGE[0], BETRAEGE[2]])
+    } finally {
+      await aufraeumen(page)
+    }
   })
 })

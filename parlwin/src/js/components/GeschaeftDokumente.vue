@@ -81,7 +81,7 @@ import { getFilePickerBuilder } from '@nextcloud/dialogs'
 import NcActions from '@nextcloud/vue/components/NcActions'
 import NcActionButton from '@nextcloud/vue/components/NcActionButton'
 
-// Standard-Vorlagentypen analog Files-App "+ Neu".
+// Standardformate für das Anlegen eines Dokuments.
 const STANDARD_VORLAGEN = [
   { label: 'Word-Dokument (docx)', extension: 'docx' },
   { label: 'Excel-Tabelle (xlsx)', extension: 'xlsx' },
@@ -97,10 +97,10 @@ export default {
   name: 'GeschaeftDokumente',
   components: { NcActions, NcActionButton },
   props: {
-    // Geschäfts-Modus (abwärtskompatibel)
+    // Dokumentablage eines Geschäfts.
     geschaeftId: { type: Number, default: 0 },
     geschaeftNummer: { type: String, default: '' },
-    // Generischer Modus (z.B. für Sitzungen): API-Basis + Datei-Präfix + Hinweistext
+    // Andere Ablagen, etwa Sitzungen, übergeben ihre API-Basis und Dateiangaben.
     apiBasis: { type: String, default: '' },
     praefix: { type: String, default: '' },
     jahrText: { type: String, default: '' },
@@ -108,8 +108,7 @@ export default {
     // Vorschlag für den Dateinamen (Geschäfts-/Vorstoss-Titel); wird beim
     // Erstellen normalisiert vorbelegt.
     titel: { type: String, default: '' },
-    // Explizite Verknüpfung bestehender Dateien (überall gleich): Objekttyp
-    // (vorstoss|geschaeft|sitzung) + Objekt-ID. Nur gesetzt → «Verknüpfen»-Knopf.
+    // Objekttyp und ID aktivieren die Verknüpfung bestehender Dateien.
     objektTyp: { type: String, default: '' },
     objektId: { type: Number, default: 0 },
     // Startordner der Dateiauswahl (Standard: aktuelles Jahr, aber frei navigierbar).
@@ -144,11 +143,10 @@ export default {
       return m ? m[1] : ''
     },
     bereit() {
-      // apiBasis-Modus (Vorstoss/Sitzung): der Ablageordner ergibt sich aus der
-      // Basis-URL; ein Datei-Präfix ist NICHT mehr nötig (jahr-basierte Ablage).
+      // Eine ausdrückliche API-Basis benötigt weder Geschäfts-ID noch Geschäftsnummer.
       return !!(this.apiBasis ? this.apiBasis : (this.geschaeftId && this.geschaeftNummer))
     },
-    // Titel als Dateiname-Vorschlag: Leerzeichen und Pfadtrenner → «_».
+    // Der Dateinamensvorschlag ersetzt Leerzeichen und Pfadtrenner durch Unterstriche.
     standardName() {
       return (this.titel || '').trim().replace(/[ /\\]+/g, '_')
     },
@@ -188,7 +186,7 @@ export default {
         }
         this.dokumente = eintraege
       } catch (e) {
-        console.error('parlwin: Dokumente laden fehlgeschlagen', e)
+        console.error('parlwin: Die Dokumente konnten nicht geladen werden', e)
         this.dokumente = []
       } finally {
         this.laden = false
@@ -200,20 +198,17 @@ export default {
       return generateUrl(`/f/${d.fileId}`)
     },
     downloadUrl(d) {
-      // Direkter Download via WebDAV-kompatiblem Files-Endpunkt.
+      // Direkter Download über den Download-Endpunkt der App «Dateien».
       const pfad = String(d.pfad || '')
       return generateUrl(`/apps/files/ajax/download.php?dir=${encodeURIComponent('/' + pfad.replace(/\/[^/]+$/, ''))}&files=${encodeURIComponent(d.name)}`)
     },
     vorlageGewaehlt(t) {
-      // NcActions schliesst sich auf NcActionButton-Klicks nicht immer
-      // automatisch – explizit zu, damit das Templates-Menü nach der Auswahl
-      // verschwindet und der Dialog frei steht.
+      // Die Vorlagenauswahl schliessen, bevor der Dateinamensdialog geöffnet wird.
       this.menuOffen = false
       this.aktiveVorlage = t
       this.neuerName = this.standardName
       this.dialogOffen = true
-      // Fokus + Cursor ans Ende, damit der Nutzer den vorbelegten Titel nur
-      // noch ergänzen muss (z.B. «-rede»).
+      // Den Cursor hinter den vorgeschlagenen Dateinamen setzen.
       this.$nextTick(() => {
         const el = this.$refs.nameInput
         if (el) {
@@ -250,7 +245,7 @@ export default {
         await this.laden_()
       } catch (e) {
         console.error('parlwin: Hochladen fehlgeschlagen', e)
-        this.meldung = 'Hochladen fehlgeschlagen: ' + (e?.response?.data?.fehler || e.message)
+        this.meldung = 'Die Datei konnte nicht hochgeladen werden: ' + (e?.response?.data?.fehler || e.message)
       } finally {
         this.uploadLaeuft = false
       }
@@ -259,12 +254,8 @@ export default {
       const name = (this.neuerName || '').trim()
       if (!name || !this.aktiveVorlage) return
       this.laeuft = true
-      // Tab synchron im Click-Kontext öffnen, damit Browser-Popup-Blocker
-      // den window.open() spaeter nicht abfaengt. URL setzen wir, sobald
-      // die fileId vom Server zurückkommt; bis dahin läuft der neue Tab im
-      // «about:blank»-Zustand und die Collabora-/Office-Lade­zeit beginnt
-      // direkt nach dem Server-Roundtrip (vermeidet die zusätzlichen
-      // dutzend Sekunden, die ein nachgeschalteter manueller Klick kostet).
+      // Den Tab direkt beim Klick öffnen, bevor die asynchrone Anfrage startet.
+      // Seine Zieladresse wird nach Erhalt der Datei-ID gesetzt.
       let neuerTab = null
       try { neuerTab = window.open('about:blank', '_blank') } catch (e) { neuerTab = null }
       try {
@@ -274,8 +265,7 @@ export default {
         )
         const fileId = data && data.fileId
         if (fileId && neuerTab) {
-          // Direkt zur Files-Route mit fileid-Hash navigieren – öffnet den
-          // Standard-Betrachter (Collabora für Office-Dateien, sonst der Text-Editor).
+          // Die App «Dateien» öffnet die Datei im konfigurierten Betrachter oder Editor.
           neuerTab.location.href = generateUrl(`/f/${fileId}`)
         } else if (neuerTab) {
           neuerTab.close()
@@ -286,16 +276,16 @@ export default {
         await this.laden_()
       } catch (e) {
         if (neuerTab) {
-          try { neuerTab.close() } catch (_e) { /* ignore */ }
+          try { neuerTab.close() } catch (_e) { /* Der fehlgeschlagene Tab darf offen bleiben. */ }
         }
         console.error('parlwin: Dokument erstellen fehlgeschlagen', e)
-        this.meldung = 'Fehler: ' + (e?.response?.data?.fehler || e.message)
+        this.meldung = 'Das Dokument konnte nicht erstellt werden: ' + (e?.response?.data?.fehler || e.message)
       } finally {
         this.laeuft = false
       }
     },
-    // «Verknüpfen»: NC-Standard-Filepicker (öffnet im Startordner, frei
-    // navigierbar); die gewählte Datei wird unabhängig vom Namen verknüpft.
+    // Die Nextcloud-Dateiauswahl startet im vorgegebenen Ordner. Die gewählte
+    // Datei wird unabhängig von ihrem Namen mit dem Objekt verknüpft.
     async verknuepfenKlick() {
       let pfad = ''
       try {
@@ -315,7 +305,7 @@ export default {
         setTimeout(() => { this.meldung = '' }, 2500)
         await this.laden_()
       } catch (e) {
-        this.meldung = 'Verknüpfen fehlgeschlagen: ' + (e?.response?.data?.fehler || e?.message || '')
+        this.meldung = 'Die Datei konnte nicht verknüpft werden: ' + (e?.response?.data?.fehler || e?.message || '')
       }
     },
     async linkLoesen(d) {
@@ -323,7 +313,7 @@ export default {
         await axios.delete(generateUrl(`/apps/parlwin/dokument-links/${this.objektTyp}/${this.objektId}/${d.fileId}`))
         await this.laden_()
       } catch (e) {
-        this.meldung = 'Lösen fehlgeschlagen: ' + (e?.response?.data?.fehler || e?.message || '')
+        this.meldung = 'Die Verknüpfung konnte nicht gelöst werden: ' + (e?.response?.data?.fehler || e?.message || '')
       }
     },
   },

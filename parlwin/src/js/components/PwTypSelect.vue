@@ -13,8 +13,8 @@
 import PwSelect from './PwSelect.vue'
 
 /**
- * Das EINE Typ-Auswahlwidget für eigene Geschäfte. Die auswählbaren Typen
- * pflegt die Administration; sie kommen als `options` herein.
+ * Gemeinsame Typauswahl für eigene Geschäfte. Der Administrator pflegt
+ * die Typen; der Aufrufer übergibt sie als options.
  */
 export default {
   name: 'PwTypSelect',

@@ -352,6 +352,7 @@ class BudgetParserPruefungTest extends TestCase {
 
     private function service(): BudgetImportService {
         $jahre = $this->createStub(BudgetJahrMapper::class);
+        $jahre->method('transaktion')->willReturnCallback(static fn (callable $aktion) => $aktion());
         $jahre->method('findByJahr')->willThrowException(new DoesNotExistException('neu'));
         $jahre->method('insert')->willReturnArgument(0);
         $jahre->method('update')->willReturnCallback(function ($row) {
@@ -392,6 +393,7 @@ class BudgetParserPruefungTest extends TestCase {
         $traktanden->method('findByGeschaeft')->willReturn([]);
         $sitzungen = $this->createStub(SitzungMapper::class);
         return new BudgetImportService(
+            $this->createStub(\OCP\IConfig::class),
             $jahre, $gruppen, $investitionen, $antraege, new BudgetBuchParser(), $time,
             $geschaefte, $clientService, $traktanden, $sitzungen, new BudgetDrehbuchParser()
         );

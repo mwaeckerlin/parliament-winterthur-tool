@@ -1,10 +1,8 @@
 /**
- * Lädt auf jeder NC-Seite und befüllt den NC-Calendar-Editor mit
- * Vorschau-Daten, die parlwin via sessionStorage übergeben hat.
- *
- * Layer A (stabil):   title, location, description via DOM
- * Layer B (Calendar): Kalender-Dropdown via DOM-Klick (NcSelect / vue-select)
- * Layer C (Fallback): showWarning-Popup für Teilnehmer und Kalender
+ * Übernimmt Terminvorschläge aus sessionStorage in den Nextcloud-Kalendereditor.
+ * Titel, Ort und Beschreibung werden über die Formularfelder gesetzt.
+ * Kalender und Teilnehmer werden über die Auswahlfelder gewählt; bei einem
+ * Fehler erscheint eine Aufforderung zur manuellen Auswahl.
  */
 
 import { showError, showWarning } from '@nextcloud/dialogs'
@@ -20,7 +18,7 @@ if (window.location.pathname.includes('/apps/calendar')) {
     try {
       prefillData = JSON.parse(raw)
     } catch {
-      console.error('[parlwin] Ungültige prefill-Daten in sessionStorage')
+      console.error('[parlwin] Die Terminvorschläge in sessionStorage sind ungültig')
     }
     if (prefillData) {
       startPrefillObserver(prefillData)
@@ -28,7 +26,7 @@ if (window.location.pathname.includes('/apps/calendar')) {
   }
 }
 
-// ─── Observer ─────────────────────────────────────────────────────────────
+// Beobachtung des Kalendereditors
 
 function startPrefillObserver(data) {
   let done = false
@@ -48,7 +46,7 @@ function startPrefillObserver(data) {
   }, 15000)
 }
 
-// ─── Haupt-Prefill ────────────────────────────────────────────────────────
+// Formularfelder des Terminvorschlags
 
 function tryPrefill(data) {
   const titleEl = findTitleInput()
@@ -87,7 +85,7 @@ function tryPrefill(data) {
   return true
 }
 
-// ─── Layer A: DOM-Injection ───────────────────────────────────────────────
+// Werte über die DOM-Elemente setzen
 
 function setInputValue(el, value) {
   try {
@@ -109,7 +107,7 @@ function setEditorValue(el, value) {
     if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
       return setInputValue(el, value)
     }
-    // contenteditable (ProseMirror / TipTap)
+    // Editierbarer Textbereich von ProseMirror oder TipTap.
     el.focus()
     document.execCommand('selectAll', false, null)
     document.execCommand('insertText', false, value)
@@ -136,8 +134,7 @@ function findTitleInput() {
 }
 
 function findLocationInput() {
-  // NC Calendar 4.x: location uses PropertyText.vue which renders a <textarea>
-  // inside a .property-location container
+  // Der Kalender verwendet für den Ort unter anderem ein textarea in property-location.
   for (const sel of [
     '.property-location textarea',
     '.property-location input',
@@ -155,7 +152,7 @@ function findLocationInput() {
 }
 
 function findDescriptionElement() {
-  // NC Calendar 4.x: description uses PropertyText.vue → <textarea> in .property-description
+  // Zuerst die bekannten Beschreibungsfelder des Kalendereditors suchen.
   for (const sel of [
     '.property-description textarea',
     'textarea.textarea--description',
@@ -172,7 +169,7 @@ function findDescriptionElement() {
     if (el) return el
   }
 
-  // Fallback: any textarea in the editor container that's not location
+  // Ersatzweise ein textarea im selben Editor verwenden, das nicht zum Ort gehört.
   const titleEl = findTitleInput()
   if (titleEl) {
     const container = findEditorContainer(titleEl)
@@ -187,7 +184,7 @@ function findDescriptionElement() {
   return null
 }
 
-/** Walks up from el to find the enclosing editor/popover container. */
+/** Sucht den umgebenden Editor, zunächst nach Merkmalen, dann über die Vorfahren. */
 function findEditorContainer(el) {
   let node = el.closest('.new-event-popover, [class*="popover"], [class*="editor"], [role="dialog"]')
   if (node) return node
@@ -200,16 +197,16 @@ function findEditorContainer(el) {
   return node
 }
 
-// ─── Layer B: Kalender via DOM-Klick ─────────────────────────────────────
+// Kalender über das Auswahlfeld wählen
 
 async function trySetCalendar(data) {
   try {
     const btn = findCalendarPickerButton()
-    if (!btn) throw new Error('Kalender-Picker-Button nicht gefunden')
+    if (!btn) throw new Error('Das Kalenderauswahlfeld wurde nicht gefunden')
 
     btn.click()
 
-    // NC Calendar uses NcSelect (vue-select) — wait for .vs__dropdown-option
+    // Auf einen Eintrag in einem der unterstützten Auswahlfelder warten.
     const dropdownSelectors = [
       '.vs__dropdown-option',
       '.multiselect__option',
@@ -222,7 +219,7 @@ async function trySetCalendar(data) {
       try {
         foundOptionEl = await waitForElement(sel, 600)
         if (foundOptionEl) break
-      } catch { /* try next */ }
+      } catch { /* Nächsten Selektor versuchen. */ }
     }
     if (!foundOptionEl) throw new Error('Kalender-Dropdown nicht geöffnet (keine Optionen gefunden)')
 
@@ -232,19 +229,19 @@ async function trySetCalendar(data) {
     const allOptionSel = '.vs__dropdown-option, .multiselect__option, li.option, [role="option"]'
     const options = document.body.querySelectorAll(allOptionSel)
 
-    // Exact text match first
+    // Zuerst den vollständigen Kalendernamen vergleichen.
     for (const opt of options) {
       if (opt.textContent?.trim() === zielName) {
         opt.click()
-        console.debug('[parlwin] Kalender gewählt (exact):', zielName)
+        console.debug('[parlwin] Kalender anhand des vollständigen Namens gewählt:', zielName)
         return
       }
     }
-    // Partial match
+    // Anschliessend Einträge suchen, die den Kalendernamen enthalten.
     for (const opt of options) {
       if (opt.textContent?.trim().includes(zielName)) {
         opt.click()
-        console.debug('[parlwin] Kalender gewählt (partial):', zielName)
+        console.debug('[parlwin] Kalender anhand eines enthaltenen Namens gewählt:', zielName)
         return
       }
     }
@@ -266,7 +263,7 @@ async function trySetCalendar(data) {
 }
 
 function findCalendarPickerButton() {
-  // NC Calendar 4.x: CalendarPicker uses NcSelect (vue-select) — trigger is .vs__dropdown-toggle
+  // Bekannte Auslöser der Kalenderauswahl, darunter NcSelect, zuerst prüfen.
   for (const sel of [
     '.edit-calendar-picker .vs__dropdown-toggle',
     '.calendar-picker .vs__dropdown-toggle',
@@ -282,7 +279,7 @@ function findCalendarPickerButton() {
     if (el) return el
   }
 
-  // Fallback: any .vs__dropdown-toggle in the editor container
+  // Ersatzweise ein Auswahlfeld im selben Editor suchen.
   const titleEl = findTitleInput()
   if (titleEl) {
     const container = findEditorContainer(titleEl)
@@ -292,7 +289,7 @@ function findCalendarPickerButton() {
     }
   }
 
-  // Original positional fallback: button above the title input in the popover
+  // Zuletzt einen nahen Knopf oberhalb des Titelfeldes suchen.
   const allBtns = document.body.querySelectorAll('button, [role="button"]')
   for (const btn of allBtns) {
     const txt = btn.textContent?.trim() || ''
@@ -310,7 +307,7 @@ function findCalendarPickerButton() {
   return null
 }
 
-/** Holt den Display-Namen eines Kalenders aus dem Pinia-Store anhand des URI. */
+/** Sucht den Anzeigenamen eines Kalenders anhand seiner URI im Pinia-Store. */
 async function findCalendarDisplayName(kalenderUri) {
   try {
     const pinia = document.querySelector('#content')?.__vue_app__?.config?.globalProperties?.$pinia
@@ -340,11 +337,11 @@ function waitForElement(selector, timeout) {
   })
 }
 
-// ─── Layer C: Teilnehmer ──────────────────────────────────────────────────
+// Teilnehmer über das Suchfeld hinzufügen
 
 /**
- * Versucht, alle Teilnehmer automatisch über das NC Calendar Attendee-Suchfeld
- * einzufügen. Fallback: Popup mit copy-paste-fähiger Liste.
+ * Fügt Teilnehmer über die Kalendersuche hinzu. Nicht übernommene Suchbegriffe
+ * werden als Liste zur manuellen Eingabe angezeigt.
  */
 async function tryAddAttendees(teilnehmer) {
   const failed = []
@@ -367,20 +364,20 @@ async function tryAddOneAttendee(searchTerm) {
     const input = findAttendeeInput()
     if (!input) return false
 
-    // Type search term — triggers NcSelect's @search="findAttendees" (debounced 500ms)
+    // Der Suchbegriff löst die verzögerte Teilnehmersuche des Kalendereditors aus.
     setInputValue(input, searchTerm)
 
-    // Wait for debounce + API response + dropdown render (>700ms total)
+    // Auf die verzögerte Suche und die angezeigten Treffer warten.
     let optEl = null
     for (const sel of ['.vs__dropdown-option', '.multiselect__option', '[role="option"]']) {
-      try { optEl = await waitForElement(sel, 2000); if (optEl) break } catch { /* next */ }
+      try { optEl = await waitForElement(sel, 2000); if (optEl) break } catch { /* Nächsten Selektor versuchen. */ }
     }
     if (!optEl) {
       setInputValue(input, '')
       return false
     }
 
-    // Find and click the matching option (first result is usually the best match)
+    // Einen passenden Eintrag wählen, ersatzweise den ersten Treffer.
     const opts = [...document.body.querySelectorAll('.vs__dropdown-option, .multiselect__option, [role="option"]')]
     const match = opts.find(o => {
       const txt = (o.textContent || '').trim()
@@ -402,8 +399,7 @@ async function tryAddOneAttendee(searchTerm) {
 }
 
 function findAttendeeInput() {
-  // NC Calendar 4.x: attendee search uses NcSelect with class "invitees-search__vselect"
-  // and inputId="uid" on the inner <input>
+  // Bekannte Eingabefelder der Teilnehmersuche im Kalendereditor prüfen.
   for (const sel of [
     '.invitees-search__vselect input#uid',
     '.invitees-search__vselect input.vs__search',

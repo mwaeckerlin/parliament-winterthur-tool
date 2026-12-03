@@ -32,7 +32,7 @@ function gruppe(rc) {
     cwd: WURZEL,
     encoding: 'utf8',
     timeout: 60_000,
-    env: { ...process.env, PATH: `${path.join(basis, 'bin')}:${process.env.PATH}`, FAKE_RC: String(rc), FAKE_AUFRUFE: aufrufe, PARLWIN_JUNIT_DIR: junit },
+    env: { ...process.env, PATH: `${path.join(basis, 'bin')}:${process.env.PATH}`, FAKE_RC: String(rc), FAKE_AUFRUFE: aufrufe, PARLWIN_JUNIT_DIR: junit, PARLWIN_REGRESSION_INTERN: '1', PACTA_LOCK_HOLDER_MACHINE: '', MACHINE_LOCK_DOCKER_OWNER: '' },
   })
   return { r, aufrufe: fs.existsSync(aufrufe) ? fs.readFileSync(aufrufe, 'utf8').split('\n').filter(Boolean) : [], bericht: fs.readFileSync(path.join(junit, 'composer-audit.xml'), 'utf8') }
 }
@@ -51,7 +51,13 @@ describe('Gruppe composer-audit', () => {
   it('baut den Dienst über Compose und führt ihn einmal aus', () => {
     const { r, aufrufe, bericht } = gruppe(0)
     expect(r.status, r.stdout + r.stderr).toBe(0)
-    expect(aufrufe).toEqual([`compose --file ${COMPOSE} build composer-audit`, `compose --file ${COMPOSE} run --rm composer-audit`])
+    expect(aufrufe.slice(0, 2)).toEqual([`compose --file ${COMPOSE} build composer-audit`, `compose --file ${COMPOSE} run --rm composer-audit`])
+    expect(aufrufe.filter((a) => /^compose .* run /.test(a))).toHaveLength(1)
+    // Danach listet der Abbau Container, Volumes und Netze des Projekts dieses Checkouts und entfernt es.
+    const abbau = aufrufe.slice(2)
+    expect(abbau.filter((a) => /^(ps|volume ls|network ls) /.test(a)).length).toBe(5)
+    expect(abbau.filter((a) => / down --volumes --remove-orphans$/.test(a))).toHaveLength(1)
+    expect(abbau.every((a) => /parlwin-composer-audit-[0-9a-f]{8}/.test(a) || / down /.test(a))).toBe(true)
     expect(bericht).toContain('failures="0"')
   })
 

@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { shallowMount } from '@vue/test-utils'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { shallowMount, flushPromises } from '@vue/test-utils'
 import GeschaeftDetail from '../components/GeschaeftDetail.vue'
 
 vi.mock('../realtime', () => ({
@@ -31,11 +31,24 @@ const mockGeschaeft = {
   zustaendig: [],
 }
 
+const wrappers = []
+const frischesGeschaeft = () => ({ ...mockGeschaeft, aktionen: [], zustaendig: [], zustaendigkeiten: [] })
+
+beforeEach(() => {
+  // Eine Antwort gehört zu einem Test; gespeicherte Beschlüsse anderer Tests bleiben dort.
+  axios.get.mockReset().mockImplementation(url => Promise.resolve({ data: String(url).endsWith('/geschaefte/1') ? frischesGeschaeft() : [] }))
+})
+afterEach(() => {
+  for (const wrapper of wrappers.splice(0)) {
+    if (wrapper.exists()) wrapper.unmount()
+  }
+})
+
 function mountComponent(extraData = {}) {
-  return shallowMount(GeschaeftDetail, {
+  const wrapper = shallowMount(GeschaeftDetail, {
     props: { geschaeftId: 1, mitglieder: [], traktandumKontext: null },
     data() {
-      return { geschaeft: mockGeschaeft, laden: false, ...extraData }
+      return { geschaeft: frischesGeschaeft(), laden: false, ...extraData }
     },
     global: {
       stubs: {
@@ -46,7 +59,28 @@ function mountComponent(extraData = {}) {
       },
     },
   })
+  wrappers.push(wrapper)
+  return wrapper
 }
+
+describe('Geschäftdetail nach beendetem Abgleich (F147, F150)', () => {
+  it.each(['sync.cancelled', 'sync.failed'])('lädt die Aktionen des offenen Geschäfts nach %s und erhält die aktuelle Eingabe', async type => {
+    let daten = { ...mockGeschaeft, aktionen: [], zustaendigkeiten: [] }
+    axios.get.mockReset().mockImplementation(url => Promise.resolve({ data: String(url).endsWith('/geschaefte/1') ? daten : [] }))
+    const wrapper = mountComponent()
+    await flushPromises()
+    const eingabe = { label: 'Ungespeicherte Wahl', value: '', freitext: true }
+    wrapper.vm.beschlussWert = eingabe
+    daten = { ...daten, aktionen: [{ id: 71, aktionTyp: 'notiz', text: 'Stand nach Abgleich', geloescht: false }] }
+    axios.get.mockClear()
+    wrapper.vm.handleRealtimeEvent({ type, payload: { geschaeftIds: [1] } })
+    await flushPromises()
+    expect(axios.get.mock.calls.filter(([url]) => String(url).endsWith('/geschaefte/1'))).toHaveLength(1)
+    expect(wrapper.findComponent({ name: 'NotizenListe' }).props('notizen')).toEqual(daten.aktionen)
+    expect(wrapper.vm.beschlussWert).toEqual(eingabe)
+    wrapper.unmount()
+  })
+})
 
 describe('beschlussNachWahl', () => {
   it('speichert sofort bei normaler Auswahl', async () => {

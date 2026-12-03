@@ -1,10 +1,9 @@
 <template>
   <Teleport v-if="filterReady" to="#pw-search-slot">
-    <NcTextField v-model="suche" label="Suche" placeholder="Nr. oder Titel" trailing-button-icon="close" :show-trailing-button="!!suche" @trailing-button-click="suche = ''" />
+    <NcTextField v-model="suche" label="Suche" placeholder="Nr., Titel, Namen, Dokumente" trailing-button-icon="close" :show-trailing-button="!!suche" @trailing-button-click="suche = ''" />
   </Teleport>
   <Teleport v-if="filterReady" to="#pw-filter-slot">
     <FilterPanel @reset="resetFilter">
-      <NcSelect v-model="entscheidungsbedarfOption" :options="entscheidungsbedarfOptions" :clearable="false" input-label="Entscheidungsbedarf" :calculate-position="filterDropdownPosition" />
       <PwMultiSelect :model-value="filterStatus" :options="alleStatus" input-label="Status" placeholder="Alle" @update:model-value="filterStatus = $event || []" />
       <PwMultiSelect :model-value="filterTyp" :options="alleTypen" input-label="Typ" placeholder="Alle" @update:model-value="filterTyp = $event || []" />
       <PwMultiSelect :model-value="filterZustaendigeOptions" :options="zustaendigeOptionen" input-label="Zuständigkeit" placeholder="Alle" @update:model-value="filterZustaendige = ($event || []).map(o => o.value)" />
@@ -21,17 +20,22 @@
     </FilterPanel>
   </Teleport>
 
-  <section class="pw-view-content pw-geschaefte">
+  <section ref="geschaeftsliste" class="pw-view-content pw-geschaefte">
       <header class="pw-view-header">
         <h2 class="pw-view-title">Geschäfte</h2>
         <span class="pw-view-count">{{ gefilterteGeschaefte.length }}</span>
         <NcButton type="primary" @click="neuesGeschaeftOeffnen">+ Eigenes Geschäft</NcButton>
       </header>
 
+      <div v-if="bestand?.zustand.fehler" class="pw-fehler" role="alert">
+        <p>{{ bestand.zustand.fehler }}</p>
+        <button type="button" class="button" :disabled="bestand.zustand.laden" :aria-busy="bestand.zustand.laden" @click="geschaefteErneutLaden">Erneut versuchen</button>
+      </div>
+
       <div v-if="laden" class="pw-laden"><NcLoadingIcon :size="32" /></div>
 
       <template v-else>
-        <div class="pw-table-wrap pw-table-desktop">
+        <div v-if="!breiteBekannt || !schmal || drucken" class="pw-table-wrap pw-table-desktop">
           <table class="pw-tabelle pw-tabelle-geschaefte" :class="{ 'pw-tabelle-mit-status': statusSpalteAnzeigen }" lang="de">
         <thead>
           <tr>
@@ -119,7 +123,7 @@
           </table>
         </div>
 
-        <div class="pw-card-grid pw-card-mobile">
+        <div v-if="!breiteBekannt || schmal || drucken" v-card-grid class="pw-card-grid pw-card-mobile">
           <article
             v-for="g in gefilterteGeschaefte"
             :key="`card-${g.id}`"
@@ -167,6 +171,7 @@
 
             <div class="pw-card-beschluss" @click.stop>
               <BeschlussWidget
+                input-label="Beschluss"
                 :model-value="beschlussOptionFuer(g)"
                 :options="beschlussOptionenFuer(g)"
                 placeholder="—"
@@ -190,7 +195,7 @@
           </article>
         </div>
 
-        <NcEmptyContent v-if="gefilterteGeschaefte.length === 0" name="Keine Geschäfte gefunden" />
+        <NcEmptyContent v-if="gefilterteGeschaefte.length === 0 && !bestand?.zustand.fehler" name="Keine Geschäfte gefunden" />
       </template>
     </section>
 
@@ -206,21 +211,28 @@
 </template>
 
 <script>
+import { computed, markRaw } from 'vue'
 import { generateUrl } from '@nextcloud/router'
+import { getCurrentUser } from '@nextcloud/auth'
 import axios from '@nextcloud/axios'
-import { showError } from '@nextcloud/dialogs'
+import {
+  zustaendigkeitOptionen, geschaeftSuchtexte, enthaeltBegriff, SERVERSUCHE_AB, typOptionen, prioritaetOptionen,
+  beschlussOptionen, einreicherOptionen, parteiIndex, parteiOptionen, passtGeschaeftFilter, BESCHLUSS_OFFEN, BESCHLUSS_NEU,
+  einreicherNamen, ersteinreicherName, einreicherParteien,
+} from '../geschaeft-filter.js'
 import '@nextcloud/dialogs/style.css'
 import { subscribeRealtime } from '../realtime'
 import { listeAbgleichen } from '../nachladen'
 import { BESTAND_SCHLUESSEL, bestandAnbinden, istErledigt } from '../geschaefte-bestand.js'
 
-/** So viele Geschäfte zeigt die Tabelle, die neuesten zuerst, wie vorher `limit: 500` beim Server. */
+/** Höchstzahl der angezeigten Treffer nach der Auswahl der neuesten Geschäfte. */
 const GESCHAEFTE_ANZEIGE = 500
+// Derselbe Grenzwert wie die Container-Abfrage pw-geschaefte in style.scss.
+const KARTEN_BREITE_EM = 60
 const neuesteZuerst = (a, b) => String(b.datum || '').localeCompare(String(a.datum || ''))
-import { vollerName, personKey, PRIORITAETEN, kuerze, mitLeerOption } from '../utils'
+import { vollerName, personKey, kuerze, formatiereDatum } from '../utils'
 import GeschaeftMaske from './GeschaeftMaske.vue'
 import NcTextField from '@nextcloud/vue/components/NcTextField'
-import NcSelect from '@nextcloud/vue/components/NcSelect'
 import PwMultiSelect from './PwMultiSelect.vue'
 import PwPrioritaetSelect from './PwPrioritaetSelect.vue'
 import BeschlussWidget from './BeschlussWidget.vue'
@@ -229,12 +241,13 @@ import NcButton from '@nextcloud/vue/components/NcButton'
 import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent'
 import FilterPanel from './FilterPanel.vue'
-import { filterDropdownPosition } from '../filter-dropdown'
 import PwAmtlicheDokumente from './PwAmtlicheDokumente.vue'
+import cardGrid from './card-grid'
 
 export default {
   name: 'Geschaeftsliste',
-  components: { GeschaeftMaske, NcTextField, NcSelect, PwMultiSelect, PwPrioritaetSelect, NcCheckboxRadioSwitch, NcButton, NcLoadingIcon, NcEmptyContent, BeschlussWidget, FilterPanel, PwAmtlicheDokumente },
+  directives: { cardGrid },
+  components: { GeschaeftMaske, NcTextField, PwMultiSelect, PwPrioritaetSelect, NcCheckboxRadioSwitch, NcButton, NcLoadingIcon, NcEmptyContent, BeschlussWidget, FilterPanel, PwAmtlicheDokumente },
   inject: { geteilterBestand: { from: BESTAND_SCHLUESSEL, default: null } },
   props: {
     mitglieder: { type: Array, default: () => [] },
@@ -243,12 +256,17 @@ export default {
   data() {
     return {
       filterReady: false,
+      breiteBekannt: false,
+      schmal: false,
+      drucken: false,
+      zeilenOptionen: markRaw(new WeakMap()),
       geschaefte: [],
       laden: true,
       statusKuerzelListe: window.PARLWIN_CONFIG?.statusKuerzel || [],
       suche: '',
       // Geschäfte, deren amtliche Dokumente den Suchbegriff tragen.
       dokumentTreffer: [],
+      dokumentSucheNummer: 0,
       // Geschäfte, deren Dokumentliste aufgeklappt ist (erste Stufe).
       dokumenteOffen: [],
       filterStatus: [],
@@ -259,7 +277,6 @@ export default {
       filterEinreicher: [],
       filterPartei: [],
       nurErsteinreicher: false,
-      filterEntscheidungsbedarf: '',
       zeigeErledigte: false,
       sortFeld: 'datum',
       sortRichtung: 'desc',
@@ -269,17 +286,6 @@ export default {
     }
   },
   computed: {
-    entscheidungsbedarfOptions() {
-      return [
-        { label: 'Alle', value: '' },
-        { label: 'Nur Entscheid nötig', value: '1' },
-        { label: 'Nur ohne offenen Entscheid', value: '0' },
-      ]
-    },
-    entscheidungsbedarfOption: {
-      get() { return this.entscheidungsbedarfOptions.find(o => o.value === this.filterEntscheidungsbedarf) || this.entscheidungsbedarfOptions[0] },
-      set(v) { this.filterEntscheidungsbedarf = v ? v.value : '' },
-    },
     alleStatus() {
       return [...new Set(this.geschaefte.map(g => g.status).filter(Boolean))].sort()
         .map(s => ({ label: this.statusKuerzen(s), value: s }))
@@ -289,106 +295,34 @@ export default {
       return !(Array.isArray(this.filterStatus) && this.filterStatus.length === 1)
     },
     spaltenzahl() {
-      // Nr., Titel, Prio, Zuständig, Beschluss — und der Status, wo er steht.
+      // Fünf feste Spalten, zusätzlich die gegebenenfalls sichtbare Statusspalte.
       return this.statusSpalteAnzeigen ? 6 : 5
     },
     alleTypen() {
-      return [...new Set(this.geschaefte.map(g => g.typ).filter(Boolean))].sort()
+      return typOptionen(this.geschaefte)
     },
-    // Auswahl der Einreicher-Personen: die Namen aller Einreicher über alle Geschäfte.
     einreicherOptionen() {
-      const namen = new Set()
-      this.geschaefte.forEach(g => this.einreicherNamen(g).forEach(n => namen.add(n)))
-      return [...namen].sort((a, b) => a.localeCompare(b))
+      return einreicherOptionen(this.geschaefte)
     },
-    // Auswahl der Parteien: die Parteien, die als Einreicher tatsächlich vorkommen.
+    // Die Parteien der Einreicher, und «Stadtrat» bei einer Vorlage des Stadtrats.
     parteiOptionen() {
-      const parteien = new Set()
-      this.geschaefte.forEach(g => this.einreicherParteien(g).forEach(p => parteien.add(p)))
-      return [...parteien].sort((a, b) => a.localeCompare(b))
+      return parteiOptionen(this.geschaefte, this.parteiIndex)
     },
-    // Nachschlage-Index Einreicher→Partei aus den Mitgliedern (Personen-ID der
-    // Webseite zuerst, sonst normalisierter Name — wie im Backend beim Zuordnen
-    // der einreichenden Mitglieder).
     parteiIndex() {
-      const byExtern = {}
-      const byName = {}
-      this.mitglieder.forEach(m => {
-        const partei = m.partei || m.Partei || ''
-        if (!partei) return
-        const extId = String(m.externId || m.extern_id || '')
-        if (extId) byExtern[extId] = partei
-        const name = this.normEinreicherName(m.name || '')
-        if (name) byName[name] = partei
-      })
-      return { byExtern, byName }
+      return parteiIndex(this.mitglieder)
     },
     prioritaetOptionen() {
-      // Grundprinzip (wie Beschluss): nur die tatsächlich gesetzten Stufen (feste
-      // Reihenfolge) — plus «Undefiniert», wenn Geschäfte ohne gesetzte Priorität
-      // vorkommen. Auch die undefinierte Priorität ist ein realer Wert der Daten.
-      const vorhanden = new Set()
-      let hatUndefiniert = false
-      this.geschaefte.forEach((g) => {
-        const p = (g.prioritaet || '').trim()
-        if (p === '') { hatUndefiniert = true } else { vorhanden.add(p) }
-      })
-      const stufen = PRIORITAETEN.filter((o) => vorhanden.has(o.value))
-      return mitLeerOption(stufen, hatUndefiniert, 'Undefiniert')
+      return prioritaetOptionen(this.geschaefte)
     },
     filterPrioritaetOptions() {
       return this.prioritaetOptionen.filter(o => this.filterPrioritaet.includes(o.value))
     },
+    // «Offen (noch kein Beschluss)» und «Neu zu entscheiden» (F23), dann die vorkommenden Beschlüsse.
     alleBeschluesse() {
-      // Gleiches Grundprinzip wie überall, derselbe Helfer: die vorkommenden
-      // Beschlüsse plus «—» für Geschäfte ohne erfassten Beschluss (leerer Wert).
-      const seen = new Map()
-      let hatOhneBeschluss = false
-      this.geschaefte.forEach(g => {
-        const b = g.letzterBeschluss
-        const code = b?.aktionCode || ''
-        if (!code) {
-          hatOhneBeschluss = true
-          return
-        }
-        if (!seen.has(code)) {
-          seen.set(code, { value: code, label: b.titel || code })
-        }
-      })
-      const liste = [...seen.values()].sort((a, b) => a.label.localeCompare(b.label))
-      return mitLeerOption(liste, hatOhneBeschluss, '—')
+      return beschlussOptionen(this.geschaefte)
     },
     zustaendigeOptionen() {
-      // Grundprinzip (wie Beschluss): GENAU die Hauptzuständigen anbieten, die an
-      // mindestens einem Geschäft gesetzt sind (nicht jedes Mitglied) — plus
-      // «Nicht zugewiesen», wenn es Geschäfte ohne Zuständige gibt. Auch der leere
-      // Wert ist ein realer Wert der Daten.
-      const map = new Map()
-      let hatUnzugewiesen = false
-      this.geschaefte.forEach((geschaeft) => {
-        const label = (geschaeft.hauptZustaendigePerson || '').trim()
-        if (label === '') {
-          hatUnzugewiesen = true
-          return
-        }
-        if (map.has(label)) {
-          return
-        }
-        const mitglied = this.mitglieder.find((m) => this.vollerName(m) === label)
-        map.set(label, {
-          value: label,
-          label,
-          // Aktiv-Kennzeichen (falls das Mitglied auffindbar ist) nur für die Sortierung.
-          aktiv: mitglied ? mitglied.aktiv !== false : false,
-        })
-      })
-      const personen = [...map.values()].sort((a, b) => {
-        if (a.aktiv !== b.aktiv) {
-          return a.aktiv ? -1 : 1
-        }
-        return a.label.localeCompare(b.label)
-      })
-      return mitLeerOption(personen, hatUnzugewiesen, 'Nicht zugewiesen')
+      return zustaendigkeitOptionen(this.geschaefte, this.mitglieder, getCurrentUser()?.uid || '')
     },
     filterZustaendigeOptions() {
       return this.zustaendigeOptionen.filter((o) => this.filterZustaendige.includes(o.value))
@@ -421,6 +355,13 @@ export default {
     detailOffen() {
       return this.ausgewaehlteGeschaeftId !== null
     },
+    // Die gesetzten Filter in der Form, die geschaeft-filter.js prüft.
+    filterObjekt() {
+      return {
+        status: this.filterStatus, typ: this.filterTyp, zustaendige: this.filterZustaendige, beschluss: this.filterBeschluss,
+        prioritaet: this.filterPrioritaet, einreicher: this.filterEinreicher, nurErsteinreicher: this.nurErsteinreicher, partei: this.filterPartei,
+      }
+    },
     gefilterteGeschaefte() {
       let liste = [...this.geschaefte]
 
@@ -429,49 +370,16 @@ export default {
       }
 
       if (this.suche) {
-        const s = this.suche.toLowerCase()
-        // Der Begriff steht oft nur im PDF — im Vorstoss selbst, in der Antwort
-        // des Stadtrats, in einer Beilage. Diese Geschäfte liefert der Server
-        // als Liste von IDs (F121).
+        // F121: Serverseitige Dokument- und Notiztreffer ergänzen die lokal
+        // durchsuchten Geschäftsdaten über eine Liste von Geschäfts-IDs.
         liste = liste.filter(g =>
-          (g.titel || '').toLowerCase().includes(s) ||
-          (g.nummer || '').toLowerCase().includes(s) ||
-          (g.amtlicheDokumente || []).some(d => (d.titel || '').toLowerCase().includes(s)) ||
+          enthaeltBegriff(geschaeftSuchtexte(g), this.suche) ||
           this.dokumentTreffer.includes(g.id)
         )
       }
-      if (this.filterStatus.length > 0) {
-        const statusWerte = this.filterStatus.map(o => (o && typeof o === 'object' ? o.value : o))
-        liste = liste.filter(g => statusWerte.includes(g.status))
-      }
-      if (this.filterTyp.length > 0) {
-        liste = liste.filter(g => this.filterTyp.includes(g.typ))
-      }
-      if (this.filterZustaendige.length > 0) {
-        liste = liste.filter(g => this.filterZustaendige.includes(g.hauptZustaendigePerson || ''))
-      }
-      if (this.filterBeschluss.length > 0) {
-        liste = liste.filter(g => this.filterBeschluss.includes(g.letzterBeschluss?.aktionCode || ''))
-      }
-      if (this.filterPrioritaet.length > 0) {
-        // Gegen den ROHwert filtern, damit «Undefiniert» (leerer Wert) genau die
-        // Geschäfte ohne gesetzte Priorität trifft — getrennt von «Mittel».
-        liste = liste.filter(g => this.filterPrioritaet.includes((g.prioritaet || '').trim()))
-      }
-      // Einreicher-Person: standardmässig trifft jeder Einreicher; mit «Nur
-      // Ersteinreicher» nur der erste (Erstunterzeichner) eines Geschäfts.
-      if (this.filterEinreicher.length > 0) {
-        liste = liste.filter(g => this.nurErsteinreicher
-          ? this.filterEinreicher.includes(this.ersteinreicherName(g))
-          : this.einreicherNamen(g).some(n => this.filterEinreicher.includes(n)))
-      }
-      // Partei: das Geschäft trifft, wenn eine Partei eines Einreichers gewählt ist.
-      if (this.filterPartei.length > 0) {
-        liste = liste.filter(g => this.einreicherParteien(g).some(p => this.filterPartei.includes(p)))
-      }
+      liste = liste.filter(g => passtGeschaeftFilter(g, this.filterObjekt, this.parteiIndex))
 
-      // Gezeichnet werden die neuesten GESCHAEFTE_ANZEIGE Treffer: Alle
-      // Geschäfte samt den erledigten hielten den Browser beim Zeichnen an.
+      // Zunächst die neuesten Treffer begrenzen, dann die gewählte Sortierung anwenden.
       liste.sort(neuesteZuerst)
       liste = liste.slice(0, GESCHAEFTE_ANZEIGE)
       liste.sort((a, b) => {
@@ -484,20 +392,18 @@ export default {
     },
   },
   watch: {
-    // Beide Filter wählen aus der geteilten Liste aus; eine Anfrage gibt es
-    // nur, solange die Liste noch nicht geladen ist (F150). Der
-    // Fraktionssitzungsmodus setzt den Filter beim Öffnen, bevor etwas lädt.
-    filterEntscheidungsbedarf() {
-      this.filterGewechselt()
-    },
+    // Der Schalter wählt aus der geteilten Liste aus; eine Anfrage gibt es
+    // nur, solange die Liste noch nicht geladen ist (F150).
     zeigeErledigte() {
       this.filterGewechselt()
     },
     async suche(begriff) {
+      const nummer = ++this.dokumentSucheNummer
       const gesucht = String(begriff || '').trim()
-      // Unter drei Zeichen träfe der Begriff halb den Bestand; die Suche in den
-      // Titeln greift ohnehin ab dem ersten Zeichen.
-      if (gesucht.length < 3) {
+      this.dokumentTreffer = []
+      // Die Serversuche beginnt ab dem gemeinsamen Mindestwert; die lokale
+      // Suche berücksichtigt bereits kürzere Begriffe.
+      if (gesucht.length < SERVERSUCHE_AB) {
         this.dokumentTreffer = []
         return
       }
@@ -506,9 +412,11 @@ export default {
           generateUrl('/apps/parlwin/geschaefte/dokumentsuche'),
           { params: { begriff: gesucht } },
         )
+        if (nummer !== this.dokumentSucheNummer) return
         this.dokumentTreffer = Array.isArray(antwort.data) ? antwort.data.map(Number) : []
       } catch (e) {
-        // Ohne Antwort sucht die Liste weiter in Nummer und Titel.
+        if (nummer !== this.dokumentSucheNummer) return
+        // Bei einem Fehler bleiben die lokalen durchsuchbaren Geschäftsdaten verfügbar.
         this.dokumentTreffer = []
       }
     },
@@ -519,11 +427,18 @@ export default {
     this.eigenerBestand = eigener
   },
   mounted() {
+    this.darstellungBeobachten()
     this.$nextTick(() => { this.filterReady = true })
     this.initialisiereAnsicht()
     this.unsubRealtime = subscribeRealtime(this.handleRealtimeEvent)
   },
   beforeUnmount() {
+    this.dokumentSucheNummer++
+    this.breitenBeobachter?.disconnect()
+    window.removeEventListener('beforeprint', this.vorDruck)
+    window.removeEventListener('afterprint', this.nachDruck)
+    this.druckMedium?.removeEventListener('change', this.druckGewechselt)
+    this.fensterMedium?.removeEventListener('change', this.fensterGewechselt)
     if (this.unsubRealtime) {
       this.unsubRealtime()
       this.unsubRealtime = null
@@ -531,9 +446,68 @@ export default {
     if (this.eigenerBestand) { this.bestand.abbrechen() }
   },
   methods: {
-    // Die Liste eines Filterfeldes bleibt im sichtbaren Bereich, auch wenn
-    // die Bildschirmtastatur ihn halbiert (filter-dropdown.js).
-    filterDropdownPosition,
+    darstellungBeobachten() {
+      const element = this.$refs.geschaeftsliste
+      let zuletztBreite = 0
+      this.fensterMedium = window.matchMedia?.('(max-width: 60rem)')
+      const messen = (breite) => {
+        if (breite > 0) zuletztBreite = breite
+        if (!(zuletztBreite > 0)) return
+        const schrift = Number.parseFloat(window.getComputedStyle(element).fontSize)
+        if (!(schrift > 0)) return
+        this.schmal = this.fensterMedium?.matches || zuletztBreite <= KARTEN_BREITE_EM * schrift
+        this.breiteBekannt = !!this.fensterMedium
+      }
+      this.fensterGewechselt = () => messen()
+      this.fensterMedium?.addEventListener('change', this.fensterGewechselt)
+      const aktuelleBreite = () => {
+        const stil = window.getComputedStyle(element)
+        messen(element.clientWidth - (Number.parseFloat(stil.paddingLeft) || 0) - (Number.parseFloat(stil.paddingRight) || 0))
+      }
+      if (typeof ResizeObserver === 'function') {
+        this.breitenBeobachter = new ResizeObserver((eintraege) => {
+          const eintrag = eintraege.find((e) => e.target === element)
+          if (eintrag) messen(eintrag.contentRect.width)
+        })
+        this.breitenBeobachter.observe(element)
+        aktuelleBreite()
+      }
+      // Beim Drucken entscheiden die bestehenden Container- und Druckregeln.
+      this.vorDruck = () => { this.drucken = true }
+      this.nachDruck = () => {
+        this.drucken = false
+        aktuelleBreite()
+      }
+      this.druckGewechselt = (ereignis) => { this.drucken = ereignis.matches }
+      this.druckMedium = window.matchMedia?.('print')
+      this.drucken = this.druckMedium?.matches || false
+      this.druckMedium?.addEventListener('change', this.druckGewechselt)
+      window.addEventListener('beforeprint', this.vorDruck)
+      window.addEventListener('afterprint', this.nachDruck)
+    },
+    optionenFuer(geschaeft) {
+      if (!this.zeilenOptionen.has(geschaeft)) {
+        const zustaendige = computed(() => {
+          const zust = Array.isArray(geschaeft.zustaendigkeiten) ? geschaeft.zustaendigkeiten : []
+          return zust.map((z) => this.zustaendigeOptionenFuerSelect.find((o) => o.value === z.personKey)
+            || { label: z.personName || z.personKey, value: z.personKey, mitglied: null })
+        })
+        const beschluesse = computed(() => {
+          const erlaubt = Array.isArray(geschaeft.erlaubteBeschluesse) ? geschaeft.erlaubteBeschluesse : []
+          return erlaubt.map((b) => ({ label: b.label || b.code, value: b.code }))
+        })
+        const beschluss = computed(() => {
+          const lb = geschaeft.letzterBeschluss
+          if (!lb) return null
+          const code = lb.aktionCode || ''
+          if (!code && lb.text) return { label: lb.text, value: '', freitext: true }
+          if (!code) return null
+          return beschluesse.value.find((o) => o.value === code) || { label: lb.titel || code, value: code }
+        })
+        this.zeilenOptionen.set(geschaeft, { zustaendige, beschluesse, beschluss })
+      }
+      return this.zeilenOptionen.get(geschaeft)
+    },
     dokumenteUmschalten(id) {
       this.dokumenteOffen = this.dokumenteOffen.includes(id)
         ? this.dokumenteOffen.filter(offen => offen !== id)
@@ -550,11 +524,7 @@ export default {
     vollerName,
     personKey,
     zustaendigOptionenFuer(geschaeft) {
-      const zust = Array.isArray(geschaeft.zustaendigkeiten) ? geschaeft.zustaendigkeiten : []
-      return zust.map((z) => {
-        const treffer = this.zustaendigeOptionenFuerSelect.find((o) => o.value === z.personKey)
-        return treffer || { label: z.personName || z.personKey, value: z.personKey, mitglied: null }
-      })
+      return this.optionenFuer(geschaeft).zustaendige.value
     },
     zeilenKeydown(event, id) {
       if (event.target.closest('input, select, textarea, [contenteditable], [role="combobox"], [role="listbox"], [role="option"]')) return
@@ -562,17 +532,10 @@ export default {
       else if (event.key === 'Enter') { event.preventDefault(); this.oeffneDetail(id) }
     },
     beschlussOptionenFuer(geschaeft) {
-      const erlaubt = Array.isArray(geschaeft.erlaubteBeschluesse) ? geschaeft.erlaubteBeschluesse : []
-      return erlaubt.map((b) => ({ label: b.label || b.code, value: b.code }))
+      return this.optionenFuer(geschaeft).beschluesse.value
     },
     beschlussOptionFuer(geschaeft) {
-      const lb = geschaeft.letzterBeschluss
-      if (!lb) return null
-      const code = lb.aktionCode || ''
-      if (!code && lb.text) return { label: lb.text, value: '', freitext: true }
-      if (!code) return null
-      const optionen = this.beschlussOptionenFuer(geschaeft)
-      return optionen.find((o) => o.value === code) || { label: lb.titel || code, value: code }
+      return this.optionenFuer(geschaeft).beschluss.value
     },
     async aenderungZustaendig(geschaeft, optionen) {
       const optList = Array.isArray(optionen) ? optionen : (optionen ? [optionen] : [])
@@ -629,9 +592,9 @@ export default {
     async initialisiereAnsicht() {
       try {
         const { data } = await axios.get(generateUrl('/apps/parlwin/settings/fraktionssitzung'))
-        if (data?.modusAktiv && this.filterEntscheidungsbedarf === '') {
-          this.filterEntscheidungsbedarf = '1'
-          return
+        // Im Sitzungsmodus zeigt die Liste beim Öffnen, was einen Entscheid braucht (F23).
+        if (data?.modusAktiv && this.filterBeschluss.length === 0) {
+          this.filterBeschluss = [BESCHLUSS_OFFEN, BESCHLUSS_NEU]
         }
       } catch (fehler) {
         // Fallback: ohne Kontext lädt die Liste normal.
@@ -652,35 +615,28 @@ export default {
         this.laden = false
       }
     },
+    async geschaefteErneutLaden() {
+      await this.bestand.laden({ neu: true })
+      this.geschaefteUebernehmen()
+    },
     /**
-     * Wie vorher die Anfrage an den Server: Die Ansicht zeigt den Lade-Zustand
-     * und zeichnet die neue Auswahl erst im nächsten Durchgang des Browsers.
-     * 500 Zeilen mit ihren Auswahlfeldern zu zeichnen dauert in Chromium
-     * länger als 20 Sekunden; im selben Durchgang wie der Klick hielte es den
-     * Klick so lange an.
+     * Zeigt den Ladezustand vor dem nächsten Ereignisschleifendurchlauf an,
+     * bevor die Auswahl mit ihren Eingabefeldern neu aufgebaut wird.
      */
     async filterGewechselt() {
       this.laden = true
       await new Promise((weiter) => setTimeout(weiter))
       await this.ladeGeschaefte()
     },
-    /**
-     * Wählt aus der geteilten Liste, was der Server mit `show_erledigt` und
-     * `entscheidungsbedarf` geliefert hätte: ohne «Erledigte anzeigen» die
-     * hängigen Geschäfte, mit dem Filter «Entscheid» die passenden.
-     */
+    /** Wählt aus der geteilten Liste: ohne «Erledigte anzeigen» die hängigen Geschäfte. */
     geschaefteUebernehmen() {
-      const bedarf = this.filterEntscheidungsbedarf
-      const auswahl = this.bestand.zustand.geschaefte.filter(g =>
-        (this.zeigeErledigte || !istErledigt(g)) &&
-        (bedarf === '' || Boolean(g.entscheidungsbedarf) === (bedarf === '1')))
+      const auswahl = this.bestand.zustand.geschaefte.filter(g => this.zeigeErledigte || !istErledigt(g))
       // Suche und Filter laufen über die ganze Auswahl; wie viel gezeichnet
       // wird, begrenzt `gefilterteGeschaefte`.
       auswahl.sort(neuesteZuerst)
       this.mergeGeschaefte(auswahl)
     },
-    // In-place-Merge (wie bei den Sitzungen): ein Realtime-Sync baut so nicht das
-    // ganze DOM neu auf, der Scrollbalken bleibt stehen.
+    // Der Abgleich erhält vorhandene Objekte und ihre Vue-Schlüssel nach Möglichkeit.
     mergeGeschaefte(neu) {
       listeAbgleichen(this.geschaefte, neu)
     },
@@ -713,8 +669,7 @@ export default {
     statusKuerzen(text) {
       return kuerze(text, this.statusKuerzelListe)
     },
-    // «+ Eigenes Geschäft» öffnet dieselbe Maske wie das Bearbeiten (geteilter
-    // Code). Angelegt wird noch nichts — erst «Speichern» erzeugt das Geschäft.
+    // «+ Eigenes Geschäft» öffnet die gemeinsame Maske als ungespeicherten Entwurf.
     neuesGeschaeftOeffnen() {
       this.ausgewaehlteGeschaeftId = 0
     },
@@ -734,7 +689,6 @@ export default {
       this.filterEinreicher = []
       this.filterPartei = []
       this.nurErsteinreicher = false
-      this.filterEntscheidungsbedarf = ''
       this.zeigeErledigte = false
       this.ladeGeschaefte()
     },
@@ -746,55 +700,20 @@ export default {
       this.$emit('aktualisiert')
     },
     formatieredatum(datum) {
-      if (!datum) return ''
-      try {
-        return new Date(datum).toLocaleDateString('de-CH')
-      } catch {
-        return datum
-      }
+      return formatiereDatum(datum)
     },
     erstunterzeichner(g) {
       const liste = g.einreicher
       if (!Array.isArray(liste) || liste.length === 0) return ''
       return liste.map(p => p.name).join(', ')
     },
-    // Normalisierung wie im Backend (trim, Mehrfach-Leerzeichen zu einem, klein).
-    normEinreicherName(name) {
-      return String(name || '').trim().replace(/\s+/g, ' ').toLowerCase()
-    },
-    einreicherNamen(g) {
-      const liste = Array.isArray(g.einreicher) ? g.einreicher : []
-      return liste.map(e => e && e.name).filter(Boolean)
-    },
-    ersteinreicherName(g) {
-      const liste = Array.isArray(g.einreicher) ? g.einreicher : []
-      return (liste[0] && liste[0].name) || ''
-    },
-    // Distinkte Parteien der Einreicher eines Geschäfts (über die Mitglieder aufgelöst).
+    einreicherNamen,
+    ersteinreicherName,
     einreicherParteien(g) {
-      const liste = Array.isArray(g.einreicher) ? g.einreicher : []
-      const idx = this.parteiIndex
-      const out = new Set()
-      liste.forEach(e => {
-        if (!e) return
-        const extId = String(e.externId || e.extern_id || '')
-        let partei = extId && idx.byExtern[extId] ? idx.byExtern[extId] : ''
-        if (!partei) partei = idx.byName[this.normEinreicherName(e.name || '')] || ''
-        if (partei) out.add(partei)
-      })
-      return [...out]
+      return einreicherParteien(g, this.parteiIndex)
     },
     formatieredatumKurz(datum) {
-      if (!datum) return ''
-      try {
-        const d = new Date(datum)
-        const tag = String(d.getDate()).padStart(2, '0')
-        const monat = String(d.getMonth() + 1).padStart(2, '0')
-        const jahr = String(d.getFullYear()).slice(-2)
-        return `${tag}.${monat}.${jahr}`
-      } catch {
-        return ''
-      }
+      return formatiereDatum(datum, { day: '2-digit', month: '2-digit', year: '2-digit' })
     },
     statusKlasse(status) {
       if (!status) return ''

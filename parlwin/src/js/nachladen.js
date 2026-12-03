@@ -2,22 +2,15 @@ import axios from '@nextcloud/axios'
 import { getCurrentUser } from '@nextcloud/auth'
 
 /**
- * Nachladen nach einem Echtzeit-Ereignis, für jede Ansicht gleich.
- *
- * Ein Ereignis eines anderen Fensters lädt im Hintergrund nach, die Ansicht
- * bleibt dabei stehen und wird danach an Ort und Stelle angeglichen. Mehrere
- * Ereignisse kurz hintereinander lösen eine einzige Runde aus, und das Fenster,
- * das gespeichert hat, lädt nichts nach: Es zeigt seine Änderung schon.
+ * Gemeinsame Funktionen zum Bündeln von Echtzeitereignissen und zum Abgleich
+ * von Listen. Die Kennung des Fensters und die Benutzer-ID unterscheiden
+ * eigene Ereignisse von Änderungen in anderen Fenstern.
  */
 
 /** Der Header, mit dem jede Anfrage ihr Fenster nennt; der Server gibt ihn im Ereignis weiter. */
 export const FENSTER_HEADER = 'X-Parlwin-Fenster'
 
-/**
- * So lange sammelt eine Ansicht Ereignisse, bevor sie nachlädt. Der Wert ist
- * gesetzt und nicht gemessen: kurz genug, dass Mitlesende keine Verzögerung
- * bemerken, und lang genug für die Ereignisse, die ein Speichern auslöst.
- */
+/** Feste Sammelfrist ab dem ersten Ereignis in Millisekunden. */
 export const BUENDEL_MS = 300
 
 /** Die Kennung dieses Browserfensters, einmal je geladener Seite. */
@@ -75,26 +68,28 @@ export function ereignisseBuendeln(verarbeite, { frist = BUENDEL_MS, eigeneUeber
 }
 
 /**
- * Gleicht eine angezeigte Liste an Ort und Stelle an eine neu geladene an:
- * Bestehende Einträge behalten ihr Objekt und bekommen die neuen Werte, neue
- * kommen dazu, fehlende gehen, und die Reihenfolge folgt der neuen Liste. So
- * bleiben Scrollposition, Fokus und ein offener Editor stehen, weil Vue die
- * Zeilen nicht neu aufbaut.
+ * Gleicht die Liste an, ohne ihr Array zu ersetzen. Vorhandene Einträge
+ * behalten ihre Objektidentität und erhalten neue Werte. Fehlende oder
+ * doppelte Einträge werden entfernt, neue ergänzt. Die Reihenfolge entspricht
+ * der neu geladenen Liste.
  */
 export function listeAbgleichen(alt, neu, schluessel = (eintrag) => eintrag.id) {
   const neuNach = new Map(neu.map((eintrag) => [schluessel(eintrag), eintrag]))
-  for (const eintrag of alt) {
-    const frisch = neuNach.get(schluessel(eintrag))
-    if (frisch) { Object.assign(eintrag, frisch) }
+  const vorhanden = new Set()
+  for (let i = 0; i < alt.length;) {
+    const key = schluessel(alt[i])
+    if (!neuNach.has(key) || vorhanden.has(key)) {
+      alt.splice(i, 1)
+      continue
+    }
+    Object.assign(alt[i], neuNach.get(key))
+    vorhanden.add(key)
+    i++
   }
-  const vorhanden = new Set(alt.map(schluessel))
-  for (const frisch of neu) {
-    if (!vorhanden.has(schluessel(frisch))) { alt.push(frisch) }
+  for (const [key, frisch] of neuNach) {
+    if (!vorhanden.has(key)) { alt.push(frisch) }
   }
-  for (let i = alt.length - 1; i >= 0; i--) {
-    if (!neuNach.has(schluessel(alt[i]))) { alt.splice(i, 1) }
-  }
-  const reihenfolge = new Map(neu.map((eintrag, i) => [schluessel(eintrag), i]))
+  const reihenfolge = new Map([...neuNach.keys()].map((key, i) => [key, i]))
   alt.sort((a, b) => (reihenfolge.get(schluessel(a)) ?? 0) - (reihenfolge.get(schluessel(b)) ?? 0))
   return alt
 }

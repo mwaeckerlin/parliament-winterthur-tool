@@ -7,6 +7,7 @@ namespace OCA\ParliamentWinterthur\Service;
 use OCA\ParliamentWinterthur\Db\GeschaeftDokument;
 use OCA\ParliamentWinterthur\Db\GeschaeftDokumentMapper;
 use OCP\AppFramework\Db\DoesNotExistException;
+use OCP\Files\SimpleFS\ISimpleFile;
 use OCP\Http\Client\IClientService;
 use OCP\ITempManager;
 use Psr\Log\LoggerInterface;
@@ -85,6 +86,7 @@ class GeschaeftDokumentService
         private readonly ITempManager $tempManager,
         private readonly LoggerInterface $logger,
         private readonly ?SyncLockService $sperre = null,
+        private readonly ?DokumentOriginalService $originale = null,
     ) {
     }
 
@@ -280,6 +282,22 @@ class GeschaeftDokumentService
         return (int) $dokument->getGeschaeftId() === $geschaeftId ? $dokument : null;
     }
 
+    /** Das gespeicherte Original-PDF eines Dokuments, oder null, solange es fehlt. */
+    public function original(GeschaeftDokument $dokument): ?ISimpleFile
+    {
+        if ($this->originale === null || !$dokument->hatOriginal()) {
+            return null;
+        }
+        $datei = $this->originale->datei((string) $dokument->getExternId());
+        if ($datei === null) {
+            // Die Datei fehlt in den App-Daten: Das Dokument steht wieder
+            // offen, und der nächste Lauf holt sie.
+            $dokument->setOriginalHash('');
+            $this->mapper->update($dokument);
+        }
+        return $datei;
+    }
+
     /**
      * Die Geschäfte, in deren Dokumenten der Begriff steht.
      *
@@ -304,8 +322,14 @@ class GeschaeftDokumentService
         }
         try {
             $this->lade((string) $dokument->getUrl(), $pfad);
-            $hash = self::LESER_FASSUNG . ':' . hash_file('sha256', $pfad);
-            if ($hash !== '' && $hash === $dokument->getQuelleHash() && ($dokument->getMarkdown() ?? '') !== '') {
+            $pruefsumme = (string) hash_file('sha256', $pfad);
+            $hash = self::LESER_FASSUNG . ':' . $pruefsumme;
+            $this->legeOriginalAb($dokument, $pfad, $pruefsumme);
+            // Dieselbe Datei wie beim letzten Lesen, gemessen an ihrer
+            // Prüfsumme: Der abgelegte Inhalt gilt weiter, und ein Grund
+            // eines früheren, gescheiterten Abrufs fällt weg.
+            if ($pruefsumme !== '' && $hash === $dokument->getQuelleHash() && ($dokument->getMarkdown() ?? '') !== '') {
+                $dokument->setFehler('');
                 return false;
             }
             $groesseMb = filesize($pfad) / 1024 / 1024;
@@ -337,12 +361,59 @@ class GeschaeftDokumentService
             // Die Spalte fasst 500 Zeichen; eine längere Meldung würde den
             // ganzen Lauf mit «Data too long» beenden.
             $dokument->setFehler(mb_substr($e->getMessage(), 0, self::FEHLER_MAX_ZEICHEN));
+            // Ohne Original hält das Dokument den nächsten stündlichen Lauf nicht
+            // auf; `parlwin:dokumente-lesen --auch-gescheiterte` holt es wieder.
+            if ($this->originale !== null && !$dokument->hatOriginal()) {
+                $dokument->setOriginalHash(GeschaeftDokument::ORIGINAL_FEHLT);
+            }
             return false;
         } finally {
             $this->tempManager->clean();
             // Der Leser lässt grosse Zwischenstrukturen zurück; ohne diesen
             // Schritt wächst der Verbrauch eines Laufs über die Dokumente hinweg.
             gc_collect_cycles();
+        }
+    }
+
+    /**
+     * Der Text eines PDF für die Suche, gelesen im eigenen Prozess wie jedes
+     * amtliche Dokument.
+     */
+    public function textAusPdf(string $pfad): string
+    {
+        return $this->parser->volltext($this->abschnitteAusEigenemProzess($pfad));
+    }
+
+    /** Wie gross eine Datei höchstens sein darf, damit sie gelesen wird, in MB. */
+    public function grenzeMb(): int
+    {
+        return $this->maxMb();
+    }
+
+    /**
+     * Legt das geladene PDF als Original ab, wenn es noch nicht oder in einer
+     * anderen Fassung vorliegt.
+     */
+    private function legeOriginalAb(GeschaeftDokument $dokument, string $pfad, string $pruefsumme): void
+    {
+        if ($this->originale === null) {
+            return;
+        }
+        $externId = (string) $dokument->getExternId();
+        try {
+            if ($dokument->getOriginalHash() === $pruefsumme && $this->originale->datei($externId) !== null) {
+                return;
+            }
+            $this->originale->speichere($externId, $pfad);
+            $dokument->setOriginalHash($pruefsumme);
+        } catch (\Throwable $e) {
+            // Ohne abgelegtes Original wird das Dokument trotzdem gelesen,
+            // damit die Suche seinen Text findet.
+            $this->logger->warning(
+                'Parlament Winterthur: Original eines Dokuments nicht abgelegt: ' . $e->getMessage(),
+                ['externId' => $externId, 'exception' => $e],
+            );
+            $dokument->setOriginalHash(GeschaeftDokument::ORIGINAL_FEHLT);
         }
     }
 

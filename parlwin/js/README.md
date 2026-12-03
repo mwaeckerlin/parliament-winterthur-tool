@@ -1,11 +1,19 @@
-# Erzeugte Dateien, nicht bearbeiten
+# Erzeugte JavaScript-Dateien
 
-Dieses Verzeichnis enthält, was der Build erzeugt. Jede `*.js`- und `*.js.map`-Datei hier entsteht automatisch, ebenso das Verzeichnis `chunks/`; alle stehen in `parlwin/.gitignore`.
+Die JavaScript-Dateien in diesem Verzeichnis entstehen aus den [Quellen unter `parlwin/src/js/`](https://github.com/mwaeckerlin/parliament-winterthur-tool/tree/master/parlwin/src/js). Die Dateien `*.js` und `*.js.map` sowie das Verzeichnis `chunks/` sind in `parlwin/.gitignore` ausgeschlossen.
 
-- Quellen: [`parlwin/src/js/`](../src/js/) (Einstieg `main.js`)
-- Bauen: `npm run build:app`
-- Aufräumen: `npm run clean`
+## Quellen bearbeiten
 
-Bearbeitet wird die Quelle unter `parlwin/src/js/`, nie eine Datei in diesem Verzeichnis. Was hier von Hand geändert wird, überschreibt der nächste Build.
+Änderungen gehören in `parlwin/src/js/`. Der Einstieg der Anwendung ist `main.js`; weitere Einstiege sind `admin.js`, `calendar-prefill.js` und `druck.js`. `parlwin/webpack.js` legt fest, welche Dateien daraus entstehen.
 
-Vor jedem Build leert webpack dieses Verzeichnis. Stehen bleiben nur diese Datei und `.gitkeep`: `output.clean.keep` in `parlwin/webpack.js` nennt beide.
+Der nächste Bau überschreibt Änderungen an den erzeugten Dateien. webpack leert dieses Verzeichnis vor jedem Bau. Die Einstellung `output.clean.keep` erhält diese README und `.gitkeep`.
+
+## Bauen
+
+Die Befehle werden im Wurzelverzeichnis des Projekts ausgeführt:
+
+```bash
+npm run build:app
+```
+
+`npm run clean` entfernt die erzeugten Dateien.

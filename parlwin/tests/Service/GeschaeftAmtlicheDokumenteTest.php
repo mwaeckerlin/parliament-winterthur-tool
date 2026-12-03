@@ -23,8 +23,7 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * Die amtlichen Dokumente stehen an jedem Geschäft (F121): In der Übersicht mit
- * Titel, Kategorie und Datum, damit die Liste leicht bleibt; im geöffneten
- * Geschäft zusätzlich mit dem gelesenen Inhalt.
+ * Titel, Kategorie und Datum. Der Inhalt kommt über den einzelnen Abruf.
  */
 class GeschaeftAmtlicheDokumenteTest extends TestCase
 {
@@ -53,9 +52,9 @@ class GeschaeftAmtlicheDokumenteTest extends TestCase
         return $geschaeft;
     }
 
-    private function dienst(): FraktionsarbeitService
+    private function dienst(?GeschaeftMapper $geschaeftMapper = null): FraktionsarbeitService
     {
-        $geschaeftMapper = $this->createStub(GeschaeftMapper::class);
+        $geschaeftMapper ??= $this->createStub(GeschaeftMapper::class);
         $geschaeftMapper->method('find')->willReturn($this->geschaeft());
 
         $aktionMapper = $this->createStub(GeschaeftAktionMapper::class);
@@ -67,8 +66,8 @@ class GeschaeftAmtlicheDokumenteTest extends TestCase
         $zustaendigkeitMapper->method('findAktiveByGeschaeft')->willReturn([]);
         $zustaendigkeitMapper->method('findHauptByGeschaeft')->willReturn(null);
 
-        $dokumente = $this->createStub(GeschaeftDokumentService::class);
-        $dokumente->method('zuGeschaeft')->willReturn([$this->dokument()]);
+        $dokumente = $this->createMock(GeschaeftDokumentService::class);
+        $dokumente->expects(self::never())->method('zuGeschaeft');
         $dokumente->method('zuGeschaeften')->willReturn([42 => [$this->dokument()]]);
         $dokumente->method('koepfeZuGeschaeften')->willReturn([42 => [['dokument' => $this->dokument(), 'hatInhalt' => true]]]);
 
@@ -103,13 +102,27 @@ class GeschaeftAmtlicheDokumenteTest extends TestCase
         );
     }
 
-    public function testDasGeoeffneteGeschaeftTraegtDenInhalt(): void
+    public function testDasGeoeffneteGeschaeftTraegtDokumenteOhneInhalt(): void
     {
         $daten = $this->dienst()->angereichertesGeschaeft(42);
         $dokumente = $daten['amtlicheDokumente'] ?? [];
         self::assertCount(1, $dokumente);
-        self::assertStringContainsString('# Schriftliche Anfrage', $dokumente[0]['markdown']);
-        self::assertSame('Schriftliche Anfrage', $dokumente[0]['abschnitte'][0]['text']);
+        self::assertSame('2026.15V', $dokumente[0]['titel']);
+        self::assertTrue($dokumente[0]['hatInhalt']);
+        self::assertArrayNotHasKey('markdown', $dokumente[0]);
+        self::assertArrayNotHasKey('abschnitte', $dokumente[0]);
+    }
+
+    public function testGeschaefteEinerSitzungWerdenZusammenMitGeloeschtenGelesen(): void
+    {
+        $geschaeft = $this->geschaeft();
+        $geschaeft->setGeloescht(true);
+        $mapper = $this->createMock(GeschaeftMapper::class);
+        $mapper->expects(self::once())->method('findByIds')->with([42], true)->willReturn([$geschaeft]);
+        $daten = $this->dienst($mapper)->angereicherteGeschaefteNachIds([42], true);
+        self::assertCount(1, $daten);
+        self::assertTrue($daten[0]['geloescht']);
+        self::assertArrayNotHasKey('markdown', $daten[0]['amtlicheDokumente'][0]);
     }
 
     private function dokumentDienst(\OCA\ParliamentWinterthur\Db\GeschaeftDokumentMapper $mapper): GeschaeftDokumentService

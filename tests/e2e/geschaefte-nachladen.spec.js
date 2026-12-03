@@ -1,4 +1,4 @@
-import { test, expect, sperreVorAllem } from './fixtures.js'
+import { test, expect, request, sperreVorAllem } from './fixtures.js'
 import { login } from './anmeldung.js'
 
 // Die Sperre aus sperre.js steht vor jedem anderen `beforeAll` dieser Datei,
@@ -70,6 +70,55 @@ async function apiJson(page, pfad) {
   return res.json()
 }
 
+async function ganzerGeschaeftsbestand(page) {
+  const alle = []
+  for (let offset = 0; ; offset += 500) {
+    const teil = await apiJson(page, `/geschaefte?show_erledigt=1&limit=500&offset=${offset}`)
+    alle.push(...teil)
+    if (teil.length < 500) return alle
+  }
+}
+
+/** Vergleicht alle Datensätze über die tatsächlich bediente Suche in Teilmengen bis 500. */
+async function sichtbarenBestandVergleichen(page, alle) {
+  const kennung = g => String(g.nummer || g.titel)
+  const offen = [...new Set(alle.map(g => kennung(g).slice(0, 4)))]
+  const gesucht = new Set()
+  const gesehen = new Set()
+  const norm = text => String(text || '').replace(/\s+/g, ' ').trim()
+  for (const begriff of offen) {
+    if (gesucht.has(begriff)) continue
+    gesucht.add(begriff)
+    const ids = new Set(begriff.length < 3 ? [] : (await apiJson(page, `/geschaefte/dokumentsuche?begriff=${encodeURIComponent(begriff)}`)).map(Number))
+    const treffer = alle.filter(g => [g.nummer, g.titel, ...(g.amtlicheDokumente || []).map(d => d.titel)]
+      .some(text => String(text || '').toLowerCase().includes(begriff.toLowerCase())) || ids.has(g.id))
+    if (treffer.length > 500) {
+      const laenger = [...new Set(alle.filter(g => kennung(g).startsWith(begriff) && kennung(g).length > begriff.length)
+        .map(g => kennung(g).slice(0, begriff.length + 1)))]
+      expect(laenger.length, `Die echte Teilmenge «${begriff}» lässt sich nicht unter 500 Treffer aufteilen`).toBeGreaterThan(0)
+      offen.push(...laenger)
+      continue
+    }
+    const antwort = begriff.length < 3 ? Promise.resolve(null) : page.waitForResponse(r => {
+      const url = new URL(r.url())
+      return url.pathname.endsWith('/geschaefte/dokumentsuche') && url.searchParams.get('begriff') === begriff
+    })
+    await page.fill('#pw-search-slot input', begriff)
+    const geantwortet = await antwort
+    if (geantwortet) expect(geantwortet.ok()).toBeTruthy()
+    const erwartet = treffer.map(g => JSON.stringify([norm(g.nummer), norm(g.titel)])).sort()
+    await expect.poll(() => page.locator('.pw-tabelle-geschaefte tbody tr[role="button"]').evaluateAll(zeilen => zeilen.map(zeile => {
+      const norm = text => String(text || '').replace(/\s+/g, ' ').trim()
+      const zelle = zeile.querySelector('.pw-col-titel')
+      const titel = [...zelle.childNodes].filter(knoten => knoten.nodeType === Node.TEXT_NODE).map(knoten => knoten.textContent).join('')
+      return JSON.stringify([norm(zeile.querySelector('.pw-col-nr strong').textContent), norm(titel)])
+    }).sort()), { message: `Die sichtbare Teilmenge «${begriff}» entspricht nicht dem vollständigen API-Bestand`, timeout: 60_000 }).toEqual(erwartet)
+    treffer.forEach(g => gesehen.add(g.id))
+  }
+  expect([...gesehen].sort((a, b) => a - b), 'Die sichtbaren Teilmengen lassen Geschäfte des aktuellen API-Bestands aus')
+    .toEqual(alle.map(g => g.id).sort((a, b) => a - b))
+}
+
 async function oeffneApp(page) {
   await page.goto(APP_URL)
   await page.waitForLoadState('networkidle')
@@ -126,6 +175,126 @@ test.describe('Geteilte Liste der Geschäfte: Nachladen ohne Neuladen (F150)', (
 
   test.beforeAll(() => {
     expect(USER.pass, `Passwort für ${USER.name} fehlt`).not.toBe('')
+  })
+
+  test('Verschobene Listenseiten zeigen jedes Geschäft genau einmal und den vollständigen aktuellen Bestand', async ({ page, browser }) => {
+    test.setTimeout(600_000)
+    const schreiber = await (await browser.newContext()).newPage()
+    let neuesId = 0
+    let freigeben = () => {}
+    let angehalten = false
+    const warten = new Promise(resolve => { freigeben = resolve })
+    const ereignisse = new Set()
+    let verbunden = false
+    page.on('websocket', socket => socket.on('framereceived', frame => {
+      try {
+        const event = JSON.parse(String(frame.payload))
+        if (event.type === 'realtime.connected') verbunden = true
+        if (event.type === 'geschaefte.updated') ereignisse.add(Number(event.payload?.id || 0))
+      } catch {}
+    }))
+    const seiten = []
+    try {
+      await login(schreiber, USER)
+      await oeffneApp(schreiber)
+      const vorher = await ganzerGeschaeftsbestand(schreiber)
+      expect(vorher.length, 'Der eigene Abgleich muss für den realen Seitenwechsel mehr als 1000 Geschäfte importieren').toBeGreaterThan(1000)
+      await login(page, USER)
+      await page.route('**/apps/parlwin/geschaefte?*', async route => {
+        const params = new URL(route.request().url()).searchParams
+        if (route.request().method() !== 'GET' || params.has('ids') || !params.has('offset')) return route.continue()
+        const antwort = await route.fetch()
+        expect(antwort.ok()).toBeTruthy()
+        const daten = await antwort.json()
+        seiten.push({ offset: Number(params.get('offset')), daten })
+        if (Number(params.get('offset')) === 0 && !angehalten) {
+          angehalten = true
+          await warten
+        }
+        await route.fulfill({ response: antwort })
+      })
+      await page.goto(APP_URL, { waitUntil: 'domcontentloaded' })
+      await expect.poll(() => angehalten, { timeout: 30_000 }).toBe(true)
+      await expect.poll(() => verbunden, { timeout: 30_000 }).toBe(true)
+      const erste = seiten.find(s => s.offset === 0).daten
+      expect(erste).toHaveLength(1000)
+      const rand = erste[erste.length - 1]
+      const letzter = vorher[vorher.length - 1]
+      const titel = eindeutig('Zwischen-Listenseiten')
+      neuesId = await geschaeftAnlegen(schreiber, titel)
+      const datum = await api(schreiber, 'put', `/geschaefte/${neuesId}/stammdaten`, { datum: '9999-12-31' })
+      expect(datum.ok(), await datum.text()).toBeTruthy()
+      await expect.poll(() => ereignisse.has(neuesId), { timeout: 30_000 }).toBe(true)
+      freigeben()
+      await expect.poll(() => seiten.some(s => s.offset === 1000), { timeout: 30_000 }).toBe(true)
+      expect(seiten.find(s => s.offset === 1000).daten.map(g => g.id), 'Die echte zweite Seite überlappt nicht mit der gehaltenen ersten').toContain(rand.id)
+      await page.locator('#pw-filter-slot .checkbox-radio-switch', { hasText: 'Erledigte anzeigen' })
+        .locator('.checkbox-radio-switch__content').first().click()
+      await expect(page.getByRole('checkbox', { name: 'Erledigte anzeigen', exact: true })).toBeChecked()
+      const aktuell = await ganzerGeschaeftsbestand(schreiber)
+      for (const ziel of [rand, letzter, aktuell.find(g => g.id === neuesId)]) {
+        expect(ziel).toBeTruthy()
+        await page.fill('#pw-search-slot input', ziel.titel)
+        let zeile = page.locator('.pw-tabelle-geschaefte tbody')
+          .getByRole('button', { name: `Geschäft ${ziel.nummer || ''} öffnen`, exact: true })
+          .filter({ hasText: ziel.titel })
+        if (ziel.url) zeile = zeile.filter({ has: page.locator(`a[href=${JSON.stringify(ziel.url)}]`) })
+        await expect(zeile, `Geschäft ${ziel.id} fehlt oder erscheint mehrfach`).toHaveCount(1, { timeout: 60_000 })
+      }
+      await sichtbarenBestandVergleichen(page, aktuell)
+    } finally {
+      freigeben()
+      await page.unroute('**/apps/parlwin/geschaefte?*')
+      if (neuesId) {
+        const entfernt = await api(schreiber, 'delete', `/geschaefte/${neuesId}`)
+        expect(entfernt.ok(), await entfernt.text()).toBeTruthy()
+      }
+      await schreiber.context().close()
+    }
+  })
+
+  test('Nach endgültigem Erstladefehler übernimmt die Geschäftsliste ein in anderem Fenster angelegtes Geschäft', async ({ page, browser }) => {
+    const schreiber = await (await browser.newContext()).newPage()
+    const anonym = await request.newContext()
+    let neuesId = 0
+    let abgewiesen = false
+    try {
+      await login(schreiber, USER)
+      await oeffneApp(schreiber)
+      await login(page, USER)
+      await page.route('**/apps/parlwin/geschaefte?*', async route => {
+        const params = new URL(route.request().url()).searchParams
+        if (route.request().method() === 'GET' && params.has('offset') && !abgewiesen) {
+          abgewiesen = true
+          const antwort = await anonym.get(route.request().url(), {
+            headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, maxRedirects: 0,
+          })
+          expect(antwort.status(), 'Die echte API weist die Anfrage ohne Anmeldung ab').toBe(401)
+          const headers = { ...antwort.headers() }
+          delete headers['set-cookie']
+          await route.fulfill({ response: antwort, headers })
+        } else {
+          await route.continue()
+        }
+      })
+      await page.goto(APP_URL, { waitUntil: 'domcontentloaded' })
+      await expect(page.getByText('Die Geschäfte liessen sich nicht laden.', { exact: true })).toBeVisible()
+      await expect(page.getByLabel('WebSocket verbunden')).toBeAttached({ timeout: 30_000 })
+      const titel = eindeutig('Nach-Erstladefehler')
+      neuesId = await geschaeftAnlegen(schreiber, titel)
+      await page.fill('#pw-search-slot input', titel)
+      await expect(page.locator('.pw-tabelle-geschaefte tbody tr[role="button"]', { hasText: titel })).toHaveCount(1, { timeout: 60_000 })
+      await expect(page.getByText('Die Geschäfte liessen sich nicht laden.', { exact: true })).toHaveCount(0)
+      expect((await apiJson(schreiber, `/geschaefte/${neuesId}`)).titel).toBe(titel)
+    } finally {
+      await page.unroute('**/apps/parlwin/geschaefte?*')
+      await anonym.dispose()
+      if (neuesId) {
+        const entfernt = await api(schreiber, 'delete', `/geschaefte/${neuesId}`)
+        expect(entfernt.ok(), await entfernt.text()).toBeTruthy()
+      }
+      await schreiber.context().close()
+    }
   })
 
   test('Die Verknüpfung mit einem Vorstoss zeigt seine Priorität in «Geschäfte» eines anderen Fensters', async ({ browser }) => {
@@ -314,7 +483,7 @@ test.describe('Geteilte Liste der Geschäfte: Nachladen ohne Neuladen (F150)', (
     expect(treffer, 'keine Parlamentssitzung mit einem Geschäft ohne hohe Priorität').not.toBeNull()
     try {
       await oeffneAnsicht(page, 'Sitzungen')
-      const nurKuenftige = page.locator('#pw-filter-slot .checkbox-radio-switch')
+      const nurKuenftige = page.locator('#pw-filter-slot .checkbox-radio-switch').filter({ hasText: 'Nur zukünftige Sitzungen' })
       await nurKuenftige.waitFor({ state: 'visible', timeout: 30_000 })
       if (((await nurKuenftige.getAttribute('class')) || '').includes('checkbox-radio-switch--checked')) {
         await nurKuenftige.locator('.checkbox-radio-switch__text').click({ force: true })

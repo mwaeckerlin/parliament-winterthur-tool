@@ -172,11 +172,28 @@ _mib() {
 }
 
 php_grenze="$(_vorgabe "$(_eigenschaft "${PHP_DIENST}" environment.PARLWIN_PHP_MEMORY_LIMIT)")"
-if php_mib="$(_mib "${php_grenze}")" && container_mib="$(_mib "${vorgabe}")" \
+anfrage_grenze="$(_vorgabe "$(_eigenschaft "${PHP_DIENST}" environment.MEMORY_LIMIT)")"
+if php_mib="$(_mib "${php_grenze}")" && anfrage_mib="$(_mib "${anfrage_grenze}")" && container_mib="$(_mib "${vorgabe}")" \
+        && (( container_mib - anfrage_mib >= RESERVE_MIB )) \
         && (( container_mib - php_mib >= RESERVE_MIB )); then
     _pass "${PHP_DIENST}_mem_limit_ueber_php"
 else
-    _fail "${PHP_DIENST}_mem_limit_ueber_php" "mem_limit «${vorgabe:-nicht gesetzt}» liegt nicht ${RESERVE_MIB}MiB über PARLWIN_PHP_MEMORY_LIMIT «${php_grenze:-nicht gesetzt}»"
+    _fail "${PHP_DIENST}_mem_limit_ueber_php" "mem_limit «${vorgabe:-nicht gesetzt}» braucht ${RESERVE_MIB}MiB Abstand zu CLI «${php_grenze:-nicht gesetzt}» und Anfrage «${anfrage_grenze:-nicht gesetzt}»"
+fi
+
+for dienst in nextcloud-db collabora; do
+    grenze="$(_vorgabe "$(_eigenschaft "${dienst}" mem_limit)")"
+    if mib="$(_mib "${grenze}")" && (( mib > 0 )); then
+        _pass "${dienst}_mem_limit"
+    else
+        _fail "${dienst}_mem_limit" "mem_limit braucht eine positive Speichergrenze"
+    fi
+done
+oom="$(_vorgabe "$(_eigenschaft nextcloud-db oom_score_adj)")"
+if [[ "${oom}" =~ ^-[0-9]+$ ]] && (( oom >= -1000 && oom < 0 )); then
+    _pass "nextcloud-db_oom_score_adj"
+else
+    _fail "nextcloud-db_oom_score_adj" "oom_score_adj braucht als Standard einen negativen Wert von -1000 bis -1"
 fi
 
 echo "==> Zahl der PHP-Prozesse und Zeitgrenze über die Variablen des Images"

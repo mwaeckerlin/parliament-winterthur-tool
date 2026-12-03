@@ -5,16 +5,21 @@ declare(strict_types=1);
 namespace OCA\ParliamentWinterthur\Controller;
 
 use OCA\ParliamentWinterthur\AppInfo\Application;
+use OCA\ParliamentWinterthur\Service\DateiTextService;
 use OCA\ParliamentWinterthur\Service\FraktionsarbeitService;
 use OCA\ParliamentWinterthur\Service\GeschaeftDokumentService;
 use OCA\ParliamentWinterthur\Service\GeschaeftService;
 use OCA\ParliamentWinterthur\Service\RealtimePublisherService;
+use OCA\ParliamentWinterthur\Service\SitzungSucheService;
 use OCP\AppFramework\Controller;
 use OCA\ParliamentWinterthur\Db\Geschaeft;
 use OCA\ParliamentWinterthur\Db\GeschaeftMapper;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\Attribute\NoCSRFRequired;
+use OCP\AppFramework\Http\ContentSecurityPolicy;
 use OCP\AppFramework\Http\DataResponse;
+use OCP\AppFramework\Http\FileDisplayResponse;
+use OCP\AppFramework\Http\Response;
 use OCP\AppFramework\Http\TemplateResponse;
 use OCP\AppFramework\Http;
 use OCP\Files\IRootFolder;
@@ -42,6 +47,7 @@ class GeschaeftController extends Controller
         private readonly LoggerInterface $logger,
         private readonly GeschaeftMapper $geschaeftMapper,
         private readonly GeschaeftDokumentService $dokumentService,
+        private readonly ?DateiTextService $dateien = null,
     ) {
         parent::__construct(Application::APP_ID, $request);
     }
@@ -494,10 +500,26 @@ class GeschaeftController extends Controller
     public function dokumentsuche(): DataResponse
     {
         $begriff = trim((string) $this->request->getParam('begriff', ''));
-        if ($begriff === '') {
+        $laenge = mb_strlen($begriff);
+        if ($laenge < SitzungSucheService::BEGRIFF_MINDESTENS || $laenge > SitzungSucheService::BEGRIFF_HOECHSTENS) {
             return new DataResponse([]);
         }
-        return new DataResponse($this->dokumentService->geschaeftIdsMitText($begriff));
+        // Dazu die Geschäfte, deren Dateien in «Fraktion/20_Geschäfte/<Jahr>»
+        // den Begriff im Namen oder im Text tragen; sie beginnen mit der Nummer.
+        $nummern = [];
+        $benutzer = $this->userSession->getUser();
+        $benutzerOrdner = $benutzer === null ? null : $this->rootFolder->getUserFolder($benutzer->getUID());
+        $pfade = $this->dateien?->nurLesbare($this->dateien->pfadeMitBegriff($begriff, '20_Geschäfte'), $benutzerOrdner) ?? [];
+        foreach ($pfade as $pfad) {
+            if (preg_match('#/(\d{4}\.\d+)-[^/]*$#', $pfad, $treffer) === 1) {
+                $nummern[] = $treffer[1];
+            }
+        }
+        $ids = [
+            ...$this->dokumentService->geschaeftIdsMitText($begriff),
+            ...($nummern === [] ? [] : $this->geschaeftMapper->findIdsByNummern($nummern)),
+        ];
+        return new DataResponse(array_values(array_unique($ids)));
     }
 
     /**
@@ -530,6 +552,35 @@ class GeschaeftController extends Controller
     }
 
     /**
+     * Das gespeicherte Original-PDF eines amtlichen Dokuments, zum Anzeigen im
+     * Browser. Die Ansicht bettet es ein, darum gilt hier kein CSRF-Token; die
+     * Anmeldung verlangt Nextcloud trotzdem.
+     */
+    #[NoAdminRequired]
+    #[NoCSRFRequired]
+    public function amtlichesDokumentOriginal(int $id, int $dokumentId): Response
+    {
+        $dokument = $this->dokumentService->einDokument($id, $dokumentId);
+        $datei = $dokument === null ? null : $this->dokumentService->original($dokument);
+        if ($datei === null) {
+            return new DataResponse(['fehler' => 'Das Original dieses Dokuments liegt nicht vor'], Http::STATUS_NOT_FOUND);
+        }
+        $antwort = new FileDisplayResponse($datei, Http::STATUS_OK, ['Content-Type' => 'application/pdf']);
+        $name = trim((string) $dokument->getTitel()) !== '' ? trim((string) $dokument->getTitel()) : (string) $dokument->getExternId();
+        $ascii = trim((string) preg_replace('/[^A-Za-z0-9 ._-]+/', '_', $name), ' _');
+        $antwort->addHeader(
+            'Content-Disposition',
+            sprintf('inline; filename="%s.pdf"; filename*=UTF-8\'\'%s.pdf', $ascii !== '' ? $ascii : 'dokument', rawurlencode($name)),
+        );
+        // Der Betrachter des Browsers zeigt das PDF in einem eingebetteten
+        // Objekt; die Standardrichtlinie von Nextcloud verbietet jedes.
+        $richtlinie = new ContentSecurityPolicy();
+        $richtlinie->addAllowedObjectDomain("'self'");
+        $antwort->setContentSecurityPolicy($richtlinie);
+        return $antwort;
+    }
+
+    /**
      * Listet die Dokumente zu einem Geschäft.
      * Pfad: Fraktion/20_Geschäfte/{YYYY}/{YYYY.XXXX}-* relativ zum Userverzeichnis.
      *
@@ -539,11 +590,11 @@ class GeschaeftController extends Controller
     public function dokumente(int $id): DataResponse
     {
         try {
-            $geschaeft = $this->fraktionsarbeitService->angereichertesGeschaeft($id);
+            $geschaeft = $this->geschaeftMapper->find($id);
         } catch (\OCP\AppFramework\Db\DoesNotExistException) {
             return new DataResponse(['fehler' => 'Geschäft nicht gefunden'], Http::STATUS_NOT_FOUND);
         }
-        $nummer = (string) ($geschaeft['nummer'] ?? '');
+        $nummer = (string) $geschaeft->getNummer();
         if (!preg_match('/^(\d{4})\.(\d+)$/', $nummer, $m)) {
             return new DataResponse(['fehler' => 'Ungültige Geschäftsnummer'], Http::STATUS_BAD_REQUEST);
         }

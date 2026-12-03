@@ -9,11 +9,9 @@
 
 <script>
 /**
- * Das EINE Datums-Eingabewidget. Kapselt das native `type="date"`-Feld und
- * dessen `@change → update:model-value`-Verhalten (Rohwert ISO `YYYY-MM-DD`).
- * Die Layout-Klasse gibt der Aufrufer per Attribut mit (z.B. `pw-input` im
- * Formular, `pw-form-feld` in der Sitzungsmaske), damit derselbe Widget-Code
- * überall passt, ohne bestehende Layouts zu überschreiben.
+ * Gemeinsames Datumsfeld mit dem nativen type="date". Eine Änderung gibt
+ * den Wert im Format YYYY-MM-DD als update:model-value weiter. Der Aufrufer
+ * übergibt die Layout-Klasse, etwa pw-input oder pw-form-feld.
  */
 export default {
   name: 'PwDatumInput',

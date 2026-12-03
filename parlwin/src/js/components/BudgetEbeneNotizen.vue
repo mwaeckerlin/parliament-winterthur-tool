@@ -3,6 +3,7 @@
     <summary>{{ titel }}<span v-if="anzahl"> ({{ anzahl }})</span></summary>
     <NotizenListe
       v-if="offen"
+      ref="notizenListe"
       :basis-url="basisUrl"
       :notizen="notizen"
       :schluessel="schluessel"
@@ -17,12 +18,7 @@ import axios from '@nextcloud/axios'
 import { generateUrl } from '@nextcloud/router'
 import NotizenListe from './NotizenListe.vue'
 
-/**
- * Notizen am übergeordneten Zusammenhang des Budgets (F124): am ganzen
- * Budgetjahr, an einem Departement und an einem Tab der Ansicht. Die Notizen
- * selbst sind dieselbe geteilte Notizenliste wie überall; diese Komponente
- * besorgt nur die Adresse und lädt die Notizen beim Aufklappen.
- */
+// F124: Jahr, Departement und Tab verwenden dieselbe Notizenliste mit unterschiedlichen Adressen.
 export default {
   name: 'BudgetEbeneNotizen',
   components: { NotizenListe },
@@ -36,9 +32,23 @@ export default {
     aktuelleUid: { type: String, default: '' },
   },
   data() {
-    return { offen: false, notizen: [] }
+    return { offen: false, notizen: [], notizenLadeNummer: 0, notizAbgehaengt: false }
+  },
+  watch: {
+    _zielKennung() {
+      this.notizenLadeNummer++
+      this.notizen = []
+      if (this.offen) this.laden()
+    },
+  },
+  beforeUnmount() {
+    this.notizAbgehaengt = true
+    this.notizenLadeNummer++
   },
   computed: {
+    _zielKennung() {
+      return JSON.stringify([this.basisUrl, this.schluessel])
+    },
     basisUrl() {
       return `budget/${this.jahr}/ebene/${this.ebene}`
     },
@@ -47,19 +57,29 @@ export default {
     },
   },
   methods: {
+    hatUngespeicherteAenderungen() {
+      return !!this.$refs.notizenListe?.hatUngespeicherteAenderungen()
+    },
     aufgeklappt(ereignis) {
       const offen = !!(ereignis && ereignis.target && ereignis.target.open)
+      if (!offen && this.hatUngespeicherteAenderungen() && !this.$refs.notizenListe.darfEditorSchliessen(true)) {
+        ereignis.target.open = true
+        return
+      }
       this.offen = offen
       if (offen) { this.laden() }
     },
     async laden() {
+      const ziel = this._zielKennung
+      const anfrage = ++this.notizenLadeNummer
+      const istAktuell = () => !this.notizAbgehaengt && this._zielKennung === ziel && this.notizenLadeNummer === anfrage
       try {
         const { data } = await axios.get(generateUrl(`/apps/parlwin/${this.basisUrl}/notizen`), {
           params: { schluessel: this.schluessel },
         })
-        this.notizen = Array.isArray(data) ? data : []
+        if (istAktuell()) this.notizen = Array.isArray(data) ? data : []
       } catch (e) {
-        this.notizen = []
+        if (istAktuell()) this.notizen = []
       }
     },
   },

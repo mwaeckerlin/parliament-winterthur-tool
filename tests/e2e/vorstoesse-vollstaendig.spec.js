@@ -295,7 +295,7 @@ test.describe('Vorstösse: Liste, Karten, Suche & Filter', () => {
     await schliesseDialog(page)
 
     await expect(karte(page, titel), 'Minimaler Vorstoss fehlt in der Übersicht').toBeVisible({ timeout: 30_000 })
-    await expect(page.locator('.pw-vorstoesse').getByText('Keine Vorstösse vorhanden')).toHaveCount(0)
+    await expect(page.locator('.pw-vorstoesse').getByText('Keine Vorstösse gefunden')).toHaveCount(0)
   })
 
   test('Suche findet über Titel, Art und Zuständigkeit; ohne Treffer «Keine Vorstösse vorhanden»', async ({ page }) => {
@@ -314,7 +314,7 @@ test.describe('Vorstösse: Liste, Karten, Suche & Filter', () => {
     await expect(karte(page, titel)).toBeVisible({ timeout: 15_000 })
     // Kein Treffer → Leerhinweis.
     await suche.fill(`kein-treffer-${Date.now()}`)
-    await expect(page.locator('.pw-vorstoesse').getByText('Keine Vorstösse vorhanden'))
+    await expect(page.locator('.pw-vorstoesse').getByText('Keine Vorstösse gefunden'))
       .toBeVisible({ timeout: 15_000 })
   })
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OCA\ParliamentWinterthur\Service;
 
+use OCA\ParliamentWinterthur\AppInfo\Application;
 use OCA\ParliamentWinterthur\Db\BudgetAntragMapper;
 use OCA\ParliamentWinterthur\Db\BudgetInvestition;
 use OCA\ParliamentWinterthur\Db\BudgetInvestitionMapper;
@@ -37,6 +38,7 @@ class BudgetImportService {
     private const MINDEST_PRODUKTEGRUPPEN = 20;
 
     public function __construct(
+        private readonly \OCP\IConfig $config,
         private readonly BudgetJahrMapper $jahre,
         private readonly BudgetProduktegruppeMapper $gruppen,
         private readonly BudgetInvestitionMapper $investitionen,
@@ -119,32 +121,59 @@ class BudgetImportService {
      * eingelesener Novemberbrief wird nachgezogen. Vergangene Jahre bleiben dem
      * manuellen Import («+ Neu») vorbehalten. Läuft im geplanten Hintergrundjob.
      *
+     * @param callable(array{jahr:int, importiert:bool, novemberbrief:bool}):(void|callable)|null $nachImport Eine zurückgegebene Funktion läuft nach dem Commit.
      * @return array{jahr:int, importiert:bool, novemberbrief:bool}|null null, wenn keine Quelle vorliegt
      */
-    public function automatischerImport(): ?array {
+    public function automatischerImport(?callable $nachImport = null): ?array {
         $jahre = $this->verfuegbareJahre();
         if ($jahre === []) {
             return null;
         }
         $neuestes = $jahre[0];
-        $importiert = false;
-        if (!$this->jahre->existiert($neuestes)) {
-            $this->importiereJahr($neuestes);
-            $importiert = true;
-        }
-        return ['jahr' => $neuestes, 'importiert' => $importiert, 'novemberbrief' => false];
+        return $this->mitJahressperre($neuestes, function () use ($neuestes, $nachImport): ?array {
+            $importiert = false;
+            if (!$this->jahre->existiert($neuestes)) {
+                $zone = trim($this->config->getAppValue(Application::APP_ID, 'budget_zeitzone', 'Europe/Zurich')) ?: 'Europe/Zurich';
+                $stichtag = new \DateTimeImmutable(($neuestes - 1) . '-12-02 00:00:00', new \DateTimeZone($zone));
+                if ($this->time->getTime() >= $stichtag->getTimestamp()) {
+                    return null;
+                }
+                $this->config->setAppValue(Application::APP_ID, 'budget_novemberbrief_nachlauf_' . $neuestes, 'budget');
+                $this->importiereBudgetbuch($neuestes);
+                $importiert = true;
+            }
+            $callback = $nachImport === null ? null
+                : static fn (int $jahr, bool $mitNovemberbrief) => $nachImport(['jahr' => $jahr, 'importiert' => $importiert, 'novemberbrief' => $mitNovemberbrief]);
+            // Ein bereits eingelesenes Budget braucht für seinen offenen Nachlauf
+            // keine erneut erreichbare Parlamentsquelle.
+            $verfuegbar = !$importiert && $callback !== null && $this->hatOffenenNachlauf($neuestes)
+                ? false : $this->speichereNovemberbriefStand($neuestes);
+            $novemberbrief = $this->zieheNovemberbriefNach($neuestes, $verfuegbar, $callback);
+            $ergebnis = ['jahr' => $neuestes, 'importiert' => $importiert, 'novemberbrief' => $novemberbrief];
+            return $ergebnis;
+        });
     }
 
     /**
      * Importiert (oder re-importiert) ein Budgetjahr. Bestehende Daten des Jahres
      * werden ersetzt; manuelle Anträge bleiben erhalten.
      */
-    public function importiereJahr(int $jahr, bool $mitNovemberbrief = false): void {
-        $struktur = $this->ladeStruktur($jahr);
-        $this->schreibeStruktur($jahr, $struktur);
+    public function importiereJahr(int $jahr, bool $mitNovemberbrief = false, ?callable $vorSchreiben = null): void {
+        $this->mitJahressperre($jahr, fn () => $this->importiereBudgetbuch($jahr, $vorSchreiben));
         if ($mitNovemberbrief) {
             $this->importiereNovemberbrief($jahr);
         }
+    }
+
+    /** Der Aufrufer hält die Jahressperre bis zum Ende des Nachlaufs. */
+    private function importiereBudgetbuch(int $jahr, ?callable $vorSchreiben = null): void {
+        $struktur = $this->ladeStruktur($jahr);
+        $this->jahre->transaktion(function () use ($jahr, $struktur, $vorSchreiben): void {
+            if ($vorSchreiben !== null) {
+                $vorSchreiben();
+            }
+            $this->schreibeStruktur($jahr, $struktur);
+        });
     }
 
     /**
@@ -167,12 +196,6 @@ class BudgetImportService {
      * Liest ein Jahr mit dem heutigen Einleser neu ein, ohne die Einträge der
      * Fraktion anzutasten (F130).
      *
-     * Marc am 24.10.2026: «Stelle sicher, dass bei Verbesserungen im Parser auch
-     * bereits eingelesene Dokumente nach dem Update neu eingelesen werden, und
-     * bestehende Einträge der Fraktion nicht verloren gehen und auch am
-     * richtigen Ort bleiben. Es darf sich an unseren Einträgen nichts ändern,
-     * nichts kaputt gehen kann.»
-     *
      * Was dabei ersetzt wird, sind die Zahlen des Buchs: Produktegruppen,
      * Investitionen, Zielvorgaben, Kostenzeilen. Anträge, Notizen, Dokumente,
      * Entscheide und Pauschalverteilungen bleiben unberührt — sie hängen an der
@@ -192,7 +215,25 @@ class BudgetImportService {
      * zweiter Aufruf würde sie ein zweites Mal aufaddieren.
      */
     public function importiereNovemberbrief(int $jahr): void {
-        if ($this->novemberbriefBereitsEingelesen($jahr)) {
+        $this->mitJahressperre($jahr, fn () => $this->jahre->transaktion(fn () => $this->schreibeNovemberbrief($jahr)));
+    }
+
+    /** Dieselbe Sperre schützt Neu-Einlesen, manuelles und automatisches Nachziehen. */
+    private function mitJahressperre(int $jahr, callable $aktion): mixed {
+        $sperre = new SyncLockService(sys_get_temp_dir() . '/parlwin-budget-' . $jahr . '.lock');
+        if (!$sperre->acquire()) {
+            throw new \RuntimeException('Budget ' . $jahr . ' wird bereits eingelesen. Bitte nach Abschluss erneut versuchen.');
+        }
+        try {
+            return $aktion();
+        } finally {
+            $sperre->release();
+        }
+    }
+
+    private function schreibeNovemberbrief(int $jahr): void {
+        $jahrRow = $this->jahre->findByJahr($jahr);
+        if ((int) $jahrRow->getNovemberbriefImportiert() === 1) {
             return;
         }
         $anpassungen = $this->novemberbriefAnpassungen($jahr);
@@ -225,13 +266,8 @@ class BudgetImportService {
             }
             $this->gruppen->update($g);
         }
-        try {
-            $jahrRow = $this->jahre->findByJahr($jahr);
-            $jahrRow->setNovemberbriefImportiert(1);
-            $this->jahre->update($jahrRow);
-        } catch (DoesNotExistException) {
-            // Jahr fehlt — nichts zu markieren.
-        }
+        $jahrRow->setNovemberbriefImportiert(1);
+        $this->jahre->update($jahrRow);
     }
 
     /**
@@ -746,15 +782,147 @@ class BudgetImportService {
     /**
      * Ob sich für ein Jahr ein Novemberbrief von Hand einlesen lässt (F91): Das
      * Budget des Jahres liegt in der Datenbank, es ist noch nicht als
-     * Novemberbrief-eingelesen markiert, und das Drehbuch der Budgetsitzung führt
-     * in der Spalte «NB» tatsächlich Korrekturen des Stadtrats. Andernfalls false
-     * — der Knopf «Novemberbrief einlesen» erscheint dann nicht.
+     * Novemberbrief-eingelesen markiert, und eine Synchronisation hat die
+     * Korrekturen vor mindestens 48 Stunden erstmals gefunden. Der gespeicherte
+     * Stand genügt; die Ansicht lädt weder Webseite noch PDF.
      */
     public function novemberbriefVerfuegbar(int $jahr): bool {
         if (!$this->jahre->existiert($jahr) || $this->novemberbriefBereitsEingelesen($jahr)) {
             return false;
         }
-        return $this->novemberbriefAnpassungen($jahr) !== null;
+        $stand = json_decode($this->config->getAppValue(Application::APP_ID, 'budget_novemberbrief_' . $jahr, ''), true);
+        return is_array($stand)
+            && ($stand['verfuegbar'] ?? false) === true
+            && isset($stand['gefundenAm'])
+            && $this->time->getTime() - (int) $stand['gefundenAm'] >= 2 * 24 * 60 * 60;
+    }
+
+    public function aktualisiereNovemberbriefStand(int $jahr): bool {
+        return $this->mitJahressperre($jahr, fn (): bool => $this->speichereNovemberbriefStand($jahr));
+    }
+
+    private function speichereNovemberbriefStand(int $jahr): bool {
+        if (!$this->jahre->existiert($jahr) || $this->novemberbriefBereitsEingelesen($jahr)) {
+            return false;
+        }
+        $schluessel = 'budget_novemberbrief_' . $jahr;
+        $vorher = json_decode($this->config->getAppValue(Application::APP_ID, $schluessel, ''), true);
+        $verfuegbar = $this->novemberbriefAnpassungen($jahr) !== null;
+        $jetzt = $this->time->getTime();
+        $stand = [
+            'verfuegbar' => $verfuegbar,
+            'geprueftAm' => $jetzt,
+            'gefundenAm' => $verfuegbar
+                ? (($vorher['verfuegbar'] ?? false) === true ? ($vorher['gefundenAm'] ?? $jetzt) : $jetzt)
+                : null,
+        ];
+        $this->config->setAppValue(Application::APP_ID, $schluessel, json_encode($stand, JSON_THROW_ON_ERROR));
+        return $verfuegbar;
+    }
+
+    /** Der Aufrufer hält die Jahressperre für Entscheidung, Import und Nachlauf. */
+    private function hatOffenenNachlauf(int $jahr): bool {
+        $offen = $this->config->getAppValue(Application::APP_ID, 'budget_novemberbrief_nachlauf_' . $jahr, '0');
+        return $offen === 'budget' || ($offen === '1' && $this->novemberbriefBereitsEingelesen($jahr));
+    }
+
+    /** Der Aufrufer hält die Jahressperre bis nach der Meldung des Commits. */
+    private function zieheNovemberbriefNach(int $jahr, bool $verfuegbar, ?callable $nachImport): bool {
+        $schluessel = 'budget_novemberbrief_nachlauf_' . $jahr;
+        $offen = $this->config->getAppValue(Application::APP_ID, $schluessel, '0');
+        if ($verfuegbar) {
+            if ($offen !== 'budget') {
+                $this->config->setAppValue(Application::APP_ID, $schluessel, '1');
+            }
+            $this->jahre->transaktion(fn () => $this->schreibeNovemberbrief($jahr));
+        }
+        $novemberbrief = ($verfuegbar || in_array($offen, ['1', 'budget'], true)) && $this->novemberbriefBereitsEingelesen($jahr);
+        if (($novemberbrief || $offen === 'budget') && $nachImport !== null) {
+            $vorher = $this->config->getAppValue(Application::APP_ID, $schluessel, '0');
+            $nachCommit = null;
+            try {
+                $this->jahre->transaktion(function () use ($jahr, $novemberbrief, $nachImport, $schluessel, &$nachCommit): void {
+                    $nachCommit = $nachImport($jahr, $novemberbrief);
+                    $this->config->setAppValue(Application::APP_ID, $schluessel, '0');
+                });
+            } catch (\Throwable $e) {
+                // IConfig hält App-Werte auch im Speicher. Der DB-Rollback allein
+                // stellt diesen Cache nach einem fehlgeschlagenen Commit nicht her.
+                try {
+                    $this->config->setAppValue(Application::APP_ID, $schluessel, $vorher);
+                } catch (\Throwable $cacheFehler) {
+                    throw new \RuntimeException('Budget ' . $jahr . ': Nachlauf fehlgeschlagen (' . $e->getMessage()
+                        . '); offener Nachlauf konnte nicht wiederhergestellt werden: ' . $cacheFehler->getMessage(), 0, $e);
+                }
+                throw $e;
+            }
+            if (is_callable($nachCommit)) {
+                $nachCommit();
+            }
+            return $novemberbrief;
+        }
+        return $verfuegbar;
+    }
+
+    /**
+     * Prüft alle gespeicherten Jahre unabhängig vom neuesten Budgetjahr. Ein
+     * Abruffehler lässt die übrigen Jahre weiterlaufen. Eine Ausnahme aus dem
+     * Fortschritt beendet den Lauf unverändert.
+     *
+     * @param callable(array<string, mixed>): void|null $fortschritt
+     * @param callable(int, bool):(void|callable)|null $nachImport Eine zurückgegebene Funktion läuft nach dem Commit.
+     * @return array<int, \Throwable>
+     */
+    public function aktualisiereNovemberbriefStaende(?callable $fortschritt = null, bool $importieren = false, ?callable $nachImport = null): array {
+        $fehler = [];
+        $jahre = $this->jahre->alle();
+        $verarbeitet = 0;
+        foreach ($jahre as $jahr) {
+            $nummer = (int) $jahr->getJahr();
+            $event = ['scope' => 'budget', 'processed' => $verarbeitet, 'total' => count($jahre), 'cursor' => (string) $nummer];
+            if ($fortschritt !== null) {
+                $fortschritt($event);
+            }
+            $abbruch = null;
+            $pruefungGemeldet = false;
+            try {
+                $this->mitJahressperre($nummer, function () use ($nummer, $importieren, $nachImport, $fortschritt, $event, &$abbruch, &$pruefungGemeldet): void {
+                    $meldePruefung = static function () use ($fortschritt, $event, &$abbruch, &$pruefungGemeldet): void {
+                        if ($fortschritt === null) return;
+                        $pruefungGemeldet = true;
+                        try {
+                            $fortschritt($event);
+                        } catch (\Throwable $e) {
+                            $abbruch = $e;
+                            throw $e;
+                        }
+                    };
+                    if ($importieren && $nachImport !== null && $this->hatOffenenNachlauf($nummer)) {
+                        $meldePruefung();
+                        $this->zieheNovemberbriefNach($nummer, false, $nachImport);
+                        return;
+                    }
+                    $verfuegbar = $this->speichereNovemberbriefStand($nummer);
+                    $meldePruefung();
+                    if ($importieren) {
+                        $this->zieheNovemberbriefNach($nummer, $verfuegbar, $nachImport);
+                    }
+                });
+            } catch (\Throwable $e) {
+                if ($e === $abbruch) {
+                    throw $e;
+                }
+                $fehler[$nummer] = $e;
+            }
+            if ($fortschritt !== null && !$pruefungGemeldet) {
+                $fortschritt($event);
+            }
+            $event['processed'] = ++$verarbeitet;
+            if ($fortschritt !== null) {
+                $fortschritt($event);
+            }
+        }
+        return $fehler;
     }
 
     /** Ob die Korrekturen des Novemberbriefs schon in den Zahlen des Jahres stehen. */

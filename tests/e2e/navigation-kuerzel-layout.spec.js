@@ -192,6 +192,18 @@ test.describe('Navigation: aktiver Eintrag und App-Version', () => {
     }
     expect(jsFehler, `JavaScript-Fehler: ${jsFehler.join(' | ')}`).toEqual([])
   })
+
+  test('Bedienungsanleitung: Überschriften tragen Anker und Verweise auf Dateien zeigen ins Repository', async ({ page }) => {
+    await login(page, U1)
+    await openApp(page)
+    await gotoView(page, 'Bedienungsanleitung')
+    const inhalt = page.locator('.pw-anleitung-inhalt')
+    await expect(inhalt.locator('h2[id^="anleitung-"]').first()).toBeVisible()
+    const featuresVerweis = inhalt.locator('a[href$="/blob/master/FEATURES.md"]').first()
+    await expect(featuresVerweis).toHaveAttribute('target', '_blank')
+    await expect(inhalt.locator('a[href="FEATURES.md"]')).toHaveCount(0)
+    expect(jsFehler, `JavaScript-Fehler: ${jsFehler.join(' | ')}`).toEqual([])
+  })
 })
 
 // ---------------------------------------------------------------------------
@@ -372,7 +384,7 @@ test.describe('Suche: Trefferfall, Leerzustände und ✕-Leeren', () => {
     await expect.poll(() => headerCount(page), { timeout: 15_000 }).toBe(basis)
 
     await tippeSuche(page, `zzznix${Date.now()}`)
-    await expect(page.getByText('Keine Vorstösse vorhanden')).toBeVisible()
+    await expect(page.getByText('Keine Vorstösse gefunden')).toBeVisible()
     await expect.poll(() => headerCount(page), { timeout: 15_000 }).toBe(0)
 
     await leereSuche(page)
@@ -453,7 +465,7 @@ test.describe('Suche: Trefferfall, Leerzustände und ✕-Leeren', () => {
     await expect.poll(() => headerCount(page), { timeout: 15_000 }).toBe(basis)
 
     await tippeSuche(page, `zzznix${Date.now()}`)
-    await expect(page.getByText('Keine Sitzungstypen vorhanden', { exact: false })).toBeVisible()
+    await expect(page.getByText('Keine Sitzungstypen gefunden', { exact: false })).toBeVisible()
     await expect.poll(() => headerCount(page), { timeout: 15_000 }).toBe(0)
 
     await leereSuche(page)
@@ -520,6 +532,71 @@ test.describe('Sofort-Speichern-Dialoge und Minimal-Erstellung', () => {
     await page.locator('.pw-modal-overlay').first().click({ position: { x: 5, y: 5 } })
     await expect(page.locator('.pw-modal', { hasText: 'Sitzungstyp bearbeiten' })).toHaveCount(0)
     expect(jsFehler, `JavaScript-Fehler: ${jsFehler.join(' | ')}`).toEqual([])
+  })
+
+  test('Neuer Sitzungstyp: Der erfasste Zweck bleibt nach dem Speichern und Neuladen erhalten', async ({ page }) => {
+    await login(page, U1)
+    await openApp(page)
+    await gotoView(page, 'Sitzungstypen')
+    const stamp = Date.now()
+    const name = `E2E-Zweck-Typ-${stamp}`
+    const zweck = `E2E-Zweck ${stamp}`
+
+    await page.getByRole('button', { name: '+ Neuer Typ' }).click()
+    const modal = page.locator('.pw-modal').filter({ has: page.locator('.pw-modal-kopf h3') }).first()
+    await expect(modal.locator('.pw-modal-kopf h3')).toHaveText('Neuer Sitzungstyp', { timeout: 30_000 })
+    await modal.locator('.pw-modal-body input.pw-input').first().fill(name)
+    await modal.locator('textarea.pw-textarea').fill(zweck)
+    const [postRes] = await Promise.all([
+      page.waitForResponse((r) => /\/apps\/parlwin\/sitzungstypen$/.test(r.url()) && r.request().method() === 'POST', { timeout: 20_000 }),
+      modal.locator('.pw-modal-footer').getByRole('button', { name: 'Speichern' }).click(),
+    ])
+    expect(postRes.ok(), 'der Sitzungstyp wurde nicht angelegt').toBeTruthy()
+    expect(postRes.request().postDataJSON().zweck, 'der Request trägt den Zweck nicht').toBe(zweck)
+    await expect(modal.locator('.pw-modal-kopf h3')).toHaveText('Sitzungstyp bearbeiten', { timeout: 30_000 })
+    await expect(modal.locator('textarea.pw-textarea')).toHaveValue(zweck)
+    await modal.locator('.pw-btn-schliessen').click()
+
+    await page.reload()
+    await page.waitForSelector('.pw-view-content', { timeout: 30_000 })
+    await gotoView(page, 'Sitzungstypen')
+    await page.locator('.pw-sitzungstyp-karte', { hasText: name }).first().click()
+    await expect(page.locator('.pw-modal', { hasText: 'Sitzungstyp bearbeiten' }).locator('textarea.pw-textarea')).toHaveValue(zweck)
+    expect(jsFehler, `JavaScript-Fehler: ${jsFehler.join(' | ')}`).toEqual([])
+  })
+
+  test('Verlorene Antwort: Der Server speichert eine Änderung genau einmal, und die Eingabe bleibt stehen (F105)', async ({ page }) => {
+    await login(page, U1)
+    await openApp(page)
+    await gotoView(page, 'Sitzungstypen')
+    const name = `E2E-Verlorene-Antwort-${Date.now()}`
+
+    // Der Server führt die Änderung aus; die Antwort erreicht den Browser nie.
+    let gesendet = 0
+    await page.route(/\/apps\/parlwin\/sitzungstypen$/, async (route) => {
+      if (route.request().method() !== 'POST') return route.continue()
+      gesendet += 1
+      await route.fetch()
+      await route.abort('failed')
+    })
+
+    await page.getByRole('button', { name: '+ Neuer Typ' }).click()
+    const modal = page.locator('.pw-modal').filter({ has: page.locator('.pw-modal-kopf h3') }).first()
+    await expect(modal.locator('.pw-modal-kopf h3')).toHaveText('Neuer Sitzungstyp', { timeout: 30_000 })
+    await modal.locator('.pw-modal-body input.pw-input').first().fill(name)
+    await modal.locator('.pw-modal-footer').getByRole('button', { name: 'Speichern' }).click()
+
+    // Die Maske zeigt den Fehler und behält die Eingabe; der Client sendet nicht noch einmal.
+    await expect(modal.locator('.pw-modal-kopf h3')).toHaveText('Neuer Sitzungstyp')
+    await expect(modal.locator('.pw-modal-body input.pw-input').first()).toHaveValue(name)
+    await expect(page.locator('.toastify, .toast-error, .toast').filter({ hasText: 'Ergebnis' }).first(), 'die Meldung «Ergebnis unbekannt» fehlt').toBeVisible({ timeout: 20_000 })
+    // Länger als der erste Wartezeit-Schritt des früheren Wiederholens (bis 1,2 Sekunden je Versuch, vier Versuche).
+    await page.waitForTimeout(10_000)
+    expect(gesendet, 'der Browser hat die Änderung mehrfach gesendet').toBe(1)
+
+    const typen = await (await page.request.get(`${BASE_URL}/index.php/apps/parlwin/sitzungstypen`, { headers: { 'OCS-APIRequest': 'true' } })).json()
+    expect(typen.filter((t) => t.name === name), 'der Server hat den Sitzungstyp nicht genau einmal gespeichert').toHaveLength(1)
+    expect(jsFehler.filter((m) => !/Network Error|Ergebnis|failed/i.test(m)), `JavaScript-Fehler: ${jsFehler.join(' | ')}`).toEqual([])
   })
 
   test('Geschäft-Detail: keine Abbrechen/Speichern-Knöpfe, ✕ schliesst ohne Zeile neu zu öffnen, Priorität bleibt nach dem Neuladen', async ({ page }) => {

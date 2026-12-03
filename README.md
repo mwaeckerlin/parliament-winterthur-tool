@@ -1,13 +1,146 @@
 # Parlament Winterthur Tool
 
-Nextcloud-Plugin für die Fraktionsarbeit im Winterthurer Parlament. Das Plugin synchronisiert nach Zeitplan, standardmässig um 10:00 und 18:00, die öffentlichen Daten des [Parlaments Winterthur](https://parlament.winterthur.ch/) und die Beschlüsse des Stadtrats und stellt sie als strukturierte Arbeitsoberfläche mit fraktionsinternen Notizen, Zuständigkeiten und Beschlüssen zur Verfügung.
+Geschäfte vorbereiten, Zuständigkeiten verteilen und Fraktionsbeschlüsse festhalten, gemeinsam in Nextcloud.
 
+Das Parlament-Winterthur-Tool verbindet die öffentlichen Geschäfte, Sitzungen, Traktanden und Stadtratsbeschlüsse mit den Notizen, Vorstössen und Budgetanträgen der Fraktion.
 
 ## Zweck
 
-Nextcloud ist eine Sammlung von Werkzeugen für Dateien, Dokumente, Termine und Chats, die auf einem Server der Fraktion läuft. Die Dokumente, Kalender und Chats sieht nur, wer auf diesem Server ein Konto hat. Nextcloud öffnet sich im Webbrowser (Chrome, Firefox, Safari), dazu gibt es Apps für Telefon und Computer.
+Die Fraktion findet die amtlichen Unterlagen und ihren Arbeitsstand in derselben Anwendung. Vor der Sitzung bereiten die Zuständigen ihre Geschäfte vor. Während der Beratung hält der Protokollführer die Beschlüsse fest; Änderungen erscheinen auch bei den anderen angemeldeten Benutzern.
 
-Die Tabelle nennt zu jeder Aufgabe die App in Nextcloud und die Produkte von Google und Microsoft für dieselbe Aufgabe.
+Die App übernimmt öffentliche Daten nach Zeitplan, standardmässig um 10:00 und 18:00. Fraktionsinterne Angaben speichert sie in der eigenen Nextcloud-Installation. Deren App-Freigabe bestimmt den Zugriff: Für einen auf die Fraktion beschränkten Zugang muss der Administrator die App entsprechend freigeben.
+
+## Funktionen
+
+| Bereich | Aufgabe |
+| --- | --- |
+| Geschäfte | Amtliche Unterlagen finden, Zuständige und Prioritäten festlegen, Notizen und Beschlüsse führen. |
+| Sitzungen | Traktanden vorbereiten, Geschäfte und Vorstösse verknüpfen, Dokumente und Aufgaben ablegen. |
+| Kommissionen und Mitglieder | Besetzung, Zuständigkeiten und pendente Geschäfte nachschlagen. |
+| Stadtratsbeschlüsse | Veröffentlichte Beschlüsse mit ihren Dokumenten durchsuchen und intern kommentieren. |
+| Vorstösse | Eigene Entwürfe und fremde Vorstösse bearbeiten, die Haltung der Fraktion festhalten und später das amtliche Geschäft verknüpfen. |
+| Budget | Globalbudgets, Personal, Investitionen und Steuerfuss beraten, Anträge erfassen und ihre Wirkung vergleichen. |
+| Fragestunde | Fragen sammeln, besprechen und einer Fragestunde und einem einreichenden Mitglied zuweisen. |
+| Gemeinsame Arbeit | Änderungen in Echtzeit sehen und frühere Notizfassungen sowie protokollierte Änderungen nachlesen. |
+
+Die Regeln zu Instrumenten und Verfahren stehen im [Parlamentsbetrieb](https://github.com/mwaeckerlin/parliament-winterthur-tool/blob/master/PARLAMENTSBETRIEB.md). Die [Funktionsübersicht](https://github.com/mwaeckerlin/parliament-winterthur-tool/blob/master/FEATURES.md) und die [Testübersicht](https://github.com/mwaeckerlin/parliament-winterthur-tool/blob/master/TESTS.md) ordnen Funktionen und Prüfungen über ihre Nummern einander zu.
+
+## Bedienung
+
+### Einstieg
+
+1. **Vor der Fraktionssitzung:** Der Hauptzuständige liest seine Geschäfte und schreibt eine Empfehlung in die Notiz.
+2. **In der Fraktionssitzung:** Die Fraktion bespricht die Empfehlungen am Bildschirm und hält die Beschlüsse im Geschäft fest.
+3. **Vor der Parlamentssitzung:** Jedes Mitglied ruft seine Geschäfte auf und hat die Argumente zur Hand.
+4. **Nach der Sitzung:** Der neue Stand erscheint mit der nächsten Synchronisation, nach Zeitplan oder von Hand mit «Jetzt synchronisieren» in der Verwaltung.
+
+### Ansichten und Aufgaben
+
+#### Geschäfte
+
+Alle politischen Geschäfte (Anträge, Motionen, Interpellationen …) als Tabelle mit Suche und aktuellem Stand. Die Mehrfachauswahlen filtern nach Status, Typ, Zuständigkeit, Beschluss, Priorität, Einreicher und Partei. «Nur Ersteinreicher» beschränkt die Suche nach Einreichern auf den Erstunterzeichner. Nach dem Filtern zeigt die Liste höchstens die neuesten 500 Treffer; die Suche berücksichtigt den vollständig geladenen Bestand. Erledigte und abgeschlossene Geschäfte sind ausgeblendet, bis der Schalter «Erledigte anzeigen» sie einblendet. Im Ausdruck bleiben gewählte Prioritäten und zuständige Personen lesbar. Leere Angaben erscheinen als «—». Das Beschlussfeld an der schmalen Geschäftskarte trägt die sichtbare Beschriftung «Beschluss» und speichert wie in der Tabelle.
+
+#### Sitzungen
+
+Kommende Parlaments- und Kommissionssitzungen samt Traktandenliste. Der Filter «Zuständigkeit» zeigt nur die Sitzungen mit Traktanden, deren Geschäft die gewählte Person hauptverantwortlich führt, und darin nur diese Traktanden; der angemeldete Benutzer steht in der Auswahl zuoberst. Zu jedem Traktandum erfasst die Fraktion Bemerkungen und Notizen. Synchronisierte Sitzungen erscheinen im gemeinsamen Fraktionskalender (`Fraktion <Name>`). Bei selbst angelegten Sitzungen hängt der Kalendereintrag von der gespeicherten Konfiguration des Sitzungstyps ab. Neue Typen haben die Kalenderfunktion eingeschaltet; die Bearbeitungsmaske bietet dafür keinen eigenen Schalter. Beim Anlegen erhalten Aussenklick und Escape die Eingaben. Das ✕ schliesst das Formular und bewahrt den Entwurf für den jeweiligen Sitzungstyp, solange die Ansicht geöffnet bleibt; «Abbrechen» verwirft ihn. Beim Erstellen bleiben Sitzungstyp und gewählte Verknüpfung an die abgesendeten Eingaben gebunden, auch wenn während der Antwort ein anderer Entwurf geöffnet wird. Eine verspätete Antwort einer früheren Erstellung verändert weder Eingaben, Fehlermeldung noch Ladeanzeige eines inzwischen geöffneten Entwurfs, auch beim selben Sitzungstyp. Erfolgreich angelegte Sitzungen bleiben in der Liste sichtbar.
+
+#### Mitglieder
+
+Alle Parlamentarier mit Partei, Fraktion und Kommissionszugehörigkeit; sortierbar nach Funktion (Standard), Fraktion, Partei oder Name und filterbar nach Funktion (Fraktionspräsident oder Kommissionspräsident) und nach einzelner Kommission. Der Administrator ordnet die Fraktionsmitglieder einer Nextcloud-Gruppe zu und kann ausgewählte Konten mit Einladung per E-Mail anlegen.
+
+#### Kommissionen
+
+Welche Kommission welches Geschäft behandelt und wer in ihr sitzt. Fehlen pendente Geschäfte, steht der Hinweis anstelle der Geschäftsliste vor den Mitgliedern und nennt die Kommission mit ihren konfigurierten Kürzeln.
+
+#### Fraktionsarbeit
+
+- Jedem Geschäft weist die Fraktion Zuständige aus den eigenen Reihen zu, einen Hauptzuständigen und weitere Mitarbeiter. Die Auswahllisten führen die aktiven Mitglieder zuerst und die inaktiven getrennt darunter.
+- Bei Kommissionsgeschäften weist die Synchronisation die Fraktionsmitglieder der zuständigen Kommission automatisch zu.
+- Zu jedem Geschäft legt die Fraktion Notizen, Argumente und Hintergrunddokumente ab. Notizen zu Geschäften und Sitzungen lassen sich formatieren (Fett, Kursiv, Listen, Überschriften, Zitate, Code, Links); der Editor zeigt das Ergebnis beim Schreiben, gespeichert wird Markdown.
+- Notizen speichern ausschliesslich über «✓». Die Bestätigung behält ihren Text, ihre Notiz-ID und ihr Ziel, auch während eine andere Notiz geöffnet wird. Eine verspätete Antwort lässt den neuen Editor unverändert; ein Speicherfehler erhält die Eingabe für einen weiteren Versuch. Beim Wiederherstellen einer älteren Fassung bleiben Arbeitsstand und gewählte Fassung am ursprünglichen Eintrag. Das Budget fragt vor dem Verwerfen ungespeicherter Notizen beim Tab- oder Jahreswechsel und beim Zuklappen nach.
+- Die Beschlüsse der Fraktion stehen als Einträge in der Aktionszeitleiste des Geschäfts. Ein Filter zeigt die Geschäfte, die noch keinen gültigen Beschluss tragen oder deren Quelle sich nach dem letzten gültigen Beschluss geändert hat. Eine während der Rücknahme gewählte neue Beschlussfassung bleibt im Feld und wird anschliessend gespeichert, auch wenn sie dem zuvor zurückgenommenen Beschluss entspricht.
+- Im Fraktionssitzungsmodus erfasst nur der Protokollführer oder seine aktive Stellvertretung Beschlüsse; Notizen schreiben alle. Die Rollen sind Fraktionspräsident und Protokollführer, je mit zeitlich befristeter Stellvertretung, dazu Kommissionsmitglied.
+
+#### Gemeinsames Aufgaben-Board (Deck)
+
+Die App richtet ein mit der Fraktion geteiltes Kanban-Board «Fraktion» ein, wie den gemeinsamen Ordner und Kalender. Ohne die App Deck bleibt die Funktion aus.
+
+#### Sitzungen verknüpfen und Dokumente ablegen
+
+Sitzungen lassen sich miteinander verknüpfen, etwa eine Kommissionssitzung mit der vorbereitenden Fraktionssitzung. Zu jeder Sitzung lassen sich Dokumente ablegen und einzelne Geschäfte verknüpfen.
+
+#### Automatische Geschäfts-Verknüpfung
+
+Sitzungstypen können «beratene» Kommissionen festlegen; die in diesen Kommissionen hängigen Geschäfte verknüpft die App vor jeder Sitzung dieses Typs automatisch.
+
+#### Aufgaben aus der Sitzung ins Deck-Board
+
+Aus einer Sitzung lassen sich Aufgaben direkt als Karte im Aufgaben-Board «Fraktion» anlegen.
+
+#### Stadtratsbeschlüsse
+
+Die Beschlüsse des Stadtrats in einer eigenen Ansicht, der jüngste zuerst. Jede Karte zeigt Nummer, Titel, die Felder «Beschlossen», «Departement», «Sitzung» und «Veröffentlicht», die amtlichen Dokumente als Verweise und hinter einem Schalter die Notizen der Fraktion, mit derselben Notizliste wie am Geschäft. Ein Pfeil führt auf den Beschluss bei der Stadt. Die Suche greift auf Nummer, Titel, Departement und Sitzung, dazu kommen die Auswahllisten «Departement» und «Jahr»; beide führen nur Werte, die in den Beschlüssen vorkommen. Die Synchronisation holt die Beschlüsse von der Webseite der Stadt, standardmässig die 120 jüngsten. «Dokumente (n):» und «Notizen (n):» verwenden dieselbe Schriftgestaltung wie die anderen Feldbeschriftungen. Beim Druck belegt ein geschlossener Notizenbereich keinen Platz; geöffnete gespeicherte Notizen und ihre Beschriftung mit der Zahl bleiben sichtbar.
+
+#### Vorstösse
+
+Eigene und fremde politische Vorstösse (Motion, Postulat, Interpellation …) erfassen und verwalten: Herkunft (eigene oder fremde), Status, Priorität, Zuständigkeit (Mehrfachauswahl), Notizen und Inhalt im Formatierungs-Editor; bei fremden Vorstössen dazu die eigene Haltung, die Herkunftsfraktion und deren Ansprechpartner. Beim Bearbeiten speichert jede Eingabe sofort. Dokumente lassen sich anlegen, hochladen oder aus «Fraktion/40_Vorstösse» wählen; von dort übernimmt die App sie auch automatisch. Die Liste filtert nach Herkunft und Status. Änderungen an einem Vorstoss stehen mit Autor sowie altem und neuem Wert in der Aktionszeitleiste; die Notizen behalten ihren eigenen Versionsverlauf. Eine verspätete Speicherantwort erhält inzwischen bearbeitete, gelöschte oder neu hinzugekommene Notizen sowie bereits empfangene Änderungen. Bei überlappenden Feldänderungen bleibt der jüngste Stand erhalten, auch nach dem erneuten Öffnen. Ein inzwischen geöffneter neuer Vorstoss bleibt ein ungespeicherter Entwurf, wenn die ältere Antwort eintrifft. Die Verknüpfung mit einem Geschäft schliesst den Vorstoss ab und überträgt seine Priorität. Der Auswahldialog durchsucht die verfügbaren Geschäfte nach Nummer oder Titel. Von den Treffern zeigt er die neuesten 500, die dem Vorstosstitel ähnlichsten zuerst. Der Auswahldialog zeigt Laden und Ladefehler getrennt von einer leeren Liste; nach einem Fehler lässt er sich schliessen und erneut öffnen. Gelöscht wird über die Karte, mit Rückfrage.
+
+#### Budget
+
+Ein eigener Bereich für den städtischen Budgetprozess mit den Tabs Globalbudgets, Personalbestand, Investitionsrechnung, Steuerfuss, Anträge und Grafik, mit Filtern (Jahr, Kommission oder Departement, Kostensteigerung) und einer ständig mitlaufenden Summenzeile. Eigene und fremde Anträge je Produktegruppe; Pauschalanträge verteilen Kürzungen nach dem als beeinflussbar eingeordneten Aufwand, mit wählbaren Einsparungen oder einem absoluten Ergebnisziel; Personal-, Investitions- und Steuerfuss-Anträge; dazu Anträge auf einen einzelnen Verpflichtungskredit, auf sein Bewilligungsorgan und auf ein Departementssekretariat. Die Angaben zur Beeinflussbarkeit beruhen auf der Kostenarteneinteilung und dienen der Orientierung; jede Produktegruppe nennt ihre Seite im Budgetbuch. Viele Anträge lassen sich in einer Tabelle erfassen oder aus einer `.csv`- oder `.xlsx`-Datei übernehmen. Jeder Antrag trägt Dokumente, und Notizen gibt es auf jeder Ebene: zum ganzen Budgetjahr, zu jedem Departement und zu jedem Tab. Die Anträge gehen als PDF je Kommission und als Excel-Tabelle hinaus, die Tabelle wahlweise in den Fraktionsordner oder zum Herunterladen. Während der Sitzung werden die Beschlüsse mitgeführt. Die Budgetdaten stammen aus den städtischen Budgetbüchern.
+
+#### Grafische Übersicht
+
+Der letzte Budget-Tab zeigt die ausgewählten Produktegruppen als geschachtelte Kreise, deren Fläche dem Betrag entspricht: Einnahmen und Ausgaben, darin die Departemente, darin die Produktegruppen, darin die Produkte. Ein Klick öffnet einen Kreis, der Weg im Kopf und Escape führen zurück. Beim Öffnen bewegen sich die Kreise in ihre berechneten Positionen; wer mit dem Zeiger darüberfährt, sieht Name, Betrag und Anteil jedes einzelnen, auch der kleinsten.
+
+#### Fragestunde
+
+Ein eigener Bereich für die Fragen der Fraktion. Gesammelt wird jederzeit, auch ohne angesetzte Fragestunde: Wem etwas auffällt, trägt es ein, und die Fraktion nutzt es später in irgendeiner Fragestunde. Sie bespricht die Fragen in ihrer Sitzung, passt sie an, teilt sie einer Fragestunde zu und bestimmt, wer jede einreicht: meist das Mitglied, das sie eingebracht hat, sonst ein anderes, weil jedes Mitglied nur eine Frage einreicht. Die Seite führt die Frist (der Donnerstag vor der Fragestunde) und die Grenze von 1'000 Zeichen mit und meldet, wenn einem Mitglied mehr als eine Frage zugeteilt ist.
+
+#### Priorität pro Geschäft und Vorstoss
+
+Hoch, mittel oder tief; ohne Wahl zeigt die App «—», und der Eintrag zählt wie mittel. Die Priorität lässt sich in der Übersicht wie in der Detailansicht einstellen. In den Übersichten sind hohe Einträge dezent hervorgehoben und tiefe abgeschwächt, mit eigenem Filter.
+Im Geschäftsdetail bleibt die neuere Prioritäts- und Zuständigkeitswahl erhalten, wenn eine überholte Antwort eintrifft. Eine während der Speicherung erfasste Nachladung übernimmt keinen älteren Stand dieser Felder.
+
+#### Anlegen und Bearbeiten überall gleich
+
+Der Neu-Knopf öffnet dieselbe vollständige Maske wie das Bearbeiten, mit allen Feldern. Beim Anlegen wird nichts vorab gespeichert: Unten stehen «Speichern» und «Abbrechen»; «Speichern» ist gesperrt, solange die Pflichtangabe fehlt, und führt danach direkt in die Bearbeitung. Ein Klick neben die Maske bewirkt dabei nichts, damit keine Eingabe verloren geht, und verworfen wird ausschliesslich über «Abbrechen». Beim Bearbeiten speichert jede Eingabe sofort (keine Knöpfe, «✕» schliesst nur). Notizen, Dokumente und der Verlauf gehören zu einem bestehenden Eintrag und erscheinen deshalb erst nach dem Speichern; ein Hinweis in der Maske sagt das. Stehen Vorlagen zur Auswahl (Sitzungstypen), öffnet der Neu-Knopf ein Aktionsmenü mit je einem Eintrag pro Vorlage, nach dem Nextcloud-Standard aus der App «Dateien».
+
+#### Notizfassungen und Änderungsverlauf
+
+Bearbeitete Notizen behalten frühere Fassungen. Die Aktionszeitleiste eines Geschäfts oder Vorstosses zeigt protokollierte Änderungen mit Autor sowie altem und neuem Wert, darunter geänderte Angaben und Prioritäten.
+
+#### Änderungsverlauf
+
+Ein eigener Bereich zeigt den Versionsverlauf der App als aufklappbare, formatierte Liste.
+
+#### Aktualisierung in Echtzeit
+
+Ändert jemand in der Fraktion etwas, sehen alle anderen es sofort, ohne die Seite neu zu laden.
+
+#### Suche und Filter
+
+Für alle Geschäfte, Sitzungen, Kommissionen, Stadtratsbeschlüsse, Mitglieder und Vorstösse. In «Geschäfte» und «Sitzungen» durchsucht das Suchfeld alles, was die Ansicht zeigt: Nummern, Titel, Typ, Status, die Namen der Zuständigen und der Einreicher, den letzten Beschluss und die Titel der amtlichen Dokumente. Ab drei Zeichen fragt die Ansicht zusätzlich den Server nach dem Text der amtlichen Dokumente; die Sitzungen finden so auch Wörter aus ihren Notizen, aus den Sitzungsnotizen der Geschäfte, aus den Namen der Dokumente im Sitzungsordner und aus den verknüpften Geschäften und Vorstössen.
+
+#### Amtliche Dokumente als Original
+
+Ein Klick auf ein amtliches Dokument zeigt das Original-PDF im Betrachter des Browsers, gespeichert in Nextcloud und für angemeldete Benutzer mit App-Zugriff zugänglich. Daneben stehen «PDF in neuem Fenster öffnen» und der Pfeil zum Original auf der Website. Den Text des PDF liest die App weiterhin für die Suche.
+
+#### Fehlermeldungen
+
+Die globalen Fehlermeldungen nennen oben am Bildschirm den Grund einer gescheiterten Aktion; ist der Eintrag inzwischen verschwunden, sagt sie, dass die Ansicht neu zu laden ist. Bei einem unerwarteten Fehler steht dort eine achtstellige Kennung, unter der die Einzelheiten im Protokoll der Nextcloud-Installation zu finden sind.
+
+Die Anwendung verwendet intern UTC. Zeitangaben in Notizen, Aktionszeitleisten, Geschäftsdetails und unter «Eingetragen» in der Fragestunde erscheinen in der Zeitzone des Browsers mit der Sommer- oder Winterzeit des jeweiligen Zeitpunkts. Ein mitgesendeter Zeitzonenoffset wird bei der Umrechnung berücksichtigt. Reine Datumswerte im Format `YYYY-MM-DD`, etwa Sitzungstage und Fristen, behalten ihren Kalendertag.
+
+### Votum vorbereiten und drucken
+
+Im geöffneten Geschäft erfasst ein zuständiges Mitglied unter «Votum im Rat» den Wortlaut. Die Werkzeugleiste formatiert den Text; Änderungen werden automatisch gespeichert. Andere Mitglieder können ein vorhandenes Votum lesen.
+
+Sobald das Votum Inhalt hat, öffnet «Votum als PDF drucken» die Druckansicht in einem neuen Tab. Im Druckdialog des Browsers lässt sich der Text drucken oder als PDF speichern. «Votum archivieren» übernimmt den gespeicherten Wortlaut in den Verlauf und leert das aktuelle Votum. Das Archivieren bleibt den Zuständigen vorbehalten.
+
+### Nextcloud-Funktionen
+
+Nextcloud ist eine Sammlung von Werkzeugen für Dateien, Dokumente, Termine und Chats, die auf einem Server der Fraktion läuft. Die Freigaben bestimmen, wer auf Dateien, Kalender und Chats zugreifen darf. Öffentliche Links geben Inhalte auch für Empfänger ohne Konto frei. Nextcloud öffnet sich im Webbrowser (Chrome, Firefox, Safari), dazu gibt es Apps für Telefon und Computer.
 
 | Aufgabe                        | Google / Microsoft        | Nextcloud                          |
 |--------------------------------|---------------------------|------------------------------------|
@@ -20,62 +153,6 @@ Die Tabelle nennt zu jeder Aufgabe die App in Nextcloud und die Produkte von Goo
 | Chat                           | Google Chat / Teams       | **Talk**                           |
 | Video-Konferenz                | Meet / Teams              | **Talk**                           |
 | Umfragen und Terminfindung     | Forms                     | **Forms / Polls**                  |
-
-Dazu kommt dieses Plugin, das Parlament-Winterthur-Tool. Es holt die laufenden Geschäfte, Sitzungen, Traktanden, Kommissionen und Fraktionsmitglieder von der Webseite des Parlaments in die Nextcloud der Fraktion, und niemand muss sie dort selbst suchen.
-
-
-## Funktionen
-
-Das Plugin lädt nach Zeitplan, standardmässig zweimal am Tag, alle öffentlichen Daten des Winterthurer Parlaments herunter und zeigt sie an. Dazu erfasst die Fraktion eigene Notizen, Zuständigkeiten und Argumente, die nur innerhalb der Fraktion sichtbar sind.
-
-[FEATURES.md](FEATURES.md) führt jede Funktion mit ihrer Nummer, und [TESTS.md](TESTS.md) nennt zu jeder Nummer ihre Tests.
-
-[PARLAMENTSBETRIEB.md](PARLAMENTSBETRIEB.md) enthält die Regeln des Parlamentsbetriebs zu Vorstössen, Kommissionen, Informationsbeschaffung, Budget, Fragestunde und Sitzung.
-
-### Überblick
-
-- **Geschäfte.** Alle politischen Geschäfte (Anträge, Motionen, Interpellationen …) als Tabelle mit Suche und aktuellem Stand. Filter gibt es nach Status, Typ, Datum, Zuständigkeit, Priorität und letztem gültigem Beschluss; Status, Typ, Zuständige, Beschluss und Priorität sind Mehrfachauswahlen. Erledigte und abgeschlossene Geschäfte sind ausgeblendet, bis der Schalter «Erledigte anzeigen» sie einblendet.
-- **Sitzungen.** Kommende Parlaments- und Kommissionssitzungen samt Traktandenliste. Zu jedem Traktandum erfasst die Fraktion Bemerkungen und Notizen. Jede Sitzung steht als Eintrag im gemeinsamen Kalender der Fraktion (`Fraktion <Name>`), der auch weitere Sitzungstypen aufnimmt.
-- **Mitglieder.** Alle Parlamentarier mit Partei, Fraktion und Kommissionszugehörigkeit; sortierbar nach Funktion (Standard), Fraktion, Partei oder Name und filterbar nach Funktion (Fraktionspräsident oder Kommissionspräsident) und nach einzelner Kommission. Die Fraktionsmitglieder bilden eine Nextcloud-Gruppe und erhalten eine Einladung per E-Mail.
-- **Kommissionen.** Welche Kommission welches Geschäft behandelt und wer in ihr sitzt.
-- **Fraktionsarbeit.**
-  - Jedem Geschäft weist die Fraktion Zuständige aus den eigenen Reihen zu, einen Hauptzuständigen und weitere Mitarbeiter. Die Auswahllisten führen die aktiven Mitglieder zuerst und die inaktiven getrennt darunter.
-  - Bei Kommissionsgeschäften weist die Synchronisation die Fraktionsmitglieder der zuständigen Kommission automatisch zu.
-  - Zu jedem Geschäft legt die Fraktion Notizen, Argumente und Hintergrunddokumente ab. Notizen zu Geschäften und Sitzungen lassen sich formatieren (Fett, Kursiv, Listen, Überschriften, Zitate, Code, Links); der Editor zeigt das Ergebnis beim Schreiben, gespeichert wird Markdown.
-  - Die Beschlüsse der Fraktion stehen als Einträge in der Aktionszeitleiste des Geschäfts. Ein Filter zeigt die Geschäfte, die noch keinen gültigen Beschluss tragen oder deren Quelle sich nach dem letzten gültigen Beschluss geändert hat.
-  - Im Fraktionssitzungsmodus erfasst nur der Protokollführer oder seine aktive Stellvertretung Beschlüsse; Notizen schreiben alle. Die Rollen sind Fraktionspräsident und Protokollführer, je mit zeitlich befristeter Stellvertretung, dazu Kommissionsmitglied.
-- **Gemeinsames Aufgaben-Board (Deck).** Die App richtet ein mit der Fraktion geteiltes Kanban-Board «Fraktion» ein, wie den gemeinsamen Ordner und Kalender. Ohne die App Deck bleibt die Funktion aus.
-- **Sitzungen verknüpfen und Dokumente ablegen.** Sitzungen lassen sich miteinander verknüpfen, etwa eine Kommissionssitzung mit der vorbereitenden Fraktionssitzung. Zu jeder Sitzung lassen sich Dokumente ablegen und einzelne Geschäfte verknüpfen.
-- **Automatische Geschäfts-Verknüpfung.** Sitzungstypen können «beratene» Kommissionen festlegen; die in diesen Kommissionen hängigen Geschäfte verknüpft die App vor jeder Sitzung dieses Typs automatisch.
-- **Aufgaben aus der Sitzung ins Deck-Board.** Aus einer Sitzung lassen sich Aufgaben direkt als Karte im Fraktions-Board «Fraktion» anlegen.
-- **Stadtratsbeschlüsse.** Die Beschlüsse des Stadtrats in einer eigenen Ansicht, der jüngste zuerst. Jede Karte zeigt Nummer, Titel, die Felder «Beschlossen», «Departement», «Sitzung» und «Veröffentlicht», die amtlichen Dokumente als Verweise und hinter einem Schalter die Notizen der Fraktion, mit derselben Notizliste wie am Geschäft. Ein Pfeil führt auf den Beschluss bei der Stadt. Die Suche greift auf Nummer, Titel, Departement und Sitzung, dazu kommen die Auswahllisten «Departement» und «Jahr»; beide führen nur Werte, die in den Beschlüssen vorkommen. Die Synchronisation holt die Beschlüsse von der Webseite der Stadt, standardmässig die 120 jüngsten.
-- **Vorstösse.** Eigene und fremde politische Vorstösse (Motion, Postulat, Interpellation …) erfassen und verwalten: Herkunft (eigene oder fremde), Status, Priorität, Zuständigkeit (Mehrfachauswahl), Notizen und Inhalt im Formatierungs-Editor; bei fremden Vorstössen dazu die eigene Haltung, die Herkunftsfraktion und deren Ansprechpartner. Beim Bearbeiten speichert jede Eingabe sofort. Dokumente lassen sich anlegen, hochladen oder aus «Fraktion/40_Vorstösse» wählen; von dort übernimmt die App sie auch automatisch. Die Liste filtert nach Herkunft und Status. Ein Vorstoss lässt sich durch Verknüpfung mit einem Geschäft abschliessen (Ähnlichkeitssuche über den Titel; die Priorität geht ans Geschäft). Gelöscht wird über die Karte, mit Rückfrage.
-- **Budget.** Ein eigener Bereich für den städtischen Budgetprozess mit den Tabs Globalbudgets, Personalbestand, Investitionsrechnung, Steuerfuss, Anträge und Grafik, mit Filtern (Jahr, Kommission oder Departement, Kostensteigerung) und einer ständig mitlaufenden Summenzeile. Eigene und fremde Anträge je Produktegruppe; globale Kürzungen werden anteilig zum Aufwand verteilt (Defizit standardmässig zur schwarzen Null); Personal-, Investitions- und Steuerfuss-Anträge; dazu Anträge auf einen einzelnen Verpflichtungskredit, auf sein Bewilligungsorgan und auf ein Departementssekretariat. Unter jedem Betrag steht, wie viel davon beeinflussbar ist; jede Produktegruppe nennt ihre Seite im Budgetbuch. Viele Anträge lassen sich in einer Tabelle erfassen oder aus einer `.csv`- oder `.xlsx`-Datei übernehmen. Jeder Antrag trägt Dokumente, und Notizen gibt es auf jeder Ebene: zum ganzen Budgetjahr, zu jedem Departement und zu jedem Tab. Die Anträge gehen als PDF je Kommission und als Excel-Tabelle hinaus, die Tabelle wahlweise in den Fraktionsordner oder zum Herunterladen. Während der Sitzung werden die Beschlüsse mitgeführt. Die Budgetdaten stammen aus den städtischen Budgetbüchern.
-- **Grafische Übersicht.** Der letzte Budget-Tab zeigt das ganze Budget als geschachtelte Kreise, deren Fläche dem Betrag entspricht: Einnahmen und Ausgaben, darin die Departemente, darin die Produktegruppen, darin die Produkte. Ein Klick öffnet einen Kreis, der Weg im Kopf und Escape führen zurück. Beim Öffnen kommen die Kreise von weit her zusammen, schieben einander beiseite und ordnen sich; wer mit dem Zeiger darüberfährt, sieht Name, Betrag und Anteil jedes einzelnen, auch der kleinsten.
-- **Fragestunde.** Ein eigener Bereich für die Fragen der Fraktion. Gesammelt wird jederzeit, auch ohne angesetzte Fragestunde: Wem etwas auffällt, trägt es ein, und die Fraktion nutzt es später in irgendeiner Fragestunde. Sie bespricht die Fragen in ihrer Sitzung, passt sie an, teilt sie einer Fragestunde zu und bestimmt, wer jede einreicht: meist das Mitglied, das sie eingebracht hat, sonst ein anderes, weil jedes Mitglied nur eine Frage einreicht. Die Seite führt die Frist (der Donnerstag vor der Fragestunde) und die Grenze von 1'000 Zeichen mit und meldet, wenn einem Mitglied mehr als eine Frage zugeteilt ist.
-- **Priorität pro Geschäft und Vorstoss.** Hoch, mittel oder tief; ohne Wahl zeigt die App «—», und der Eintrag zählt wie mittel. Die Priorität lässt sich in der Übersicht wie in der Detailansicht einstellen. In den Übersichten sind hohe Einträge dezent hervorgehoben und tiefe abgeschwächt, mit eigenem Filter.
-- **Anlegen und Bearbeiten überall gleich.** Der Neu-Knopf öffnet dieselbe vollständige Maske wie das Bearbeiten, mit allen Feldern. Beim Anlegen wird nichts vorab gespeichert: Unten stehen «Speichern» und «Abbrechen»; «Speichern» ist gesperrt, solange die Pflichtangabe fehlt, und führt danach direkt in die Bearbeitung. Ein Klick neben die Maske bewirkt dabei nichts, damit keine Eingabe verloren geht, und verworfen wird ausschliesslich über «Abbrechen». Beim Bearbeiten speichert jede Eingabe sofort (keine Knöpfe, «✕» schliesst nur). Notizen, Dokumente und der Verlauf gehören zu einem bestehenden Eintrag und erscheinen deshalb erst nach dem Speichern; ein Hinweis in der Maske sagt das. Stehen Vorlagen zur Auswahl (Sitzungstypen), öffnet der Neu-Knopf ein Aktionsmenü mit je einem Eintrag pro Vorlage, nach dem Nextcloud-Standard aus der App «Dateien».
-- **Keine Änderung ohne Spur.** Die App hält jede Änderung fest: Notizen in ihrem Versionsverlauf, alles Übrige als Eintrag in der Aktionszeitleiste, auch geänderte Angaben und Prioritäten mit dem Wert davor und danach.
-- **Änderungsverlauf.** Ein eigener Bereich zeigt den Versionsverlauf der App als aufklappbare, formatierte Liste.
-- **Aktualisierung in Echtzeit.** Ändert jemand in der Fraktion etwas, sehen alle anderen es sofort, ohne die Seite neu zu laden.
-- **Suche und Filter.** Für alle Geschäfte, Sitzungen, Kommissionen, Stadtratsbeschlüsse, Mitglieder und Vorstösse.
-- **Fehlermeldungen.** Schlägt eine Aktion fehl, nennt die Meldung oben am Schirm den Grund im Klartext; ist der Eintrag inzwischen verschwunden, sagt sie, dass die Ansicht neu zu laden ist. Bei einem unerwarteten Fehler steht dort eine achtstellige Kennung, unter der die Einzelheiten im Protokoll der Nextcloud-Installation zu finden sind.
-
-### Geplante Funktionen
-
-- **Abstimmung zu Vorlagen und Vorstössen.** Jedes Fraktionsmitglied kann zu jeder Vorlage (Geschäft) und jedem Vorstoss angeben, ob es **dafür, dagegen oder neutral** ist, und die Haltung begründen. Wo die Fraktion einig ist, entfällt die Besprechung in der Fraktionssitzung, und kurzfristige Entscheide fallen ohne Sitzung.
-
-### Im Alltag
-
-1. **Vor der Fraktionssitzung:** Der Hauptzuständige liest seine Geschäfte und schreibt eine Empfehlung in die Notiz.
-2. **In der Fraktionssitzung:** Die Fraktion bespricht die Empfehlungen am Bildschirm und hält die Beschlüsse im Geschäft fest.
-3. **Vor der Parlamentssitzung:** Jedes Mitglied ruft seine Geschäfte auf und hat die Argumente zur Hand.
-4. **Nach der Sitzung:** Der neue Stand erscheint mit der nächsten Synchronisation, nach Zeitplan oder von Hand mit «Jetzt synchronisieren» in der Verwaltung.
-
-
-## Bedienung
-
-### Nextcloud-Funktionen für die Fraktionsarbeit
 
 Neben diesem Plugin bringt Nextcloud weitere Werkzeuge mit. Die Tabelle nennt die Apps, die für die Fraktionsarbeit nützlich sind. Jede erscheint als Symbol oben in der Menüleiste, sobald sie aktiviert ist.
 
@@ -133,7 +210,7 @@ Fraktion/
 │   └── …
 ├── 40_Vorstösse/
 │   ├── 10_Eigene/          ← Vorstösse werden von hier automatisch übernommen
-│   └── 20_Fremde/
+│   └── 20_Fremde/          ← Fremde Vorstösse werden von hier ebenfalls automatisch übernommen
 ├── 50_Wahlkampf/
 ├── 60_Medien/              ← Pressemitteilungen, Communiqués
 └── 90_Archiv/
@@ -160,17 +237,15 @@ Ein Dokument liegt in Nextcloud, und geteilt wird sein Link. Ein Anhang einer E-
 
 #### Gemeinsamen Kalender teilen
 
-Für die Fraktion eignen sich drei Kalender:
+Die Fraktion kann die folgenden Kalender verwenden:
 
 - **Fraktion `<Name>`** (vom Plugin verwaltet, mit der Fraktion geteilt). Der zentrale Kalender der Fraktion enthält automatisch alle Sitzungen, die das Plugin synchronisiert (Parlament, Kommissionen, weitere Sitzungstypen). Einträge des Plugins überschreibt die nächste Synchronisation, darum werden sie nicht von Hand bearbeitet. Eigene Termine der Fraktion (Fraktionssitzung, Fraktionsausflug, …) dürfen dazukommen.
 - **Kommission X** (geteilt mit den Mitgliedern der Kommission), wenn die Kommissionsarbeit eng koordiniert wird.
 - **Persönlich** (privat), für alles, was nur den Eigentümer betrifft.
 
-Den Fraktionskalender fügt jedes Mitglied so hinzu:
+Der mit der Fraktionsgruppe geteilte Kalender erscheint in der Nextcloud-App «Kalender». Dort lässt er sich in der Kalenderliste einblenden. Eine eigene Kalenderfreigabe oder ein Abonnement ist nur für zusätzlich bereitgestellte Kalender nötig.
 
-1. Symbol «Kalender» oben anklicken.
-2. Links unten «+ Neuer Kalender» oder «Kalender abonnieren» wählen; den Link gibt das Präsidium weiter.
-3. Auf dem Telefon in der App von Nextcloud den Kalender auswählen; er erscheint danach in der Kalender-App des Telefons.
+Auf Android übernimmt ein CalDAV-Client wie DAVx5 die Synchronisation mit der Kalender-App des Telefons. Die Nextcloud-App bietet dafür unter den Einstellungen die Einrichtung der Kalender- und Kontaktsynchronisation an. Anschliessend wird der Fraktionskalender im CalDAV-Client ausgewählt. Die [Nextcloud-Anleitung für Android](https://docs.nextcloud.com/server/latest/user_manual/en/groupware/sync_android.html) beschreibt die Einrichtung und die Anmeldung mit einem App-Passwort. Andere Geräte verbinden ihren Kalender ebenfalls über CalDAV.
 
 #### Geteilt und persönlich
 
@@ -195,16 +270,16 @@ Braucht ein zweites Mitglied das Dokument oder soll es dieses sehen, gehört es 
 
 #### Regeln der Ablage
 
-1. **Eine Datei, ein Ort.** Keine Kopien per Mail, sondern der Link aus Nextcloud.
+1. **Eine Datei, ein Ort.** Dateien bleiben in Nextcloud und werden als Link geteilt.
 2. **Dateinamen mit Datum vorne,** die den Inhalt nennen: `2026-05-20_Antrag_Velobruecke.odt`.
 3. **Nichts löschen.** Veraltetes kommt nach `90_Archiv/`. Nextcloud führt dazu eine Versionsgeschichte.
-4. **Persönliche Daten nicht über öffentliche Links teilen,** sondern über eine Freigabe, die eine Anmeldung verlangt.
+4. **Persönliche Daten über eine Freigabe mit Anmeldung teilen.**
 5. **Vor dem Schreiben nachsehen, wer das Dokument gerade geöffnet hat.** Nextcloud Office zeigt das oben rechts an; mehrere Benutzer können gleichzeitig schreiben.
 6. **Talk statt WhatsApp** für Themen der Fraktion, denn Talk läuft auf dem Server der Fraktion.
 
 ### Fragestunde
 
-Das Parlament hält zweimal im Jahr eine Fragestunde. Der Bereich **«Fragestunde»** (in der Navigation direkt hinter «Budget») führt den Ablauf der Fraktion:
+Das Parlament hält in der Regel zweimal im Jahr eine Fragestunde. Der Bereich **«Fragestunde»** (in der Navigation direkt hinter «Budget») führt den Ablauf der Fraktion:
 
 1. **Fragen eintragen, jederzeit.** Jedes Mitglied trägt seine Fragen selbst ein («+ Neue Frage»), ohne dass eine Fragestunde angesetzt sein muss: wer sie eingebracht hat (vorbelegt), die Frage, ein Kommentar für die Fraktionssitzung und Notizen. Neben dem Feld steht die Zeichenzahl. Eine Frage über **1'000 Zeichen** nimmt der Parlamentsdienst nicht entgegen, und die App speichert sie dann auch nicht.
 2. **Fragestunde anlegen, sobald sie feststeht.** «+ Neue Fragestunde» mit dem Datum. Titel und Frist ergeben sich daraus: Die Fragen müssen bis spätestens am **Donnerstag vor der Fragestunde** schriftlich beim Parlamentsdienst eingereicht werden (Art. 103 Abs. 2 der Organisationsverordnung des Stadtparlaments).
@@ -215,6 +290,12 @@ Jede Änderung speichert sofort, und alle in der Fraktion sehen sie in Echtzeit.
 
 ### Budget-Fassungen
 
+Der Hintergrundauftrag importiert das neueste verfügbare Budgetjahr bis einschliesslich 1. Dezember des Vorjahres. Für den Stichtag gilt die eingestellte Budgetzeitzone, standardmässig `Europe/Zurich`. Vergangene fehlende Jahre werden von Hand importiert.
+
+Für bereits vorhandene Budgetjahre übernimmt die Synchronisation verfügbare Novemberbrief-Korrekturen automatisch. Der manuelle Knopf «Novemberbrief einlesen» erscheint frühestens 48Stunden nach dem ersten bestätigten Fund, solange die Korrekturen noch fehlen. Ein Fehler eines Jahres hält die Verarbeitung der übrigen Jahre nicht auf. Fehlgeschlagene Abschlüsse werden beim nächsten Lauf nachgeholt; bereits übernommene Korrekturen werden dabei nicht nochmals addiert.
+
+«Budget neu einlesen» holt die Budgetquelle erneut. Dabei werden die Anträge des Jahres samt ihren Notizen und Notizfassungen, die zugehörigen Entscheide und die Pauschalanträge endgültig gelöscht. Andere Budgetnotizen gehören nicht zu diesem Löschpfad. Vor «Neu einlesen» verlangt der Dialog eine zusätzliche Löschbestätigung über ein Kontrollkästchen.
+
 Im Budgetprozess entstehen mehrere Fassungen desselben Budgets. Die App verwendet diese Begriffe:
 
 - **Stadtratsbudget.** Das Budget **1:1 aus der Weisung des Stadtrats**, mit dem Novemberbrief, sofern einer vorliegt. Es ist der unveränderte Ausgangsstand.
@@ -224,23 +305,26 @@ Im Budgetprozess entstehen mehrere Fassungen desselben Budgets. Die App verwende
 
 ### Pauschalanträge und Steuerfuss
 
-Im Budget-Bereich fasst der Kasten **«Pauschalanträge»** (Tab Globalbudgets) den automatischen Ausgleich und die frei angelegten Pauschalanträge zusammen:
+Im Tab «Globalbudgets» enthält der Kasten «Pauschalanträge» die Verteilungen des Budgetjahres. Bei einem neuen Jahr ist die Liste leer. «+ Pauschalantrag» legt einen Eintrag mit dem Ziel «Einsparungen» an. Jeder Eintrag enthält Antragsteller-Fraktion, Ausnahmen, Begründung und den Entscheid «Einreichen» oder «Nicht einreichen».
 
-- **Defizit automatisch verteilen:** Ist der Schalter «Defizit automatisch als Pauschalkürzung verteilen» eingeschaltet, wird ein Defizit anteilig zum Aufwand auf die Produktegruppen verteilt, bis das gewählte **Ziel** erreicht ist (Standard: schwarze Null; wahlweise ein Zielbetrag). Der Schalter «Pauschalantrag einreichen» entscheidet, ob die so erzeugten Einzelanträge eingereicht werden; nur dann stehen sie im Antrags-PDF.
-- **Weitere Pauschalanträge:** Über «+ Pauschalantrag» lassen sich beliebig viele, voneinander unabhängige Pauschalanträge anlegen (Einsparung in Franken oder Prozent, Antragsteller-Fraktion, Ausnahmen, Begründung). Ihre Kürzungen summieren sich; der automatische Ausgleich rechnet zuletzt, auf dem bereits gekürzten Stand.
+- «Einsparungen» verteilt einen Betrag in Franken oder einen Prozentsatz des ursprünglichen Aufwands. Mehrere solcher Anträge sind zulässig; ihre Kürzungen summieren sich.
+- «Schwarze Null», «Fester Ertrag» und «Festes Defizit» legen ein absolutes Gesamtergebnis fest. Pro Budgetjahr lässt die App höchstens eines dieser Ziele zu. Sie rechnet es nach den festen Einsparungen und den unterstützten manuellen Anträgen. Ergibt sich zum Ziel eine Kürzung, verteilt sie diese auf die Produktegruppen. Einen bereits höheren Überschuss lässt sie bestehen.
 
-Eine Position lässt sich über ihr Budget hinaus kürzen. Ein Antrag, der mehr streicht, als die Position kostet, macht aus ihr einen Ertrag, und mehrere Anträge auf dieselbe Position dürfen sich zu mehr als 100% summieren. Unter jedem Betrag steht, wie viel davon beeinflussbar ist; diese Angabe sperrt keinen Antrag. Nur die automatische Pauschalverteilung hält eine Grenze ein: Sie verteilt nur auf den beeinflussbaren Aufwand, und was eine Position nicht mehr trägt, geht auf die übrigen. Reicht auch das nicht, bleibt der Rest liegen und ist an der Summe sichtbar.
+Änderungen am Pauschalantrag werden kurz nach der letzten Eingabe übernommen. Jede Verteilung erzeugt je betroffener Produktegruppe einen Einzelantrag. «Nicht einreichen» entfernt diese erzeugten Anträge aus dem Antrags-PDF. Ausnahmen lassen sich im Pauschalantrag oder am Schalter der einzelnen Produktegruppe setzen; die Verteilung berücksichtigt dann die übrigen Positionen.
 
-Auf dem Tab Steuerfuss entscheidet sich, was mit einem Überschuss geschieht. Bleibt am Ende ein **Überschuss**, senkt die App den Steuerfuss automatisch in ganzen Prozent-Schritten, bis der Überschuss aufgebraucht ist; der Ertrag geht damit auf nahezu null. Ein Steuerprozent ist so viel wert wie «Steuerertrag geteilt durch Steuerfuss». Die Senkung ist ein **echter Antrag**: Sie reduziert die Einnahmen in der Summenzeile und steht am Ende der Antragsliste und des Antrags-PDF. Wer den Steuerfuss selbst festlegen will, schaltet die Automatik auf dem Steuerfuss-Tab ab und stellt einen manuellen Steuerfuss-Antrag; dieser verdrängt die Automatik.
+Manuelle Anträge können eine Position um mehr als ihr Budget kürzen; auch mehrere Anträge können zusammen mehr als 100% erreichen. Die Angabe zum beeinflussbaren Aufwand ist eine Einordnung anhand der Kostenarten. Ob eine konkrete Ausgabe rechtlich gebunden ist, hängt von ihrer Rechtsgrundlage und den bestehenden Verpflichtungen ab. Die Einordnung sperrt keinen manuellen Antrag.
 
-Gewünschter Ertrag und Steuerfuss-Senkung kommen zusammen vor, und beide Automatiken dürfen gleichzeitig laufen. Der automatische Defizit-Ausgleich verteilt nur **Defizite** als Kürzungen und lässt einen Überschuss unberührt. Einen Überschuss, auch einen als Zielbetrag gewünschten Ertrag, gleicht die **Steuerfuss-Senkung** aus: Wer den Zielbetrag eingibt und den Überschuss verteilt, gibt diesen Betrag in die Steuerfuss-Senkung, und der Gesamtertrag ist wieder null. Damit ist festgelegt, was mit einem Überschuss geschieht, wenn beide Schalter aktiv sind.
+Jede automatische Pauschalverteilung verwendet den als beeinflussbar eingeordneten Aufwand als Bezugsgrösse. Fehlt die Kostengliederung einer Produktegruppe, verwendet sie deren gesamten Aufwand. Innerhalb dieser Verteilung begrenzt sie die Kürzung je Position auf diese Bezugsgrösse und verteilt einen Überhang auf die übrigen Positionen. Reicht der verbleibende Aufwand nicht, fällt die verteilte Summe kleiner aus als der gewünschte Betrag.
 
+Im Tab «Steuerfuss» kann die App einen verbleibenden Überschuss für eine automatische Senkung in ganzen Prozentpunkten verwenden. Der Wert eines Steuerprozents entspricht «Steuerertrag geteilt durch Steuerfuss», auf ganze Franken abgerundet. Die App senkt so weit, wie der Überschuss reicht, höchstens bis zum Steuerfuss von 0%. Ein verbleibender Rest erscheint im Ergebnis. Die Senkung ist ein Antrag der eigenen Fraktion, reduziert die Einnahmen und steht am Ende der Antragsliste und des Antrags-PDF. Für einen eigenen Steuerfuss wird die Automatik ausgeschaltet und der manuelle Antrag über «Antrag stellen» aktiviert.
 
-## Administration
+Ein absoluter Ziel-Pauschalantrag und die Steuerfuss-Automatik können gleichzeitig wirken. Zuerst verteilt der Pauschalantrag die erforderliche Kürzung; danach verwendet die Steuerfuss-Automatik den entstandenen Überschuss. Das gilt auch für einen ausdrücklich gewünschten Ertrag. Soll dieser Ertrag im Budget verbleiben, bleibt die Steuerfuss-Automatik ausgeschaltet.
 
-### Inbetriebnahme auf einer Ubuntu-VM (Beispiel)
+## Betrieb
 
-Die Anleitung richtet das Tool auf einer Ubuntu-VM für den Betrieb ein, mit HTTPS über Let's Encrypt und Traefik.
+### Ubuntu-VM
+
+Das Beispiel richtet eine neue Installation auf einer Ubuntu-VM ein, mit HTTPS über Let's Encrypt und Traefik. Die Befehle werden der Reihe nach in derselben Shell ausgeführt. Für eine bestehende Installation gilt der Abschnitt «Start und Aktualisierung».
 
 #### Einmalige Einrichtung
 
@@ -259,32 +343,38 @@ sudo apt-get update
 sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin
 ```
 
-##### Docker ohne Root-Rechte
+##### Docker-Zugriff
 
-Der Benutzer darf Docker danach ohne `sudo` aufrufen; dafür meldet er sich einmal neu an:
+Die Gruppe `docker` erlaubt die Bedienung des Docker-Daemons ohne `sudo`. Ihre Mitglieder erhalten damit Rechte auf dem Rechner, die Root-Rechten entsprechen. Die [Docker-Dokumentation](https://docs.docker.com/engine/install/linux-postinstall/) erläutert diese Berechtigung.
+
+Die neue Gruppenzuordnung gilt nach einer erneuten Anmeldung oder in der mit `newgrp docker` geöffneten Shell:
 
 ```bash
-sudo usermod -aG docker $USER
+sudo usermod -aG docker "$USER"
 newgrp docker
 ```
 
 ##### Projekt klonen
 
 ```bash
-git clone git@github.com:mwaeckerlin/parliament-winterthur-tool.git
+git clone https://github.com/mwaeckerlin/parliament-winterthur-tool.git
 ```
 
 ##### Konfigurationsdatei anlegen
 
-Die Datei `.env` trägt Adresse, Mailadresse für Let's Encrypt und die erzeugten Kennwörter:
+Für die neue Installation enthält `.env` Adresse, Mailadresse für Let's Encrypt und die erzeugten Kennwörter. `umask 077` beschränkt den Zugriff auf neu angelegte Dateien auf den Eigentümer. Eine bestehende `.env` wird beim Aktualisieren um die fehlenden Einstellungen ergänzt.
 
 ```bash
 cd parliament-winterthur-tool/example
+umask 077
 cat > .env << EOF
 HOST=your-site.com
 LETSENCRYPT_EMAIL=info@your-site.com
 NEXTCLOUD_DB_PASSWORD=$(pwgen -s 40 1)
 NEXTCLOUD_ADMIN_PASSWORD=$(pwgen -s 40 1)
+NEXTCLOUD_SIGNALING_SECRET=$(pwgen -s 64 1)
+NEXTCLOUD_TURN_SECRET=$(pwgen -s 64 1)
+TALK_PUBLIC_IP=203.0.113.10
 EOF
 ```
 
@@ -292,21 +382,27 @@ EOF
 
 ##### Speicher und Neustart
 
-Ohne weitere Zeilen in `.env` passt der Stack auf einen Server mit 1,9GiB Speicher. Jede Variable steht mit ihrem Standard und ihrer Wirkung in `example/.env.sample`; wer einen Wert ändert, ergänzt die Zeile in `.env` und startet den Stack wie unten beschrieben neu.
+Jede Variable steht mit ihrem Standard und ihrer Wirkung in `example/.env.sample`; wer einen Wert ändert, ergänzt die Zeile in `.env` und startet den Stack wie unten beschrieben neu. Die Containergrenzen reservieren keinen Speicher. PHP, MariaDB und Collabora dürfen zusammen bis zu 2304MB belegen; ein Server mit 1,9GB kann diese Höchstwerte nicht gleichzeitig tragen. Massgeblich ist der gemessene Gesamtverbrauch bei parallelem Einlesen und geöffneten Office-Dokumenten.
 
 - `RESTART_POLICY` (Standard: `unless-stopped`) Jeder Dienst startet nach einem Absturz und nach einem Neustart des Servers von selbst wieder. Nur ein Dienst, den `docker compose stop` angehalten hat, bleibt aus.
 - `MAX_REQUEST_WORKERS` (Standard: `8`) So viele PHP-Prozesse beantworten gleichzeitig Anfragen (`pm.max_children` von php-fpm); jede weitere Anfrage wartet, bis ein Prozess frei ist. Der Wert muss mindestens `3` sein, weil das Image bis zu drei wartende Prozesse hält (`pm.max_spare_servers`); darunter startet php-fpm nicht. Ohne diese Zeile im Stack nähme das Image `100`.
-- `PHP_FPM_MEM_LIMIT` (Standard: `1280m`) Die Obergrenze für den Speicher des Containers `nextcloud-php-fpm`, mit allem, was darin läuft: den PHP-Prozessen, dem Hintergrundauftrag und der Synchronisation samt dem Prozess, der ihre Dokumente liest. Sie liegt mindestens 256MiB über `PARLWIN_PHP_MEMORY_LIMIT`; sonst beendet der Kernel ein Einlesen, bevor PHP seine eigene Meldung schreibt.
+- `PHP_FPM_MEM_LIMIT` (Standard: `1280m`) Die Obergrenze für den Speicher des Containers `nextcloud-php-fpm`, mit allem, was darin läuft: den PHP-Prozessen, dem Hintergrundauftrag und der Synchronisation samt dem Prozess, der ihre Dokumente liest. Die Vorlage und ihr Konfigurationstest verlangen eine Reserve von mindestens 256MB über `PARLWIN_PHP_MEMORY_LIMIT`. Diese Reserve ist eine Schätzung für die weiteren Prozesse im Container; der tatsächliche Bedarf hängt von der gleichzeitigen Last ab.
+- `PARLWIN_PHP_MEMORY_LIMIT` und `MEMORY_LIMIT` (Standard: je `1024M`) Die Grenzen eines PHP-Prozesses auf der Kommandozeile beziehungsweise einer Anfrage an php-fpm. Die Auslieferungsvorlage verlangt für `PHP_FPM_MEM_LIMIT` den geschätzten Abstand von 256MB zu beiden Grenzen.
+- `DB_MEM_LIMIT` (Standard: `384m`) und `COLLABORA_MEM_LIMIT` (Standard: `640m`) Die Grenzen für MariaDB und Collabora. Grössere Datenbestände und mehrere gleichzeitig geöffnete Dokumente können mehr Speicher brauchen. Eine Überschreitung kann den betreffenden Dienst beenden; dessen Neustartregel gilt weiterhin.
+- `DB_OOM_SCORE_ADJ` (Standard: `-500`) Senkt die Wahrscheinlichkeit, dass der Kernel bei Speichermangel des Hosts MariaDB beendet. Die eigene Speichergrenze des Datenbank-Containers bleibt wirksam. Einstellbar ist ein Wert von `-1000` bis `1000`.
 - `MAX_INPUT_TIME` (Standard: `3600`) So viele Sekunden darf eine Anfrage an php-fpm eintreffen und in PHP rechnen: Das Image `mwaeckerlin/nextcloud:php-fpm` startet php-fpm mit `max_input_time` und `max_execution_time` auf diesem Wert. Ebenso lange wartet nginx auf die Antwort von PHP (`fastcgi_read_timeout`). `MAX_INPUT_TIME` ist die einzige Variable für `max_execution_time`: Die Variable `MAX_EXECUTION_TIME` des Basis-Images `mwaeckerlin/php-fpm` (Standard `30`) wirkt hier nicht, weil die Angabe beim Start von php-fpm jede ini-Datei übersteuert. Auf der Kommandozeile hat PHP keine Zeitgrenze (`max_execution_time` 0); das gilt für `occ`, den Hintergrundauftrag und die Synchronisation.
 
-Füllt PHP den Speicher des ganzen Servers, beendet der Kernel den grössten einzelnen Prozess. Solange sich der Speicher von PHP auf viele Prozesse verteilt, ist das die Datenbank, und die ganze Instanz steht still. Mit `PHP_FPM_MEM_LIMIT` beendet der Kernel einen Prozess im Container `nextcloud-php-fpm`: Die Anfrage, die er gerade beantwortete, endet mit einem Fehler, die Datenbank und die übrigen Dienste laufen weiter, und endet der ganze Container, startet ihn `RESTART_POLICY` neu. Ein zu hoher Wert hebt diesen Schutz auf, weil PHP dann wieder den Speicher belegen kann, den die Datenbank braucht. Ein zu tiefer Wert trifft zuerst das Einlesen eines Budgetbuchs, das in einem einzigen Prozess 574,7MB braucht, und den Prozess, der in der Synchronisation ein Dokument liest: Das Dokument trägt dann den Abbruch als Grund, und der Lauf liest weiter. Mehr Prozesse beantworten mehr Anfragen gleichzeitig, und jeder belegt Speicher: Wer `MAX_REQUEST_WORKERS` erhöht, erhöht `PHP_FPM_MEM_LIMIT` mit, um etwa 100MiB je Prozess, und lässt daneben etwa 670MiB für die Datenbank, Collabora und die übrigen Dienste. Die 100MiB sind geschätzt; `docker stats` zeigt, was die Prozesse im Betrieb belegen.
+Wird nur die Grenze des PHP-Containers überschritten, beendet der Kernel einen Prozess dieses Containers. Seine Anfrage endet mit einem Fehler; endet der ganze Container, startet ihn `RESTART_POLICY` neu. Bei Speichermangel des Hosts berücksichtigt der Kernel unter anderem Verbrauch und OOM-Zuschlag aller Prozesse; die Datenbank ist dadurch nicht absolut geschützt. Eine zu tiefe Grenze kann das Einlesen eines Budgetbuchs oder den Prozess zum Lesen eines Dokuments abbrechen. Die frühere Dokumentation verzeichnet für das Budgetbuch 2027 einen Bedarf von 574,7MB in einem einzelnen Prozess. Scheitert das Lesen eines Dokuments an der Grenze, gilt: Das Dokument trägt dann den Abbruch als Grund, und der Lauf liest weiter. Mehr PHP-Prozesse und mehr Office-Dokumente erhöhen den Gesamtverbrauch. `docker stats` zeigt den Verbrauch der Container im Betrieb.
 
-`MAX_INPUT_TIME` bleibt bei einer Stunde, weil das Einlesen eines Budgetbuchs in der HTTP-Anfrage selbst läuft und Minuten dauert. Eine kürzere Grenze bricht es ab. «Budget neu einlesen» löscht vorher alle Anträge, Notizen, Pauschalanträge und Entscheide des Jahres; bricht das Lesen danach ab, sind sie weg, und das neue Buch ist nicht eingelesen. Eine Grenze nach verstrichener Zeit, die eine hängende Anfrage unabhängig von ihrer Rechenzeit beendet (`request_terminate_timeout` von php-fpm), bietet das Image nicht an.
+`MAX_INPUT_TIME` bleibt bei einer Stunde, weil das Einlesen eines Budgetbuchs in der HTTP-Anfrage selbst läuft und Minuten dauert. Eine kürzere Grenze bricht es ab. «Budget neu einlesen» lädt und prüft das vollständige neue Buch unter der Jahressperre, bevor es Anträge mitsamt ihren Notizen und Notizfassungen sowie Pauschalanträge und Entscheide des Jahres löscht. Das Löschen und das Speichern des neuen Budgets liegen in einer Datenbanktransaktion. Bei einem Quellenfehler oder einer belegten Jahressperre bleiben die bisherigen Daten erhalten. Dasselbe gilt für `parlwin:budget-reimport --purge`. Eine Grenze nach verstrichener Zeit, die eine hängende Anfrage unabhängig von ihrer Rechenzeit beendet (`request_terminate_timeout` von php-fpm), bietet das Image nicht an.
 
 #### Start und Aktualisierung
 
+Vor der Aktualisierung einer bestehenden Installation werden die bisher fehlenden Einträge `NEXTCLOUD_SIGNALING_SECRET`, `NEXTCLOUD_TURN_SECRET` und `TALK_PUBLIC_IP` in `.env` ergänzt. Die beiden neuen Schlüssel werden jeweils unabhängig mit `pwgen -s 64 1` erzeugt. Bestehende Kennwörter und andere Einträge bleiben erhalten. `TALK_PUBLIC_IP` ist die tatsächliche öffentliche IP des Medienservers. Die Medien- und TURN-Ports werden vor dem Start gemäss der folgenden Tabelle freigegeben.
+
+Die folgenden Befehle laufen im Verzeichnis `example` des Checkouts:
+
 ```bash
-cd parliament-winterthur-tool/example
 git pull
 docker compose up -d --build --remove-orphans --force-recreate --pull always
 ```
@@ -319,18 +415,40 @@ Der vorgelagerte Proxy wird gebaut, weil `COPY` seine Weiterleitungen (`example/
 docker compose up -d --build traefik
 ```
 
-#### Konfiguration in Nextcloud
+#### Talk, Redis und Firewall
 
-1. Nextcloud unter `https://your-site.com` aufrufen und mit dem Administratorkonto anmelden; das Kennwort steht in `NEXTCLOUD_ADMIN_PASSWORD`.
-2. Unter **Administration**, Abschnitt **Parlament Winterthur**, die Fraktion, die Nextcloud-Gruppe und die E-Mail-Einstellungen festlegen.
-3. **Jetzt synchronisieren** klicken; die erste Synchronisation lädt die Daten des Parlaments.
+Die Standard-Compose und die Auslieferung enthalten Signaling, NATS, Janus, coturn, Redis und Client Push. Nextcloud richtet das Signaling und den TURN-Server mit den Docker-Secrets `NEXTCLOUD_SIGNALING_SECRET` und `NEXTCLOUD_TURN_SECRET` ein. Die beiden Schlüssel sind unabhängig. Redis hält Dateisperren und den verteilten Cache; seine Daten liegen im benannten Volume `redis`.
 
-#### Verwaiste Benutzer
+Client Push verwendet das Basisimage `mwaeckerlin/nextcloud:notify-push`. Der Dienst liest das gemeinsame Konfigurationsvolume ausschliesslich lesend und erreicht Nextcloud, MariaDB und Redis über interne Netze. nginx leitet `/push/` weiter; ein zusätzlicher öffentlicher Port entfällt. `NOTIFY_PUSH_ENDPOINT` setzt bei Bedarf eine abweichende öffentliche Adresse. Ohne Wert richtet der Bootstrap die Nextcloud-Adresse mit `/push` ein. `int:notify-push` führt den vorhandenen `occ notify_push:self-test` aus und erhält dessen vollständige Ausgabe und Fehlerstatus.
 
-Die Verwaltung zeigt unter **«Fraktionsmitglieder ↔ Nextcloud-Benutzer»** alle Benutzer der konfigurierten Nextcloud-Gruppe. Wer in der Gruppe ist, aber keinen aktuellen Parlamentseintrag hat, erscheint **durchgestrichen** (Name und E-Mail); Benutzername und Gruppen stehen normal da. «Ausgewählte abgleichen» entfernt nur die angewählten verwaisten Benutzer aus der Gruppe und deaktiviert sie, die anderen bleiben unberührt.
+Am 6. November 2026 meldete der eigene Teststack MariaDB `13.0.2-MariaDB-ubu2604` und Nextcloud `35.0.2.2`. Nextcloud empfahl MariaDB ab `10.11` bis `12.3`. Die Compose-Dateien verwenden weiterhin ausdrücklich `mariadb:latest`; dessen Versionswarnung bleibt in der Einrichtungsübersicht sichtbar. Eine erfolgreiche Integration belegt die gemessenen Abläufe dieser Versionen.
 
-Die automatische Synchronisation entfernt niemanden aus der Gruppe. Benutzer entfernt oder deaktiviert nur «Ausgewählte abgleichen», mit ausdrücklicher Auswahl durch die Verwaltung. Verwaist erscheint nur, wer von Hand in die Nextcloud-Gruppe aufgenommen wurde, etwa ein ehemaliger Mitarbeiter der Fraktion: Er erscheint als verwaister Eintrag, solange er kein aktives Parlamentsmandat hat.
+`TALK_PUBLIC_IP` erhält die öffentliche numerische Adresse des Servers. `203.0.113.10` im Beispiel ist durch diese Adresse zu ersetzen. Hinter einem Router müssen öffentliche und interne Portnummern übereinstimmen. Der öffentliche TURN-Hostname ist standardmässig `HOST`; `TURN_HOST` setzt einen eigenen Namen. Die Browser erreichen Signaling über HTTPS unter `/standalone-signaling/` derselben Domain.
 
+| Zweck | Eingehende Freigabe am Server und gegebenenfalls am Router | Ziel |
+| --- | --- | --- |
+| Nextcloud, Signaling und Zertifikate | TCP 80 und 443 | Traefik |
+| TURN-Verbindung | TCP und UDP `TURN_PORT`, standardmässig 3478 | coturn |
+| TURN-Relay | UDP `TURN_MIN_PORT` bis `TURN_MAX_PORT`, standardmässig 49160 bis 49200 | coturn |
+| Audio und Video | UDP `JANUS_RTP_MIN_PORT` bis `JANUS_RTP_MAX_PORT`, standardmässig 20000 bis 20100 | Janus |
+
+Die Medienports umgehen den HTTP-Proxy. Der Router leitet sie direkt auf denselben Port des Docker-Hosts weiter. Die Firewall muss auch ausgehenden und zugehörigen Rückverkehr erlauben. NATS, Redis und Janus-Port 8188 bleiben intern. `BIND_ADDRESS` begrenzt auch die Medienports. Änderungen an einem Bereich werden in der Konfiguration, der Firewall und der Weiterleitung gemeinsam übernommen. Die automatische TURN-Einrichtung bietet UDP und TCP zum TURN-Server; TLS-TURN auf Port 5349 ist in dieser Konfiguration nicht eingerichtet.
+
+Nach dem Start prüft der Administrator unter den Verwaltungseinstellungen von Talk das Hochleistungs-Backend und TURN. Ein vollständiger Funktionstest verbindet Benutzer aus verschiedenen Netzen mit Audio und Video und wiederholt den Anruf über einen Anschluss, der direkte UDP-Verbindungen verhindert. Die Speicherangaben für PHP, Datenbank und Collabora enthalten den zusätzlichen Bedarf von Talk und Redis nicht; `docker stats` misst den Gesamtverbrauch.
+
+#### AppAPI und HaRP
+
+AppAPI installiert zusätzliche Nextcloud-Apps als eigene Container. Parlwin benötigt diese Funktion nicht. Die optionale Datei `docker-compose.appapi.yml` startet HaRP erst mit dem Profil `appapi` und hält seine Zertifikate im Volume `harp-certs`. HaRP bekommt keinen Docker-Socket dieses Servers. Die externe Docker Engine verbindet sich über einen TLS-geschützten FRP-Tunnel mit HaRP. Deren Administrator entscheidet über den Zugriff auf seinen Docker-Socket; der Tunnel erlaubt die Verwaltung dieser Engine.
+
+Für die optionale Konfiguration werden `NEXTCLOUD_HARP_SECRET`, eine vom externen Docker-Host erreichbare `APPAPI_FRP_BIND_ADDRESS` und bei Bedarf `APPAPI_FRP_PORT` in `.env` gesetzt. Die Firewall lässt diesen TCP-Port ausschliesslich vom externen Docker-Host zu. Die Standardadresse `127.0.0.1` erlaubt zunächst nur lokale Verbindungen. Der HTTP-Verwaltungsport 8780 bleibt im internen Netz.
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.appapi.yml --profile appapi up -d
+```
+
+Der externe Docker-Host verwendet einen FRP-Client nach der [offiziellen Anleitung für externe Docker Engines](https://github.com/nextcloud/HaRP#remote-docker-engines-via-frp). Die Client-Zertifikate stammen aus `/certs/frp` des HaRP-Containers. `serverAddr` bezeichnet den HaRP-Server, `serverPort` den veröffentlichten FRP-Port und `remotePort` standardmässig `24001`. Dieser Port muss in `APPAPI_DOCKER_ENGINE_PORTS` stehen. TLS bleibt eingeschaltet; der Servername des FRP-Zertifikats ist `harp.nc`. Die Schlüsseldateien und das gemeinsame Kennwort werden auf dem externen Host mit Zugriff nur für dessen Administrator gespeichert.
+
+Der Administrator aktiviert AppAPI in Nextcloud und registriert in dessen Verwaltung einen HaRP-Daemon mit HTTP-Adresse `appapi-harp:8780`, FRP-Adresse des Servers, demselben gemeinsamen Schlüssel und Docker-Socket-Port `24001`. Die [Nextcloud-Anleitung zu Deploy Daemons](https://docs.nextcloud.com/server/latest/admin_manual/exapps_management/ManagingDeployDaemons.html) beschreibt diese Felder. «Test deploy» muss anschliessend die Beispiel-App tatsächlich bereitstellen und erreichbar machen. Die Deaktivierung erfolgt durch einen Neustart mit der Standard-Compose ohne Overlay und Profil; vorhandene externe Apps und ihre Daten auf der anderen Engine werden dadurch erhalten.
 
 ### Images je Nextcloud-Linie
 
@@ -343,56 +461,9 @@ Die drei Images gibt es je Nextcloud-Hauptversion, weil eine Aktualisierung von 
 | `…:php-fpm-nc34` | parlwin auf Nextcloud 34, rollend |
 | `…:php-fpm-nc34-v1.8.18` | parlwin 1.8.18 auf Nextcloud 34, festgelegt |
 
-Dasselbe gilt für `nginx` und `realtime`. Eine Version trägt in jedem Tag ihr `v`, gleich wie der Git-Tag derselben Auslieferung. Dazu gibt es jeden dieser Tags auch mit dem Datum des Baus am Ende (`…:php-fpm-v1.10.0-20261026`), wenn ein Bau desselben Stands wiederholbar sein muss. Festgelegt ist der Code von parlwin, die Basis nicht: Ein Git-Tag `v<X.Y.Z>-<n>` baut ein früheres Release auf seiner Nextcloud-Linie neu, etwa mit einem gepatchten PHP, und veröffentlicht es unter denselben Tags, zum Beispiel `…:php-fpm-v1.8.18` auf Nextcloud 34. In `example/docker-compose.yml` trägt jeder Dienst den Tag der Version, `…-v1.10.0`, auf der Linie, auf der die Installation steht; erst nach der Aktualisierung auf die nächste Hauptversion kommt der Tag der nächsten Linie. Läuft die Instanz auf einer älteren Linie als das Image, verweigert Nextcloud den Start («Downgrading Nextcloud … is not supported»), und der vorgelagerte Server antwortet mit 502.
+Dasselbe gilt für `nginx` und `realtime`. Eine Version trägt in jedem Tag ihr `v`, gleich wie der Git-Tag derselben Auslieferung. Dazu gibt es jeden dieser Tags auch mit dem Datum des Baus am Ende (`…:php-fpm-v1.10.0-20261026`), wenn ein Bau desselben Stands wiederholbar sein muss. Festgelegt ist der Code von parlwin, die Basis nicht: Ein Git-Tag `v<X.Y.Z>-<n>` baut ein früheres Release auf seiner Nextcloud-Linie neu, etwa mit einem gepatchten PHP, und veröffentlicht es unter denselben Tags, zum Beispiel `…:php-fpm-v1.8.18` auf Nextcloud 34. Die Auslieferungsvorlage bindet die drei eigenen Images auf die Version dieses Projekts. Nextcloud erlaubt ein Upgrade innerhalb derselben oder auf die direkt folgende Hauptversion. Ein Image mit einer älteren Nextcloud-Version als der gespeicherten Installation wird als Downgrade abgewiesen; ebenso ist das Überspringen einer Hauptversion beim Upgrade ausgeschlossen.
 
 Die Zweige der Linien erzeugt `./create-branches.sh` (auch `npm run branches`): Es baut je Version den Zweig `nc<version>` aus `master`, setzt darin die `FROM`-Zeilen auf `mwaeckerlin/nextcloud:php-fpm-nc<version>` und `:nginx-nc<version>` und schiebt ihn nach GitHub. Nach jedem Push auf `master` führt der Bau auf GitHub (`.github/workflows/docker.yml`) das Skript selbst aus, sobald die Images von `master` veröffentlicht sind, mit dem Commit dieses Pushes, und baut danach jeden Zweig für amd64 und arm64. Stündlich prüft der Bau, ob sich ein Basis-Image oder eine Datei geändert hat, die der Bau herunterlädt, oder ob ein veröffentlichtes Image sieben Tage alt ist, und baut dann neu, auf `master` und auf jedem Zweig. Von Hand braucht es das Skript nur für eine Linie ausserhalb von 33 bis 35.
-
-### Voraussetzungen
-
-- Nextcloud ≥ 25
-- PHP ≥ 8.0
-- Composer
-- Node.js ≥ 22.11 und npm (verlangt von `sass-loader` 17)
-
-### Installation im Nextcloud-Apps-Verzeichnis
-
-Gebaut wird die Oberfläche im Wurzelverzeichnis des Repositorys, denn dort liegen `package.json` und der Aufruf von webpack; `parlwin/` hat kein `package.json`. Danach kommen die PHP-Abhängigkeiten in `parlwin/`, und `parlwin/` wird in das Verzeichnis `apps` von Nextcloud kopiert:
-
-```bash
-cd parliament-winterthur-tool
-npm ci
-npm run build:app
-composer install --no-dev --working-dir=parlwin
-cp -r parlwin /path/to/nextcloud/apps/
-```
-
-In der Nextcloud-Administrationsoberfläche unter **Apps** das Plugin **Parlament Winterthur Tool** aktivieren.
-
-### Konfiguration
-
-Nach der Aktivierung unter **Einstellungen**, Abschnitt **Parlament Winterthur**, die Fraktion und die Nextcloud-Gruppe festlegen.
-
-Die Einstellungen des Plugins:
-
-- **Fraktion**: die Fraktion, für die das Tool arbeitet; Pflichtauswahl aus den synchronisierten aktiven Fraktionen
-- **Nextcloud-Gruppe**: die Nextcloud-Gruppe der Fraktionsmitglieder, die das Plugin anlegt und nachführt (Einladung per E-Mail)
-- **Automatische Synchronisation**: Zeitplan, wann die Daten geholt werden
-- **Fraktionssitzung**: Modus aktiv oder inaktiv
-- **Fraktionspräsident**: primäre Rolle des Präsidiums
-- **Protokollführer**: primäre Rolle für das Protokoll der Beschlüsse
-- **Stellvertretungen**: befristete Delegation mit `gueltig_von` und `gueltig_bis`
-- **Verbindung in Echtzeit (WebSocket)**: immer aktiv, ohne eigene Adresse in der Konfiguration; angemeldet wird über die laufende Nextcloud-Sitzung
-- **Fraktionsmitglieder ↔ Nextcloud-Benutzer**: ordnet den Parlamentsmitgliedern die lokalen Nextcloud-Benutzer zu und zeigt die verwaisten Benutzer (siehe «Verwaiste Benutzer»)
-
-Regeln der Verwaltungsseite:
-- **Nextcloud-Gruppe** lässt sich als bestehende Gruppe wählen oder als neuer Gruppenname eintragen; die Seite zeigt an, ob der Name bereits existiert.
-- **Fraktionsraum** (gemeinsamer Ordner und Kalender): Die App stellt ihn über das Administratorkonto bereit und teilt ihn mit der Fraktionsgruppe, beim Öffnen der App und bei jeder Änderung der Fraktionsgruppe. Es gibt dafür weder eine Einstellung «Kalender-Benutzer» noch einen Knopf. Hat ein Mitglied bereits einen eigenen Ordner «Fraktion» mit der Gruppe geteilt, übernimmt die App ihn: Der Ordner bleibt beim Eigentümer als «Fraktion.bak» erhalten, und sein Inhalt kommt in den Ordner der App.
-- **Fraktionsmitglieder zuordnen:** Nach der Wahl der Fraktion erscheinen alle aktiven Mitglieder:
-  - Vorgeschlagener Benutzername: `vorname-nachname` (klein, normalisiert)
-  - Der Benutzername lässt sich ändern und wird in `pw_mitglieder.nextcloud_uid` gespeichert
-  - Die Prüfung vor Ort zeigt, in welchen Gruppen der Benutzer bereits ist
-  - Sammelaktion **Ausgewählte anlegen**: legt fehlende Benutzer an und nimmt sie in die gewählte Fraktionsgruppe auf
-- Die Verwaltungsseite passt sich der Fensterbreite an und verwendet den Standardaufbau der Nextcloud-Einstellungen (`section` und die üblichen Formularfelder) ohne eigene Klassen für die Gestaltung der Eingabefelder.
 
 ### Lokale Docker-Umgebung (mwaeckerlin/nextcloud und Plugin)
 
@@ -419,7 +490,9 @@ Variablen für die Verbindung in Echtzeit; `docker-compose.yml` belegt sie vor:
 - `PARLWIN_REALTIME_SECRET` (beide Dienste, optional) Gemeinsames Geheimnis für `/publish`.
 - `PARLWIN_REALTIME_AUTH_REQUIRED` (Dienst `parlwin-realtime`, Standard: `1`) Die Anmeldung an der WebSocket-Verbindung ist verlangt.
 - `PARLWIN_NEXTCLOUD_BASE_URL` (Dienst `parlwin-realtime`, Standard: `http://nextcloud-nginx:8080`) Die Adresse für die Prüfung dieser Anmeldung.
-- `PARLWIN_NEXTCLOUD_AUTH_URL` (Dienst `parlwin-realtime`, optional) Ersetzt die Adresse für die Anmeldung vollständig.
+- `PARLWIN_NEXTCLOUD_AUTH_URL` (Dienst `parlwin-realtime`, optional) Ersetzt die Adresse für die Anmeldung und App-Freigabe vollständig. Die Gegenstelle muss beide Bedingungen prüfen und das Ergebnis im bestehenden OCS-Format liefern.
+
+Ohne eigene Authentifizierungsadresse fragt der Echtzeit-Dienst beim Verbindungsaufbau `GET /index.php/apps/parlwin/realtime/auth` unter `PARLWIN_NEXTCLOUD_BASE_URL` ab. Nextcloud prüft dort die Anmeldung und seine App-Freigabe für diesen Benutzer. Eine auf Gruppen beschränkte App erlaubt nur den dort berechtigten Benutzern eine Verbindung. Bei allgemein freigegebener App ist keine zusätzliche Fraktionsgruppe erforderlich.
 
 Die folgenden Variablen liest der Code im Container `nextcloud-php-fpm`. Ausser `PARLWIN_PHP_MEMORY_LIMIT` reicht keine Compose-Datei des Projekts sie durch: Wer eine setzt, trägt sie unter `environment` des Dienstes `nextcloud-php-fpm` ein.
 
@@ -431,9 +504,9 @@ Variablen für die Geschwindigkeit der Synchronisation und den Start:
 
 Variablen für die amtlichen Dokumente:
 - `PARLWIN_DOKUMENT_PRO_LAUF` (Standard: `25`) So viele amtliche Dokumente liest ein Lauf höchstens. Die Synchronisation verzeichnet jedes Dokument sofort mit Titel, Kategorie und Datum; den Inhalt liest sie nur bis zu dieser Zahl, und ein stündlicher Hintergrundauftrag holt den Rest nach. Ohne diese Grenze liefe die erste Synchronisation über tausend Geschäfte mit mehreren PDF je Geschäft stundenlang.
-- `PARLWIN_DOKUMENT_ZEIT_PRO_LAUF` (Standard: `120`) So viele Sekunden liest eine Synchronisation höchstens Dokumente. Die Synchronisation meldet dem Status regelmässig, dass sie läuft; bleibt diese Meldung länger als 15 Minuten aus, gilt sie als abgestürzt und wird abgebrochen. Ein einzelnes grosses Dokument kann Minuten dauern, darum hört die Synchronisation nach dieser Zeit auf zu lesen. Verzeichnet werden die Dokumente weiterhin, und der stündliche Auftrag liest sie nach.
+- `PARLWIN_DOKUMENT_ZEIT_PRO_LAUF` (Standard: `120`) Nach dieser Anzahl Sekunden beginnt die Synchronisation kein weiteres Dokument zu lesen. Die Zeit läuft ab dem ersten Dokument und wird vor jedem weiteren geprüft. Ein bereits laufender Lesevorgang kann länger dauern. Die Synchronisation meldet dem Status regelmässig, dass sie läuft; bleibt diese Meldung länger als 15 Minuten aus, gilt der Lauf als abgestürzt und wird abgebrochen. Die übrigen Dokumente bleiben verzeichnet, und der stündliche Auftrag liest sie nach.
 - `PARLWIN_DOKUMENT_MAX_MB` (Standard: `150`) Bis zu dieser Grösse wird ein amtliches Dokument gelesen und sein Inhalt abgelegt. Ein grösseres bleibt am Geschäft verzeichnet und trägt seine Grösse als Grund; der Verweis auf das PDF beim Parlament steht weiterhin da. Die Beilagen zum Budget sind die grössten Dokumente, die vorkommen.
-- `PARLWIN_DOKUMENT_LESER_SPEICHER` (Standard: `4096M`) So viel Speicher bekommt der Prozess, der ein einzelnes Dokument liest. Jedes Dokument wird in einem eigenen Prozess gelesen, weil das Entpacken der Ströme eines PDF beliebig viel Speicher braucht und ein überschrittenes Limit den Prozess ohne abfangbaren Fehler beendet. Endet dieser Prozess, trägt das Dokument diesen Grund, und der Lauf liest weiter. Ein Lauf hört ausserdem auf, sobald die Hälfte von `PARLWIN_PHP_MEMORY_LIMIT` belegt ist.
+- `PARLWIN_DOKUMENT_LESER_SPEICHER` (Standard: `4096M`) So viel Speicher bekommt der Prozess, der ein einzelnes Dokument liest. Jedes Dokument wird in einem eigenen Prozess gelesen, weil das Entpacken der Ströme eines PDF beliebig viel Speicher braucht und ein überschrittenes Limit den Prozess ohne abfangbaren Fehler beendet. Endet dieser Prozess, trägt das Dokument diesen Grund, und der Lauf liest weiter. Beim Nachlesen offener Dokumente beginnt der Lauf kein weiteres Dokument, sobald die Hälfte der PHP-Speichergrenze belegt ist.
 
 Wer nicht auf den stündlichen Auftrag warten will, liest die Dokumente von Hand nach:
 
@@ -441,27 +514,36 @@ Wer nicht auf den stündlichen Auftrag warten will, liest die Dokumente von Hand
 docker compose exec nextcloud-php-fpm php occ parlwin:dokumente-lesen --anzahl=200
 ```
 
-Ein Dokument, das an einer Grenze gescheitert ist, trägt seinen Grund und wird nicht immer wieder versucht. Nach einer angehobenen Grenze holt `--auch-gescheiterte` genau diese zurück:
+Jedes geladene Dokument legt sein Original-PDF in den App-Daten von Nextcloud ab (`appdata_<Instanz>/parlwin/amtliche-dokumente/<Nummer>.pdf`), auch ein Dokument über `PARLWIN_DOKUMENT_MAX_MB`. Die Ansicht zeigt dieses PDF über `GET /apps/parlwin/geschaefte/{id}/amtliche-dokumente/{dokumentId}/original`; ohne Anmeldung liefert Nextcloud es nicht aus. Ein Dokument, das vor Version 1.10.3 gelesen wurde, hat noch kein Original: Der stündliche Auftrag, jede Synchronisation und der Befehl oben holen es nach. Ist die geladene Datei dieselbe wie beim letzten Lesen, gemessen an ihrer Prüfsumme, wird sie nur abgelegt und nicht noch einmal zerlegt. Eine grössere `--anzahl` erhöht die Zahl der Dokumente, die der Befehl in einem Lauf nachliest. Die Speicherprüfung kann den Lauf früher beenden; ein erneuter Aufruf arbeitet den verbleibenden Bestand weiter ab.
+
+Die Suche greift auch in den Inhalt der Dateien im Ordner «Fraktion» (PDF, `.docx`, `.odt`, `.txt`, `.md`). Den Text liest derselbe stündliche Auftrag, nur für neue und geänderte Dateien, und vergisst den Text gelöschter Dateien:
+- `PARLWIN_DATEI_PRO_LAUF` (Standard: `200`) So viele Dateien des Ordners «Fraktion» liest ein Lauf höchstens; der nächste Lauf liest die übrigen.
+
+Wer nicht auf den stündlichen Auftrag warten will, liest die Dateien von Hand; der Befehl nennt die Zahl der Dateien, der gelesenen und der entfernten und die Dauer:
+
+```bash
+docker compose exec nextcloud-php-fpm php occ parlwin:dateien-lesen --anzahl=1000
+```
+
+Ein Dokument, das an einer Grenze gescheitert ist, trägt seinen Grund und wird nicht immer wieder versucht; dasselbe gilt für ein Original, dessen Abruf scheiterte. Nach einer angehobenen Grenze oder wenn die Quelle wieder erreichbar ist, holt `--auch-gescheiterte` genau diese zurück:
 
 ```bash
 docker compose exec nextcloud-php-fpm php occ parlwin:dokumente-lesen --anzahl=200 --auch-gescheiterte
 ```
 
 Variablen für den Speicher:
-- `PARLWIN_PHP_MEMORY_LIMIT` (Standard: `1024M`) Die Speichergrenze von PHP auf der Kommandozeile im Container, gültig für `occ`, den Hintergrundauftrag und die Synchronisation; die Compose-Dateien reichen diese Variable durch. Der Start des Containers schreibt den Wert in ein eigenes ini-Verzeichnis, das `PHP_INI_SCAN_DIR` zusätzlich zum Standard nennt. Ohne diese Datei gälte dort `MEMORY_LIMIT` des Images (Standard `1000M`). Ein Budgetbuch braucht beim Einlesen 574,7MB, gemessen am Buch 2027. Für die Anfragen an php-fpm gilt `MEMORY_LIMIT` des Images `mwaeckerlin/nextcloud:php-fpm` (Standard `1000M`): Das Image setzt diese Grenze beim Start von php-fpm, und sie übersteuert jede ini-Datei.
+- `PARLWIN_PHP_MEMORY_LIMIT` (Standard: `1024M`) Die Speichergrenze von PHP auf der Kommandozeile im Container, gültig für `occ`, den Hintergrundauftrag und die Synchronisation; die Compose-Dateien reichen diese Variable durch. Der Start des Containers schreibt den Wert in ein eigenes ini-Verzeichnis, das `PHP_INI_SCAN_DIR` zusätzlich zum Standard nennt. Ohne diese Datei gälte dort `MEMORY_LIMIT` des Images (Standard `1000M`). Die frühere Dokumentation verzeichnet für das Budgetbuch 2027 einen Bedarf von 574,7MB in einem einzelnen Prozess. Für die Anfragen an php-fpm gilt `MEMORY_LIMIT`: Die Auslieferungsvorlage setzt ausdrücklich `1024M`. Das Image setzt die Grenze beim Start von php-fpm, und sie übersteuert jede ini-Datei.
 - `PARLWIN_BUDGET_MEMORY_LIMIT` (Standard: `1024M`) Die Speichergrenze, die während des Lesens eines Budgetbuchs gilt; danach gilt wieder die der Installation. Sie greift dort, wo die Installation weniger gibt als das Buch braucht, etwa in einer Anfrage an php-fpm oder ausserhalb des mitgelieferten Containers. Ein Buch belegt beim Lesen mehrere hundert Megabyte, mehr, als Nextcloud einer Anfrage standardmässig zugesteht. Wächst das Buch weiter, gehört der Wert hier herauf; eine bereits höhere oder aufgehobene Grenze der Installation bleibt unangetastet.
 
-Die Datei `.env` entsteht aus der Vorlage:
+Die folgenden Befehle laufen im Wurzelverzeichnis des Checkouts. Bei einer neuen Installation wird `.env` aus der Vorlage erstellt und mit den eigenen Werten ergänzt. Bei einer bestehenden Installation bleiben die vorhandene Datei und ihre Kennwörter erhalten.
 
 ```bash
-cd parliament-winterthur-tool
 cp .env.sample .env
 ```
 
-Starten:
+Der folgende Befehl startet den Entwicklungs-Stack:
 
 ```bash
-cd parliament-winterthur-tool
 npm run start:daemon
 ```
 
@@ -478,10 +560,9 @@ Für den lokalen Betrieb gilt ausserdem:
 - `parlwin-watcher.php` im Container `nextcloud-php-fpm` aktiviert die App beim Start, sobald Nextcloud installiert ist.
 - Das Volume `apps` auf `/app/custom_apps` hält die Apps von Nextcloud. Das Verzeichnis `parlwin` darin ersetzt der Start des Containers jedes Mal durch die Fassung aus dem Image (`docker/parlwin-bootstrap.php`), also läuft nach jedem Neubau die Oberfläche aus dem Image.
 
-Stoppen:
+Der folgende Befehl beendet den Entwicklungs-Stack:
 
 ```bash
-cd parliament-winterthur-tool
 npm stop
 ```
 
@@ -514,6 +595,80 @@ Die Dienste `nextcloud-nginx` und `nextcloud-php-fpm` werden aus `Dockerfile.ngi
 - `collabora/code`
 - `parlwin-realtime` (WebSocket-Verteiler auf Node, gebaut aus `Dockerfile.realtime`)
 
+## Administration
+
+### Voraussetzungen
+
+Die bereitgestellten Images enthalten Nextcloud und die benötigte PHP-Laufzeit. Die Linien und der Aktualisierungsweg stehen unter «Images je Nextcloud-Linie».
+
+Bei der Installation in eine bestehende Nextcloud-Instanz muss deren PHP-Version zur gewählten Nextcloud-Linie passen. Die App und ihre Laufzeitabhängigkeiten benötigen mindestens PHP 8.2. Das App-Manifest deklariert Nextcloud ab Version 25; die bereitgestellten Image-Linien reichen derzeit von 33 bis 35.
+
+Für den Bau aus dem Quelltext werden zusätzlich Composer sowie Node.js ab 22.11 und npm benötigt. Die Node.js-Untergrenze stammt aus den Anforderungen von `sass-loader` 17.
+
+### Installation im Nextcloud-Apps-Verzeichnis
+
+Gebaut wird die Oberfläche im Wurzelverzeichnis des Repositorys, denn dort liegen `package.json` und der Aufruf von webpack; `parlwin/` hat kein `package.json`. Danach kommen die PHP-Abhängigkeiten in `parlwin/`, und `parlwin/` wird in das Verzeichnis `apps` von Nextcloud kopiert:
+
+```bash
+cd parliament-winterthur-tool
+npm ci
+npm run build:app
+composer install --no-dev --working-dir=parlwin
+cp -r parlwin /path/to/nextcloud/apps/
+```
+
+In der Nextcloud-Administrationsoberfläche unter **Apps** das Plugin **Parlament Winterthur Tool** aktivieren.
+
+### Konfiguration
+
+Nach der Aktivierung in den **Verwaltungseinstellungen** von Nextcloud den Abschnitt **Parlament Winterthur** öffnen. Die erste Synchronisation liest die Fraktionen ein; danach lassen sich die Fraktion und die Nextcloud-Gruppe festlegen.
+
+Die Verwaltung bietet folgende Einstellungen:
+
+- **Fraktion**: die Fraktion, für die das Tool arbeitet; Pflichtauswahl aus den synchronisierten aktiven Fraktionen
+- **Nextcloud-Gruppe**: die Nextcloud-Gruppe der Fraktionsmitglieder, die das Plugin anlegt und nachführt (Einladung per E-Mail)
+- **Automatische Synchronisation**: Zeitplan, wann die Daten geholt werden
+- **Fraktionssitzung**: Modus aktiv oder inaktiv
+- **Fraktionspräsident**: primäre Rolle des Präsidiums
+- **Protokollführer**: primäre Rolle für das Protokoll der Beschlüsse
+- **Stellvertretungen**: befristete Delegation mit `gueltig_von` und `gueltig_bis`
+- **Verbindung in Echtzeit (WebSocket)**: immer aktiv, ohne eigene Adresse in der Konfiguration; angemeldet wird über die laufende Nextcloud-Sitzung
+- **Fraktionsmitglieder ↔ Nextcloud-Benutzer**: ordnet den Parlamentsmitgliedern die lokalen Nextcloud-Benutzer zu und zeigt die verwaisten Benutzer (siehe «Verwaiste Benutzer»)
+
+Die Verwaltungsseite folgt diesen Regeln:
+- **Nextcloud-Gruppe** lässt sich als bestehende Gruppe wählen oder als neuer Gruppenname eintragen; die Seite zeigt an, ob der Name bereits existiert.
+- **Fraktionsraum** (gemeinsamer Ordner und Kalender): Die App stellt ihn über das Administratorkonto bereit und teilt ihn mit der Fraktionsgruppe, beim Öffnen der App und bei jeder Änderung der Fraktionsgruppe. Es gibt dafür weder eine Einstellung «Kalender-Benutzer» noch einen Knopf. Hat ein Mitglied bereits einen eigenen Ordner «Fraktion» mit der Gruppe geteilt, übernimmt die App ihn: Der Ordner bleibt beim Eigentümer als «Fraktion.bak» erhalten, und sein Inhalt kommt in den Ordner der App.
+- **Fraktionsmitglieder zuordnen:** Nach der Wahl der Fraktion erscheinen alle aktiven Mitglieder:
+  - Vorgeschlagener Benutzername: `vorname-nachname` (klein, normalisiert)
+  - Der Benutzername lässt sich ändern und wird in `pw_mitglieder.nextcloud_uid` gespeichert
+  - Die Prüfung vor Ort zeigt, in welchen Gruppen der Benutzer bereits ist
+  - Sammelaktion **Ausgewählte abgleichen**: legt fehlende Benutzer an und nimmt sie in die gewählte Fraktionsgruppe auf; bestehende Benutzer werden aktualisiert und bei Bedarf wieder aktiviert. Ausgewählte verwaiste Benutzer werden aus der Gruppe entfernt und deaktiviert.
+- Die Verwaltungsseite passt sich der Fensterbreite an und verwendet den Standardaufbau der Nextcloud-Einstellungen (`section` und die üblichen Formularfelder) ohne eigene Klassen für die Gestaltung der Eingabefelder.
+
+Bei der Synchronisation von Mitgliedern, Fraktionen und Kommissionen führt die App die konfigurierte Nextcloud-Gruppe für die gewählte Fraktion automatisch nach. Sie sucht die Fraktionsmitglieder über ihre E-Mail-Adresse und nimmt bestehende Benutzer in die Gruppe auf. Bei fehlendem Konto verschickt sie eine Einladung; ein Konto erzeugt erst der ausdrückliche Abgleich ausgewählter Mitglieder. Die automatische Synchronisation entfernt oder deaktiviert keine Benutzer.
+
+### Protokollaufbewahrung
+
+Die Ansicht «Protokoll» enthält Ereignisse der Synchronisation und der Budgetimporte. Standardmässig bleiben sie unbefristet erhalten. Eine positive ganze Zahl im Feld «Protokoll aufbewahren (Tage)» begrenzt ihre Aufbewahrung; beim Schreiben eines Ereignisses entfernt die App die älteren Einträge.
+
+Ein leeres Feld übernimmt `PARLWIN_PROTOKOLL_AUFBEWAHRUNG_TAGE`. Ohne gültige positive Tageszahl im Feld und in der Umgebungsvariable bleibt das Protokoll unbefristet erhalten. Die Frist gilt für das Ereignisprotokoll; Geschäfte, Beschlüsse und Notizfassungen haben ihre eigene Speicherung.
+
+Mit `PARLWIN_EINSTELLUNGEN_AUS=1` sperrt der Betreiber das Speichern über die Einstellungs-Schnittstelle. Für die Protokollaufbewahrung gilt dann ausschliesslich die Umgebungsvariable. Andere bereits gespeicherte App-Einstellungen werden von ihren jeweiligen Diensten weiter gelesen.
+
+`PARLWIN_SITZUNGEN_AUTOMATISCH_OFFEN_MAX` (Standard: `25`) begrenzt, wie viele Sitzungen mit Treffern die Suche in der Ansicht «Sitzungen» von selbst aufklappt. Jede aufgeklappte Sitzung lädt ihre Traktanden und Notizen; eine kurze Suche trifft sonst Dutzende Sitzungen auf einmal. Die übrigen Sitzungen mit Treffern bleiben zugeklappt, und die Ansicht nennt ihre Zahl. Eine ungültige oder leere Angabe gilt als nicht gesetzt.
+
+### Erste Synchronisation
+
+1. Nextcloud unter `https://your-site.com` aufrufen und mit dem Administratorkonto anmelden; das Kennwort steht in `NEXTCLOUD_ADMIN_PASSWORD`.
+2. In den **Verwaltungseinstellungen** von Nextcloud, Abschnitt **Parlament Winterthur**, **Jetzt synchronisieren** klicken und den Abschluss abwarten. Die erste Synchronisation lädt auch die Fraktionen und Mitglieder des Parlaments.
+3. Die eigene Fraktion aus den eingelesenen Fraktionen wählen, die Nextcloud-Gruppe und die E-Mail-Einstellungen festlegen und speichern. Danach die gewünschten Fraktionsmitglieder den Nextcloud-Benutzern zuordnen.
+
+### Verwaiste Benutzer
+
+Die Verwaltung zeigt unter **«Fraktionsmitglieder ↔ Nextcloud-Benutzer»** alle Benutzer der konfigurierten Nextcloud-Gruppe. Wer in der Gruppe ist, aber keinen aktuellen Parlamentseintrag hat, erscheint **durchgestrichen** (Name und E-Mail); Benutzername und Gruppen stehen normal da. «Ausgewählte abgleichen» entfernt nur die angewählten verwaisten Benutzer aus der Gruppe und deaktiviert sie, die anderen bleiben unberührt.
+
+Die automatische Synchronisation entfernt niemanden aus der Gruppe. Benutzer entfernt oder deaktiviert nur «Ausgewählte abgleichen», mit ausdrücklicher Auswahl durch die Verwaltung. Als verwaist erscheint ein Konto der Nextcloud-Gruppe, das keinem der ermittelten aktiven Fraktionsmitglieder zugeordnet ist. Dazu können frühere Mitglieder und Mitarbeiter ohne Parlamentsmandat gehören.
+
 ### Synchronisation
 
 Von Hand startet der Administrator die Synchronisation auf der Kommandozeile:
@@ -542,7 +697,7 @@ Ein Budgetjahr neu aus dem Budgetbuch einlesen, etwa wenn die Datenbank eine feh
 php /path/to/nextcloud/occ parlwin:budget-reimport 2026
 ```
 
-Mit `--purge` werden zusätzlich alle Anträge und Pauschalanträge des Jahres gelöscht, das Jahr beginnt also vollständig von vorn:
+Mit `--purge` werden zusätzlich die Anträge des Jahres samt ihren Notizen und Notizfassungen, die zugehörigen Entscheide und die Pauschalanträge gelöscht. Andere Budgetnotizen bleiben erhalten:
 
 ```bash
 php /path/to/nextcloud/occ parlwin:budget-reimport 2026 --purge
@@ -567,7 +722,6 @@ Den Cron von Nextcloud ruft der mitgelieferte Container selbst auf: `parlwin-wat
 
 Der Hintergrundauftrag nutzt denselben Befehl wie die Verwaltung (`--source=background-job`). Ein automatisch gestarteter Lauf erscheint darum ebenfalls im Fortschritt der Verwaltung (`/sync/status`), mit Quelle, Stand und voraussichtlicher Restzeit.
 
-
 ## Entwicklung
 
 ```bash
@@ -583,15 +737,29 @@ npm run lock:aktualisieren   # erzeugt package-lock.json mit dem npm des Baus ne
 
 `parlwin/vendor` ist git-ignoriert und entsteht im Bau: Die Stufe `php-deps` von `Dockerfile.php-fpm` installiert mit `composer install --no-dev` genau die Fassungen aus `parlwin/composer.lock` für das ausgelieferte Image, die Stufe `php-deps-test` dieselben samt PHPUnit. `npm run composer:update` holt die zweite auf den Rechner, also braucht der Rechner weder Composer noch PHPUnit. Die Tests nehmen immer dieses PHPUnit. Ein PHPUnit des Rechners wäre eine zweite, andere Fassung und gäbe über denselben Tests ein anderes Ergebnis.
 
-`npm run composer:update -- --lock` gehört zu jeder Änderung an `parlwin/composer.json`. Das Skript löst die Abhängigkeiten in der Stufe `composer-lock` von `Dockerfile.php-fpm` neu auf, schreibt `parlwin/composer.lock`, prüft sie in der Stufe `php-audit` mit `composer audit --locked --no-dev` und holt danach `parlwin/vendor`. Meldet das Audit eine Lücke, bricht das Skript ab, und `parlwin/vendor` bleibt unverändert. Jede Fassung in `parlwin/composer.lock` ist mindestens zwei Wochen alt; das Feld `time` jedes Pakets nennt ihr Erscheinungsdatum.
+Nach jeder Änderung an `parlwin/composer.json` erzeugt folgender Befehl die Lockdatei neu:
 
-Die Obergrenzen in `parlwin/composer.json` halten Fassungen fern, die beim Festlegen jünger als zwei Wochen waren: `league/commonmark` unter 2.10.5, denn 2.10.5 bis 2.10.7 erschienen vom 2026-10-30 an; `phpunit/phpunit` unter 13.4, denn 13.4.0 bis 13.4.3 tragen die Lücke CVE-2026-119193, und die Behebung 13.4.4 erschien am 2026-10-27. Unter `conflict` stehen `nette/schema` ab 1.4.0 (2026-10-22), `phpunit/php-code-coverage` ab 14.5.0 (2026-10-30), `sebastian/git-state` ab 1.1.0 (2026-10-21) und `symfony/polyfill-mbstring` ab 1.43.1 (1.43.3 vom 2026-10-28). `conflict` begrenzt Pakete, die nur über eine andere Bibliothek kommen, ohne sie zu einer eigenen Abhängigkeit zu machen. Eine Obergrenze fällt weg, sobald die Fassungen, die sie ausschliesst, zwei Wochen alt sind, für alle spätestens am 2026-11-16. Dieses Datum steht in `extra.comment-obergrenzen`, und danach schlägt `parlwin/src/js/tests/abhaengigkeiten-sicherheit.test.js` fehl.
+```bash
+npm run composer:update -- --lock
+```
+
+Das Skript löst die Abhängigkeiten in der Stufe `composer-lock` von `Dockerfile.php-fpm` neu auf, schreibt `parlwin/composer.lock`, prüft sie in der Stufe `php-audit` mit `composer audit --locked --no-dev` und holt danach `parlwin/vendor`. Meldet das Audit eine Lücke, bricht das Skript ab, und `parlwin/vendor` bleibt unverändert. Jede Fassung in `parlwin/composer.lock` ist mindestens zwei Wochen alt; das Feld `time` jedes Pakets nennt ihr Erscheinungsdatum.
+
+Die Obergrenzen in `parlwin/composer.json` halten Fassungen fern, die beim Festlegen jünger als zwei Wochen waren: `league/commonmark` unter 2.10.8, denn 2.10.8 bis 2.10.10 erschienen vom 2026-11-24 an; `smalot/pdfparser` unter 2.14.0 (2026-11-27); `phpunit/phpunit` unter 13.4.8 (2026-11-19). Von 13.4 an nimmt Composer damit höchstens 13.4.7; 13.4.0 bis 13.4.3 tragen die Lücke CVE-2026-119193, die 13.4.4 behebt. Unter `conflict` stehen `nikic/php-parser` ab 5.10.0 (2026-11-28) und `php-cs-fixer/shim` ab 3.95.32 (2026-11-17). `conflict` begrenzt Pakete, die nur über eine andere Bibliothek kommen, ohne sie zu einer eigenen Abhängigkeit zu machen. Eine Obergrenze fällt weg, sobald die Fassungen, die sie ausschliesst, zwei Wochen alt sind: `php-cs-fixer/shim` 3.95.32 am 2026-12-01 um 18:09 UTC, `phpunit/phpunit` 13.4.8 am 2026-12-03, `league/commonmark` 2.10.8 am 2026-12-08, `smalot/pdfparser` 2.14.0 am 2026-12-11 und `nikic/php-parser` 5.10.0 am 2026-12-12. Das nächste Prüfdatum ist der 2026-12-01. Dieses Datum steht in `extra.comment-obergrenzen`, und danach schlägt `parlwin/src/js/tests/abhaengigkeiten-sicherheit.test.js` fehl.
 
 Die Architektur mit Diensten, Bausteinen, Abläufen und Entscheidungen steht in [ARCHITECTURE.md](ARCHITECTURE.md); `npm run build:doc` zeichnet ihre Diagramme nach `doc/`.
 
 ### Tests ausführen
 
+Der Integrationsabschnitt `int:geschaeft-verschwindet` prüft eine aus der kontrollierten Parlamentsquelle verschwundene ID bis zur Löschmarkierung und zum erhaltenen Datenbankeintrag. Der vorhandene Kontext-Browserfall prüft den gemeinsamen Sync-Lauf zweier verschiedener Administratoren und den sichtbaren Fortschritt beider Seiten. Die Tests stellen die Quelle wieder her und entfernen den eigens angelegten zweiten Administrator.
+
 Ein vollständiges Verzeichnis aller Tests, nach Testart gruppiert und je Test mit der abgedeckten Funktionsnummer aus [FEATURES.md](FEATURES.md), steht in [TESTS.md](TESTS.md).
+
+Eine Auswahl von PHP-, JavaScript-, Compose- oder Audit-Tests startet keinen Nextcloud-Stack. Für das vollständige Inventar baut der Lauf das PHP-Testimage und sammelt die PHP-Fälle darin. Die Playwright-Fälle werden mit `--list` gesammelt; die nicht ausgewählten Tests bleiben im Inventar. Ohne Stack sammelt sie ein eigener Container ohne Netz aus dem Playwright-Image, der sich danach selbst entfernt; der Stand der E2E-Stacks und ihr gespeicherter Ersteller bleiben dabei unberührt.
+
+Jede Quellkopie der npnp-Prüfung erhält eine eigene Git-Wurzel mit einem Index ihrer erfassten Dateien und Dateimodi. Beim Anlegen dieses Index bleiben Git-Konfiguration, Hooks, Templates und Filter des Benutzerkontos ausgeschlossen. Die installierten Node-Pakete bleiben als symbolischer Link ausserhalb des Index erhalten. Auch eine weitere Kopie aus der Testphase verwendet deren eigenen Quellstand.
+
+Die Testbefehle laden keine `.env`-Datei des Projektverzeichnisses automatisch. Docker Compose erhält in den Testskripten und den zentralen Prozesshelfern `COMPOSE_DISABLE_ENV_FILE=1`; eine ausdrücklich angegebene `--env-file` und bereits gesetzte Prozessvariablen bleiben wirksam. Vitest verwendet `envDir: false` in der Projektkonfiguration und zusätzlich im gemeinsamen API-Einstieg vor Sammlung und Ausführung. Das API-Override gilt auch bei eigenen `--root`- oder `--config`-Argumenten. Vor dem Import der Konfiguration wertet der Einstieg die native CLI aus, einschliesslich `-r`, `-c` und der Schreibweise mit Gleichheitszeichen. Er verwendet die Resolver und die Suchreihenfolge der geladenen Vitest-Fassung und prüft die tatsächlich gewählte Root- und Konfigurationsquelle. Gültige eigene Unterordner und Konfigurationspakete bleiben möglich; fremde oder symbolische Konfigurationspfade werden vor ihrem Import abgewiesen, auch bei automatischer Auswahl. Die Prüfung verwendet ausschliesslich eigene synthetische dotenv-Dateien; normale Befehle für Bau, Start und Auslieferung behalten ihre Konfiguration.
 
 Alle Tests (Klassen und Dienste, Abfragen gegen die echte Webseite, e2e) im Wurzelverzeichnis des Projekts:
 
@@ -600,9 +768,33 @@ cd parliament-winterthur-tool
 npm test
 ```
 
-Der Lauf ruft jede Gruppe aus `tests/run-all.sh` auf: `php-unit`, `php-pdf`, `js` (vitest), `php-live`, `compose` (Compose-Vertrag), `image` (Image-Vertrag), `quelle` (Vertrag der lokalen Quelle `parlwin-quelle`), `audit` (npm audit), `composer-audit` (composer audit über `parlwin/composer.lock`) und die E2E-Tests. Den Lint (`lint`) ruft `tests/run-all.sh lint` einzeln auf; im Lauf steht er nicht, weil ESLint im Projekt keine Konfiguration hat. Für die E2E-Tests baut er ein Compose-Projekt für Chromium (`parlwin_e2e_chromium`, mit dem iPhone-Projekt) und, wenn der Speicher reicht, eines für Firefox (`parlwin_e2e_firefox`) und hält sie bis zum Ende des Laufs. Jedes Image baut er nur, wenn sein Tag aus dem Hash seiner Eingaben noch fehlt. Sind alle Tests grün, schreibt er ihr Urteil ins Journal und nimmt danach auf dem Chromium-Stack die Bilder des Design-Laufs auf, nach `/tmp/parlwin-design/out`; die Aufnahme ist der Fall `bild:aufnahme` und gibt nur mit mindestens einem Bild frei.
+Der Lauf ruft jede Gruppe aus `tests/run-all.sh` auf: `php-unit`, `php-pdf`, `js` (vitest), `php-live`, `compose` (Compose-Vertrag), `image` (Image-Vertrag), `quelle` (Vertrag der lokalen Quelle `parlwin-quelle`), `lint` (ESLint), `audit` (npm audit der App), `realtime-audit` (npm audit des Echtzeit-Dienstes), `composer-audit` (composer audit über `parlwin/composer.lock`) und die E2E-Tests. Für die E2E-Tests baut er ein Compose-Projekt für Chromium (`parlwin_e2e_chromium`, mit dem iPhone-Projekt) und, wenn der Speicher reicht, eines für Firefox (`parlwin_e2e_firefox`) und hält sie bis zum Ende des Laufs. Jedes Image baut er nur, wenn sein Tag aus dem Hash seiner Eingaben noch fehlt. Sind alle Tests grün, schreibt er ihr Urteil ins Journal und nimmt danach auf dem Chromium-Stack die Bilder des Design-Laufs auf, nach `/tmp/parlwin-design/out`; die Aufnahme ist der Fall `bild:aufnahme` und gibt nur mit mindestens einem Bild frei.
 
-Der Lauf schreibt jeden Test vor dem Start und nach dem Ergebnis in das Journal `tests/.regression/journal.jsonl`. Bricht er ab, setzt der nächste `npm test` mit dem unterbrochenen Test fort und behält jeden grünen. Ist ein Test rot, führt der nächste Aufruf nur die roten und die von ihnen abhängigen Tests aus, die noch nie grün waren; sind danach alle grün, folgt im selben Aufruf die vollständige Schlussregression. Nur sie gibt einen Stand frei, und nur, wenn auch die Aufnahme der Bilder grün ist und der Quellstand am Ende derselbe ist wie am Anfang. Bricht der Lauf in der Aufnahme ab, nimmt der nächste `npm test` nur die Bilder auf. `php-live`, `audit` und `composer-audit` fragen Dienste ausserhalb des Projekts und laufen in jeder Schlussregression; eine andere Gruppe, deren Eingaben seit ihrem letzten grünen Lauf gleich sind, läuft nicht erneut. Ein roter Test hält die von ihm unabhängigen nicht auf.
+`npm run lint` prüft JavaScript und Vue unter `parlwin/src` mit `.eslintrc.cjs`, `eslint:recommended` und `plugin:vue/vue3-essential`. Die Konfiguration erhält die bestehenden deutschen Komponentennamen ausdrücklich. Im gemeinsam gehaltenen Formularobjekt von `BudgetAntragForm` bleiben Änderungen einzelner Werte zulässig; eine Neuzuweisung des Props bleibt ein Fehler. Die bestehenden Einrückungen und die Formatierung der Vorlagen bleiben erhalten.
+
+Der Echtzeit-Dienst installiert seine eigenen Abhängigkeiten beim Imagebau mit `npm ci` aus `realtime-server/package-lock.json`. `npm run lock:realtime` aktualisiert diese Datei. `npm run test:realtime-audit` prüft das zugehörige Manifest; dieselbe Prüfung gehört zur vollständigen Regression. `int:realtime` vergleicht die tatsächlich im Container installierte WebSocket-Bibliothek mit der festgelegten Fassung.
+
+Nach dem Austausch der Realtime-Quelle startet die Prozessmessung das Programm des laufenden Hauptprozesses über `/proc/1/exe`. Damit benötigt sie keinen Eintrag für `node` in `PATH`. Ein fehlgeschlagener Aufruf meldet seinen Exit-Code und die Ausgabe von `stderr`; der Lauf speichert dann keine neue Messung.
+
+`int:talk-janus`, `int:talk-audio` und `int:talk-relay` verwenden das zuvor bereitgestellte Image `mwaeckerlin/nextcloud:talk-media-test`. Der Lauf prüft dessen Image-ID und die tatsächlichen Prüfquellen vor dem Import. Die Abschnitte messen Audioübertragung über Janus, einen Talk-Anruf mit zwei echten Benutzern und denselben Anruf mit erzwungenem TURN-Relay. Beide Talk-Teilnehmer müssen Audio empfangen und sich mit MCU-Unterstützung anmelden. Der Relay-Fall verlangt bei beiden Teilnehmern tatsächlich ausgewählte Relay-Kandidaten. Der Browser läuft in den bestehenden Bridge-Netzen und entfernt Raum und Benutzer nach dem Anruf. Die gemeinsamen Prüfprogramme bleiben im Nextcloud-Image. Die Abschnitte benötigen `aufbau:benutzer`.
+
+`int:talk-turn-udp`, `int:talk-turn-tcp` und `int:talk-turn-authentication` führen die gemeinsamen Nextcloud-Prüfprogramme für TURN aus. UDP und TCP müssen Nutzdaten in beide Richtungen übertragen und ihre Zuordnung freigeben; falsche Zugangsdaten müssen abgewiesen werden. `int:talk-turn-config` liest die tatsächliche Talk-Konfiguration, führt die gemeinsame Registrierung erneut aus und prüft in einem neuen PHP-Prozess, dass ein manuell eingetragener TURN-Server erhalten bleibt. Anschliessend stellt die Prüfung die vorherige Serverliste wieder her. Alle vier Abschnitte benötigen `aufbau:benutzer` und ein bereitgestelltes Medienimage mit genau den gebundenen Prüfquellen.
+
+`int:websocket-appfreigabe` liest vor der Gruppenbeschränkung beide HTTP-Ausgangswerte und prüft danach die tatsächliche App-Freigabe vor dem WebSocket-Verbindungsaufbau. `PARLWIN_E2E_APPFREIGABE_TIMEOUT` setzt für die HTTP-Abrufe und ihre Wiederholungen standardmässig eine Frist von 15s und verlangt eine positive endliche Zahl. Jeder cURL-Abruf erhält die verbleibende Frist. Nach dem Ende des Docker-Aufrufs prüft der Helfer die Frist erneut und weist eine verspätete Antwort zurück. Der synchrone Docker-Aufruf wartet auf sein tatsächliches Ende; ein blockierter Docker-Daemon kann die Rückkehr deshalb über die HTTP-Frist hinaus verzögern. Bei Erfolg und Fehler stellt der Abschnitt den gespeicherten Appconfigwert wieder her und prüft beide ursprünglichen HTTP-Statuswerte sowie die erneute WebSocket-Zulassung.
+
+Die Datenbankprüfung `int:sync-protokoll` verwendet für den tatsächlichen `MigrationService` dieselbe konkrete `OC\DB\Connection` wie Nextclouds offizieller occ-Migrationsaufrufer. `int:sync-protokoll-race` bezieht die Verbindung für EreignisService und Mapper über die öffentliche Schnittstelle `\OCP\Server::get(\OCP\IDBConnection::class)`. Die Prüfungen führen die Migration wiederholt aus und messen einen tatsächlichen Konflikt der eindeutigen Laufkennung gegen die Datenbank des Teststacks.
+
+Der PHP-Helfer für `int:websocket-appfreigabe` gibt seinen nativen cURL-Handle mit `unset` frei. Ein PHP-Test führt den Freigabeschritt aus dem tatsächlichen Heredoc mit einem strengen Handler für `E_DEPRECATED` aus und prüft die Freigabe über `WeakReference`.
+
+`BootstrapKindExitTest` führt den tatsächlichen PHP-Wrapper mit privaten Datei-Gegenstellen aus. Native PHP-Kinder liefern Exitcodes, Standardausgabe und Fehlerausgabe; ein eigener kurzlebiger Watcher prüft das Aufräumen nach seinem Ende. Der Test protokolliert die geladene PCNTL-Erweiterung und den tatsächlich verwendeten SIGCHLD-Handler. Der gemeinsame Office-Bootstrap ist in dieser Prüfung durch eine eigene Gegenstelle ersetzt.
+
+Der Stack speichert seinen tatsächlichen Ersteller im vorhandenen `stack.json`. Für einen direkten menschlichen Aufruf erzeugt er vor dem ersten eigenen Aufbau eine lokale UUID; ein Aufruf aus der Queue verwendet deren Owner. Dienste, Netzwerke und Volumes erhalten diese Zuordnung. Vor Aufbau und Abbau prüft er die tatsächlichen Ressourcen; unbekannte oder fremde bleiben erhalten. Direkte `test:stack`-Aufrufe verwenden die vorhandene Testsperre und benötigen keine Queue. Ein fehlgeschlagener Abbau oder ein verbliebenes Volume erhält den Stand für den nächsten Versuch.
+
+Der Oberflächenbau kopiert aus der nach einem erfolgreichen `docker create` gespeicherten Container-ID. Vor dem Kopieren und Entfernen prüft er die eigenen Erstellerlabels. Eine Namenskollision führt zu einem Fehler, bevor er einen vorhandenen Container verwendet. Das Verzeichnis `app-bau-*` in der Testablage erhält die CID-Datei und `resource.json`; fehlgeschlagenes Aufräumen bleibt als `cleanup_failed` dokumentiert. Verwaltete PHP-Aufrufe verlangen vor dem Start dieselbe Queue-Zuordnung und die tatsächliche Aufnahme ihres Projekts in den eigenen Queue-Eintrag.
+
+Die Konsole zeigt auch die letzte Ausgabe eines Kindprozesses an, wenn sie ohne Zeilenumbruch endet. `still` unterdrückt weiterhin die Konsolenausgabe; Protokoll, Exitcode und die Verarbeitung der Zeilen bleiben erhalten.
+
+Der Lauf schreibt jeden Test vor dem Start und nach dem Ergebnis mit seinem Quellstand in das Journal `tests/.regression/journal.jsonl`. Bricht er ab, setzt der nächste `npm test` mit den unterbrochenen oder roten Tests und ihren nötigen Voraussetzungen fort; bereits grüne Ergebnisse bleiben erhalten. Anschliessend prüft ein Nachlauf nur die Tests, die auf dem aktuellen Quellstand noch nicht bestanden haben. Für die Freigabe müssen alle Pflichtprüfungen und die Aufnahme auf diesem Stand grün sein, und der Quellstand darf sich während des Laufs nicht ändern. Ein freigegebener Lauf startet auf unverändertem Stand weder Tests noch Bilder erneut. Nach einer Quellenänderung holt derselbe logische Lauf die fehlenden Prüfungen auf dem neuen Stand nach. Bricht er in der Aufnahme ab, setzt er nur dort fort. `php-live`, `audit` und `composer-audit` fragen externe Dienste und verwenden deshalb keinen früheren Gruppencache; ein bereits grünes Ergebnis auf dem aktuellen Quellstand zählt auch für sie im Nachlauf. Andere Gruppen können unveränderte Eingaben über ihren Gruppencache wiederverwenden. Ein roter Test hält die von ihm unabhängigen Prüfungen nicht auf.
 
 Ein Playwright-Test, der auf dem Ergebnis eines anderen Tests derselben Datei und desselben `describe`-Blocks aufbaut, nennt dessen Titel mit der Annotation `braucht`, und eine Reparaturrunde führt den Vorgänger mit aus. Steht im selben `describe`-Block kein Test mit diesem Titel, bricht das Inventar mit einer Meldung ab. Beendet ein Signal (SIGINT, SIGTERM, SIGHUP) den Lauf, entfernt er jeden Container der Tests, in dem gerade Playwright läuft; der nächste Aufruf legt ihn neu an.
 
@@ -610,17 +802,38 @@ Ein Playwright-Test, der auf dem Ergebnis eines anderen Tests derselben Datei un
 | --- | --- |
 | `npm test -- --list` | Inventar mit Nummer, Kennung und Voraussetzungen jedes Tests |
 | `npm test -- --from <kennung> --to <kennung>` | nur dieser Bereich (Kennung oder Nummer aus `--list`), ohne Freigabe |
+| `npm test -- --groups php-unit,js --match <muster>` | die passenden Kennungen dieser Gruppen, mit vollständigem Inventar und ohne Freigabe |
 | `npm test -- --neu` | ein neuer Lauf statt Fortsetzen |
 | `npm test -- --ohne-bild` | ohne die Bilder des Design-Laufs; ohne sie gibt der Lauf nicht frei |
+| `npm test -- --bild <ziel>` | Bilder des Design-Laufs im angegebenen Zielverzeichnis ablegen |
 | `npm test -- --behalten` | die Stacks bleiben nach einem freigegebenen Lauf stehen |
-| `npm test -- --npnp <datei.json>` | zuerst die Doppelprüfung nach der Datei, dann die Schlussregression und die Bilder |
+| `npm test -- --npnp <datei.json>` | zuerst die Doppelprüfung nach der Datei, dann der Nachlauf offener Pflichtprüfungen und die Bilder |
+| `npm test -- --npnp <datei.json> --npnp-only` | nur die angegebenen Beweisphasen, ohne Freigabe |
 | `npm run test:stack -- ab` | baut die Stacks des Laufs ab |
 
-Eine Gruppe allein, ohne Journal: `bash tests/run-all.sh <gruppe>`, etwa `bash tests/run-all.sh php-unit`. Nach `--` folgen Argumente für das Werkzeug, etwa `--filter` für PHPUnit. `npm run test:unit` und die übrigen Skripte `test:*` führen ihren Teil der Tests einzeln aus, ebenfalls ohne Journal. Zwei sind anders: `test:ci` ruft `npm test` ohne die E2E-Tests auf und schreibt das Journal, und `test:stack` ruft `tests/regression/stack.mjs` auf. Dort baut `auf` die Stacks für Chromium und Firefox auf, ohne zu prüfen, ob der Speicher für den zweiten reicht, und führt dabei jeden Abschnitt von `run-compose-e2e.sh` aus, der im vollen Lauf vor Playwright steht; ein roter Abschnitt des Aufbaus bricht ab, von den übrigen meldet es die roten. `ab` baut die Stacks ab, `status` nennt ihren Stand, und `bild [<ziel>]` nimmt die Bilder des Design-Laufs auf, ohne Angabe nach `/tmp/parlwin-design/out`. `--browser chromium` oder `--browser firefox` beschränkt `auf`, `ab` und `status` auf einen Stack.
+Eine Gruppe allein startet `bash tests/run-all.sh <gruppe>`, etwa `bash tests/run-all.sh php-unit`, über dasselbe Inventar und Journal. Nach `--` folgen Argumente für das Werkzeug, etwa `--filter` für PHPUnit oder `-t` für Vitest. Die Skripte `test:unit`, `test:pdf`, `test:live`, `test:js`, `test:compose` und `test:image` verwenden ebenfalls diesen Weg. `--from`, `--to` und `--resume` bleiben auch bei einem Einzelaufruf verfügbar. Neue Fälle werden vorab aus PHPUnit und Vitest gesammelt; die Inventarliste braucht keinen Nextcloud-Stack. Vitest sammelt die Testdateien mit der Projektkonfiguration. Archivierte Quellkopien unter `tests/.regression` bleiben ausserhalb des Inventars. Eine Betriebssystem-Sperre verhindert gleichzeitige Schreiber und wird auch beim Verlust des aufrufenden Prozesses freigegeben. Die gewählte Laufzeit steht beim Beginn jeder Gruppe im Journal und wird nach deren Ende erneut verglichen. `test:ci` ruft `npm test` ohne die E2E-Tests auf. `test:stack` ruft `tests/regression/stack.mjs` auf: `auf` baut die Stacks für Chromium und Firefox auf, ohne zu prüfen, ob der Speicher für den zweiten reicht, und führt dabei jeden Abschnitt von `run-compose-e2e.sh` aus, der im vollen Lauf vor Playwright steht; ein roter Abschnitt des Aufbaus bricht ab, von den übrigen meldet es die roten. `ab` baut die Stacks ab, `status` nennt ihren Stand, und `bild [<ziel>]` nimmt die Bilder des Design-Laufs auf, ohne Angabe nach `/tmp/parlwin-design/out`. `--browser chromium` oder `--browser firefox` beschränkt `auf`, `ab` und `status` auf einen Stack.
 
-Die Datei der Doppelprüfung nennt unter `schalter` die Schalter im Format `[Kennung, Datei, Zeile, alt, neu, Art]` und unter `phasen` je Phase ihren Namen (`name`), die Kennungen der eingeschalteten Schalter (`schalter`), die Tests und die Erwartung. Die Tests einer Phase stehen unter `vitest` (`dateien`, `t`), `php` (`filter`), `compose`, `lint` und `e2e` (`dateien`, `grep`). Die Erwartung steht unter `rot` und `gruen`, je mit Teilen von Kennungen, und `uebrige` sagt, ob jeder nicht genannte Test grün sein muss (`gruen`, der Wert, der gilt, wenn nichts gesetzt ist). Ein Schalter der Art `alle` gilt in jedem Schritt der Phase, einer der Art `vitest` oder `php` nur in diesem Schritt. Für den Schritt `e2e` baut ein Schalter in `parlwin/src` die Oberfläche in der Stufe `app-build` von `Dockerfile.php-fpm`, und ein Schalter in einer anderen Datei unter `parlwin/` geht als Datei mit; ein Schalter ausserhalb von `parlwin/` wirkt im Stack nicht, und der Lauf meldet das. Vor diesem Schritt entfernt der Lauf je Stack den Container `nextcloud-php-fpm`, spielt die Datenbank und das Volume `data` auf den Stand zurück, den die Browser-Tests im vollen Lauf vorfinden, legt den Container aus dem Image neu an, kopiert die neu gebaute Oberfläche (`js/`, `css/`) und die geschalteten Dateien hinein und startet ihn. Nach jedem Schritt liegen die geschalteten Dateien wieder so da wie vorher, auch nach einem Abbruch.
+Die Bildaufnahme umfasst auch die geladene Sitzungsübersicht sowie Kommissionen mit ausgeschaltetem Aktivfilter und geöffneten Mitgliederlisten. Beide Zustände verwenden vorhandene Daten und die bestehenden Bildschirm- und Papierformate; die Bilder und jede gerenderte PDF-Seite werden einzeln beurteilt.
 
-Speicher: Vor dem zweiten Stack misst der Lauf `MemAvailable` und den Bedarf des ersten Stacks (`docker stats`) und startet ihn nur, wenn danach 8GiB frei bleiben; sonst laufen alle Browser im Chromium-Stack. vitest läuft mit zwei Workern. Alle 30 Sekunden stehen `MemAvailable` und die Werte der eigenen cgroup (`memory.current`, `memory.high`, `memory.max`, `memory.events`) in `tests/.regression/speicher.jsonl` und im Protokoll `tests/.regression/lauf.log`. Die Dauer jeder Phase steht in beiden und im Journal.
+Auch `npm run test:e2e`, die vorhandenen gezielten E2E-Skripte und direkte Aufrufe von `tests/e2e/run-compose-e2e.sh` verwenden das gemeinsame Inventar und Journal mit Bereich und Wiederaufnahme. `--nur` erhält die genauen Abschnittskennungen aus `--liste`, einschliesslich `aufbau:*` und `int:playwright`; die reine Ausgabe von `--liste` und `--umgebung` bleibt unverändert. `npm run test:e2e:browser` sammelt seine Auswahl mit Playwright selbst. Datei, `--project`, `--grep` und zusätzliche Reporter bleiben wirksam; die für das Journal erforderlichen Reporter werden ergänzt. Nicht gewählte Nachbarn bleiben im vollständigen Inventar.
+
+Einzelaufrufe sammeln ihre Auswahl mit dem Filter des jeweiligen Werkzeugs, zusätzlich zum vollständigen Inventar. Das erhält auch die Kurzschreibweise von PHPUnit für nummerierte oder benannte Datensätze. Für eine Reparatur schreibt der Lauf die nativen PHPUnit-Kennungen aus dem tatsächlichen Inventar mit vollem Namensraum und Datensatzkennung in eine Datei. Die Hostdatei erhält Leserechte `0444` in einem privaten Verzeichnis. Der Lauf erzeugt den unprivilegierten Testcontainer mit `init` zunächst angehalten. Verwaltete Aufrufe erstellen dafür einen regulären Compose-Dienst; direkte Aufrufe ohne Queue-Owner verwenden `docker create --init`. Der Lauf kopiert die Auswahl mit `docker cp` nach `/test/phpunit-auswahl.txt` und startet ihn mit `docker start --attach`. PHPUnit liest diese reguläre Datei mit `--test-id-filter-file`. Danach misst der Lauf den Exit-Code des Containers mit `docker inspect`, holt den JUnit-Bericht und entfernt den Container auch bei einem Abbruch. Scheitert das Kopieren des Berichts oder das Entfernen des Containers, wird ein bis dahin erfolgreicher Aufruf zum Fehler. Ein vorhandener Fehler- oder Signalcode bleibt erhalten. Die Meldung nennt den betroffenen Container beziehungsweise das Berichtziel. Signal- und EXIT-Behandlung führen das Entfernen zusammen höchstens einmal aus. Die Übergabe braucht keinen Bind-Mount und keinen langen regulären Ausdruck. Bei JavaScript bindet die native Vitest-API den Namensfilter aus Gruppen- und Testnamen an die jeweilige Datei. Gleichnamige Nachbarn anderer Dateien bleiben ausserhalb der Auswahl. Die genaue JavaScript-Auswahl steht als JSON-Datei in der geprüften Testablage; `PARLWIN_VITEST_AUSWAHL_DATEI` übergibt nur ihren Pfad. Die bisherige JSON-Variable `PARLWIN_VITEST_AUSWAHL` bleibt als Lesepfad erhalten. Die Sammlung leert beide geerbten Auswahlwerte. Sammlung und Ausführung verwenden denselben Einstieg; die übrigen Werkzeugoptionen, Reporter und ursprünglichen Fehlermeldungen bleiben erhalten. Ein eigener TeamCity-Logger hält die Fallereignisse auch bei `--debug` und `--testdox` fest; Warnungen der Zusammenfassung machen den betroffenen Fall rot. Für eine Beweisphase mit `php: {direkt: true, filter: …, argumente: […]}` entsteht eine eigene Git-Wurzel. Der symbolische Link `node_modules` zu den installierten Paketen bleibt über `.git/info/exclude` als Laufzeitabhängigkeit erhalten; die Liste der Quelldateien erfasst die eigenen Git-Dateien. Der tatsächliche Aufruf von `npm run test:unit` liefert sein dauerhaft gespeichertes Journal an die Doppelprüfung.
+
+Die Datei der Doppelprüfung nennt unter `schalter` die Schalter im Format `[Kennung, Datei, Zeile, alt, neu, Art]` und unter `phasen` je Phase ihren Namen (`name`), die Kennungen der eingeschalteten Schalter (`schalter`), die Tests und die Erwartung. Die Tests einer Phase stehen unter `vitest` (`dateien`, `t`), `php` (`filter`), `compose`, `lint`, `int` (Liste vorhandener Integrationskennungen) und `e2e` (`dateien`, `grep`). Die Erwartung steht unter `rot` und `gruen`, je mit Teilen von Kennungen, und `uebrige` sagt, ob jeder nicht genannte Test grün sein muss (`gruen`, der Wert, der gilt, wenn nichts gesetzt ist). Jeder Schritt erhält eine eigene Quellkopie. Geänderte Bytes, geladene Pfade und Dateirechte stehen im Journal und werden vor der Ausführung geprüft; der gemeinsame Arbeitsbaum bleibt bestehen. Die Bibliotheken unter `node_modules` bleiben gemeinsam und werden nicht geändert, die PHP-Bibliotheken gehen mit ins Testimage. Ein Schalter der Art `alle` gilt in jedem Schritt der Phase, einer der Art `vitest` oder `php` nur in diesem Schritt. Für den Schritt `e2e` baut ein Schalter in `parlwin/src` die Oberfläche aus der Kopie in der Stufe `app-build` von `Dockerfile.php-fpm`, und ein Schalter in einer anderen Datei unter `parlwin/` geht als Datei mit. Zusätzlich lässt sich `realtime-server/server.js` im eigenen Echtzeit-Dienst austauschen; der Lauf prüft dessen Eigentümer und misst Datei und Hauptprozess nach dem Neustart. Andere Schalter ausserhalb von `parlwin/` wirken im Stack nicht, und der Lauf meldet das. Vor diesem Schritt entfernt der Lauf je Stack den Container `nextcloud-php-fpm`, spielt die Datenbank und das Volume `data` auf den Stand zurück, den die Browser-Tests im vollen Lauf vorfinden, legt den Container aus dem Image neu an, kopiert die neu gebaute Oberfläche (`js/`, `css/`) und die geschalteten Dateien hinein und startet ihn. Am Ende eines Schritts wird dessen Quellkopie entfernt. Den Browser-Stack und sein Inventar bereitet die Doppelprüfung erst in der ersten E2E- oder Integrationsphase vor. Scheitert diese Vorbereitung, behalten die folgenden Browserphasen denselben Fehler; unabhängige PHP- und JavaScript-Phasen laufen weiter, und ihre Ergebnisse bleiben gespeichert.
+
+Der Ersatztext eines Schalters wird wörtlich in die private Quelldatei übernommen. Dollarzeichen und die folgenden Zeichen bleiben unverändert; der Austausch deutet sie nicht als Platzhalter für den gefundenen Text oder seine Umgebung.
+
+Eine Testgruppe aus einer privaten Quellvariante verwendet deren eigene Ablage unter `tests/.regression`. Der Gruppenaufrufer prüft die gewählte Ablage und legt sie vor der nativen PHP-Auswahldatei bei Bedarf an. Die Auswahldatei entsteht dort, damit der aus der Variante gestartete Helfer sie prüfen kann. Modus `0444`, genaue Kennungen und Containerziel bleiben erhalten. Das äussere Journal und das Gruppenprotokoll bleiben erhalten. Ein ausdrücklich übergebener Ablagewert bleibt wirksam. Die Quellaufnahme verwendet die tatsächliche Git-Auswahl; Dateien des eigenen Laufordners unter `.claude/runs` ändern die Sourceidentität nicht und gelangen nicht in weitere Varianten.
+
+Die Einstellung `PARLWIN_REGRESSION_ABLAGE` legt Journal, Varianten und Ergebnisse in einer eigenen Ablage ab. Erlaubt sind Unterordner von `tests/.regression`, `.claude/runs` im Projekt sowie private Ordner unter `/tmp`. Der gewählte Ordner darf keine symbolischen Links oder geschützten Pfadteile enthalten. `.claude/runs` ist vollständig von Git und allen Docker-Kontexten des Projekts ausgeschlossen. Ein Lauf auf dem Projektdateisystem kann dadurch seine Dateien unabhängig von der persönlichen `/tmp`-Quota speichern.
+
+Die CLI-Testfixtures enthalten auch die importierten Speicherhelfer. Ihre kontrollierten Docker-Gegenstellen schreiben die angeforderte CID-Datei; Image- und Aufräumprüfungen berücksichtigen konfigurierbare Namen und den Nachweis der eigenen Containererzeugung. Die direkte Composer-Audit-Prüfung erhält keine geerbte Queue-Zuordnung. Die Compose-Prüfung verlangt im vollständigen Playwright-Dienst genau einen unveränderten Wartebefehl und im nginx-Dienst keinen zusätzlichen Befehl. Die begrenzte Frist der Quellenprüfung gilt auch bei fehlgeschlagenem Aufräumen.
+
+Speicher: Verwaltete KI-Läufe prüfen vor Image-Bau, PHP- und JavaScript-Inventar, Testgruppen und dem ersten Stack den zusätzlichen Speicherbedarf und verlangen danach mindestens 8GB freien Hostspeicher. Lokale Arbeit muss mit ihrem gesamten zusätzlichen Bedarf innerhalb von `memory.max` und höchstens 90% von `memory.high` bleiben. Reicht das gemeinsame Budget für parallele PDF-, lokale und Stackarbeit nicht, laufen diese Teile nacheinander. Eine erfolglose begrenzte Wartezeit beendet den Aufruf vor dem Start. Ein weiterer Stack berücksichtigt die konfigurierten Testgrenzen und noch nicht belegte Zusagen der vorhandenen Stacks. Verwaltete Vitest-Aufrufe erhalten höchstens zwei Worker; ihre Node-Kindprozesse verwenden höchstens 512MB Heap pro Prozess. Der aufrufende Node-Prozess braucht seine eigene Heapgrenze in seiner Umgebung. Alle 30 Sekunden stehen `MemAvailable` und die Werte der eigenen cgroup (`memory.current`, `memory.high`, `memory.max`, `memory.events`) in `tests/.regression/speicher.jsonl` und im Protokoll `tests/.regression/lauf.log`. Die Dauer jeder Phase steht im Protokoll und im Journal `tests/.regression/journal.jsonl`.
+
+Vitest speichert seine wiederverwendbaren transformierten Module über `test.experimental.fsModuleCache` unter dem projektbezogenen Pfad `tests/.regression/vitest-module-cache`. Die Einstellung verändert `TMPDIR` und `os.tmpdir()` nicht. Module mit `import.meta.glob` oder einem ausdrücklich ausgeschlossenen Cacheeintrag können weiterhin temporäre Transformkopien verwenden. Diese Ausnahme verwendet den bisherigen temporären Pfad.
+
+Die Grenzen der zusätzlichen Test-Compose stehen in `tests/regression/ressourcen.mjs`. `PARLWIN_TEST_MEMORY_<DIENST>` überschreibt eine Dienstgrenze; der Dienstname steht dafür grossgeschrieben mit Unterstrichen anstelle von Bindestrichen. RAM- und RAM-/Swap-Grenze sind gleich. Die ersten Grenzen beruhen auf gespeicherten Verbrauchswerten mit zusätzlicher Reserve; für neue Dienste bestehen vorläufige Annahmen, die vor weiteren Stacks mit tatsächlichen Messungen zu prüfen sind. Die Produktions-Compose erhält dadurch keine neuen Grenzen. `PARLWIN_TEST_STACK_BUDGET` ist standardmässig `7g` und bezeichnet den Speicher, den ein Stack für die Startentscheidung braucht: Gemessen in 3633 Stichproben alle 30 Sekunden belegte er höchstens 5,33GB (Firefox) und im Median 2,2GB; das Budget ist die höchste Spitze plus 30% Reserve. Die Summe der Grenzen je Dienst (14,4GB) ist es nicht, sie bleibt die Obergrenze je Container. Die Wartezeit vor einem Start ohne genug freien Speicher beträgt höchstens 30 Sekunden, damit ein wartender Lauf die Warteschlange nicht hält. `PARLWIN_TEST_BUILD_MEMORY_BUDGET` ist standardmässig `8g` und bezeichnet eine Schätzung für die Startentscheidung. Eine tatsächliche Kernelgrenze des vorhandenen Docker-Builders bleibt gesondert nachzuweisen. Die periodische Protokollierung schreibt Messwerte; sie beendet laufende Prozesse nicht.
 
 Test des Parsers gegen die echten Adressen (ohne Datenbank):
 
@@ -635,23 +848,49 @@ Dieser Test ruft `parlament.winterthur.ch` auf und prüft nur, wie das HTML gele
 
 Der Bau auf GitHub ruft `npm run test:ci` auf (Eingabe `test` der gemeinsamen Vorlage `mwaeckerlin/scratch`): zuerst `npm run composer:update`, dann derselbe `npm run test` wie auf dem Rechner. Der Runner hat weder Composer noch PHPUnit noch `parlwin/vendor`, und `npm test` allein könnte die PHP-Suiten darum nicht starten.
 
+Die beiden Aufrufe des gemeinsamen Docker-Workflows geben ausschliesslich das benötigte Secret `DOCKERHUB_TOKEN` weiter. Ein mit `ref` gestarteter Release-Aufruf erhält für den Repository-Inhalt nur `contents: read`; seine Image-Prüfung und Veröffentlichung bleiben erhalten. Die Branch-Erzeugung im normalen Aufruf benötigt weiterhin Schreibrechte. Deren Begrenzung auf die schreibenden Jobs gehört in den gemeinsamen Workflow von `mwaeckerlin/scratch`.
+
 Die PHP-Suiten laufen in einem eigenen Image (`Dockerfile.php-test`, gebaut über `tests/docker-compose.php-test.yml` und gestartet über `tests/php-suite.sh`), also mit dem PHP der Anwendung. Das PHP des Rechners ist eine andere Fassung und prüft damit die falsche Laufzeit; auf dem Runner liegt PHP 8.3, und PHPUnit 13 braucht mindestens 8.4.1.
 
-Die Gruppe `php-live` läuft im Bau mit. Sie fragt `parlament.winterthur.ch` lesend ab, mit acht Anfragen: Das Werkzeug hat diese Webseite als einzige Datenquelle, und eine geänderte Seitenstruktur fällt im wöchentlichen Bau auf, bevor eine Synchronisation damit scheitert.
+Verwaltete KI-Läufe erstellen ihre PHP-Testcontainer als reguläre Dienste eines eigenen Compose-Projekts. Der Projektname wird aus dem tatsächlichen Queue-Owner und dem eindeutigen Containernamen abgeleitet; dadurch erhalten auch zwei PHP-Suiten desselben Owners verschiedene Projekte. Der Lauf erstellt den Container angehalten, prüft Owner, Projekt, Arbeitsverzeichnis und die tatsächlichen Compose-Kennzeichnungen und wartet vor dem Start auf die Registrierung bei der zuständigen Queue. Reguläre Compose-Dienste können über deren Projekt pausiert und fortgesetzt werden. Unbekannte vorhandene Container, Netze und Volumes bleiben erhalten; ein belegter Name oder ein belegtes Projekt verhindert den Start. Direkte Aufrufe ohne Queue-Owner behalten ihre bisherigen Namen, Optionen und das Standardimage. Das tatsächliche Pausieren und Fortsetzen bleibt eine eigene Integrationsprüfung.
 
-Der E2E-Lauf fragt die Webseite des Parlaments nicht ab. Er bringt seine eigene Quelle mit: den Dienst `parlwin-quelle` (`Dockerfile.quelle`), einen Webserver, der die gespeicherten Seiten und PDF aus `parlwin/tests/Fixtures` unter denselben Adressen ausliefert. Die Synchronisation zeigt mit `PARLWIN_QUELLE_BASE_URL` dorthin, und eine Prüfung im Lauf misst am Zugriffsprotokoll von `parlwin-quelle`, dass sie dort war. Gegen die Webseite des Parlaments müsste ein Lauf 1236 Detailseiten holen und bräuchte dafür auf dem GitHub-Runner mehr als 34 Minuten.
+Jeder PHP-Testcontainer erhält standardmässig höchstens 3GB RAM und eine CPU. Docker erlaubt ihm keinen zusätzlichen Swap. `PARLWIN_PHP_TEST_MEMORY_LIMIT` und `PARLWIN_PHP_TEST_CPUS` passen die Grenzen an; die Speichergrenze gilt zugleich als Gesamtgrenze für RAM und Swap. Der normale Start und die genaue PHPUnit-Auswahl verwenden dieselben Werte, sowohl für verwaltete Compose-Dienste als auch für direkte Aufrufe ohne Queue-Owner. Auch das eigene Compose-Netz trägt die Erstellerzuordnung. Dollarzeichen in PHPUnit-Argumenten bleiben durch die Compose-Interpolation erhalten. RAM-Grenzen müssen positive ganze Bytezahlen ergeben; die Swap-Grenze muss denselben Wert haben. CPU-Grenzen müssen positive endliche Zahlen sein. Auch direkte menschliche PHP-Aufrufe prüfen diese Werte vor dem Containerstart.
 
-`parlwin-quelle` erzeugt beim Bauen, was die gespeicherten Seiten nicht enthalten: je Budgetjahr eine Weisung aus der Vorlage von 2027 mit den Büchern des Jahres, und für jede Behörde der Fraktions- und der Kommissionsliste eine Detailseite mit heutigen Mitgliedern. Ihre Adressen prüft `npm run test:quelle` einzeln, ohne Stack.
+Verwaltete KI-Läufe verwenden für Image-Vertrag und Composer denselben regulären PHP-Testdienst. Die Image-Prüfung übernimmt den tatsächlich im Image eingetragenen unprivilegierten Benutzer; ein fehlender Benutzer oder root verhindert den Start. Composer übernimmt die tatsächlich gerenderte Dienstkonfiguration mit identischem Image. OOM und Runtimefehler bleiben im gemessenen Container-Endstand sichtbar und lassen den Aufruf scheitern. Ein tatsächlich fehlender Interpreter erhält eine eigene Diagnose. Direkte PHP-Aufrufe speichern die tatsächlich erzeugte Container-ID und verwenden sie für Bericht und Cleanup. Docker-Metadatenaufrufe des gemeinsamen Helpers besitzen standardmässig eine Frist von 30000ms; `PARLWIN_TEST_DOCKER_TIMEOUT_MS` passt sie an.
 
-`parlwin-quelle` hat einen Steuerweg für die Tests: `PUT http://parlwin-quelle:8080/_steuerung/stadtratsbeschluesse-fehler` lässt die Liste der Stadtratsbeschlüsse mit 500 antworten, `DELETE` auf dieselbe Adresse nimmt das zurück. Nur das Abbild der Quelle kennt diesen Weg.
+Der eigenständige Quellenvertrag erstellt in verwalteten Läufen zwei reguläre eigene Compose-Projekte für Quellenserver und Curl. Der Quellenserver behält sein Image-Kommando, Curl verwendet dessen tatsächlich zugeordneten Container-Netzwerkraum. `PARLWIN_QUELLE_MEMORY_LIMIT` und `PARLWIN_CURL_MEMORY_LIMIT` stehen standardmässig auf `64m`; `PARLWIN_QUELLE_TEST_CPUS` steht auf `1`. Beide RAM-Grenzen und die CPU-Grenze werden auch bei direkten menschlichen Aufrufen geprüft. Curl wird vor dem Quellenserver aufgeräumt; ein fehlgeschlagenes Curl-Cleanup erhält den Quellenserver und die Erstellungsnachweise. Die kontrollierten JS-Regressionen prüfen diese Aufrufe und Konfigurationen mit synthetischen Docker-Werkzeugen. Tatsächliche Kernelgrenzen, Queue-Pause und Resume sowie die HTTP-Verbindung werden in eigenen Integrationen gemessen.
 
-Der E2E-Teil läuft im Bau **nicht** mit (`PARLWIN_TESTS_OHNE_E2E=1` im Befehl `test:ci`): Er startet acht Container samt Browsern und läuft auf dem Rechner der Entwicklung.
+Die Gruppe `php-live` läuft im Bau mit. Ihre sieben Endpunktfälle fragen `parlament.winterthur.ch` mit acht lesenden Anfragen ab. Verbindungsfehler, HTTP-Fehler und leere Antworten lassen den tatsächlichen Live-Abruf scheitern; gespeicherte HTML-Seiten ersetzen diese Antwort nicht. Acht zusätzliche lokale Fälle prüfen die Fehlerbehandlung und eine erfolgreiche Antwort mit einem privaten HTTP-Server, jeweils über cURL und PHP-Streams. Diese Live-Prüfung kontrolliert die Parlamentsquelle im wöchentlichen Bau. Eine geänderte Seitenstruktur kann dadurch bereits vor dem nächsten Abruf der Anwendung auffallen.
 
-Mit `PARLWIN_TESTS_OHNE_E2E=1` lässt `npm test` die Stacks, die E2E-Tests und die Bilder weg; Image- und Quellen-Vertrag bauen ihre Images dann selbst.
+Der E2E-Lauf fragt die Webseite des Parlaments nicht ab. Er bringt seine eigene Quelle mit: den Dienst `parlwin-quelle` (`Dockerfile.quelle`), einen Webserver, der die gespeicherten Seiten und PDF aus `parlwin/tests/Fixtures` unter denselben Adressen ausliefert. Die Synchronisation zeigt mit `PARLWIN_QUELLE_BASE_URL` dorthin, und eine Prüfung im Lauf misst am Zugriffsprotokoll von `parlwin-quelle`, dass sie dort war. Die frühere Dokumentation verzeichnet für einen Abruf der Parlamentswebseite 1236 Detailseiten und mehr als 34 Minuten auf dem GitHub-Runner. Der tatsächliche Umfang hängt vom aktuellen Bestand ab.
+
+`PARLWIN_QUELLE_BASE_URL` ersetzt die Parlamentsquelle; leer bedeutet die ursprüngliche Parlamentswebseite. Erlaubt sind `http` oder `https` mit Rechnername, optionalem Port und Pfad. Benutzer, Passwort, Abfrage und Anker sind ausgeschlossen. Die Prüfung erfolgt vor der ersten Anfrage; ihre Fehlermeldung nennt die Einstellung und den Grund und gibt den übergebenen Inhalt nicht aus. Für `PARLWIN_STADT_BASE_URL` gilt dieselbe Prüfung.
+
+`parlwin-quelle` erzeugt beim Bauen, was die gespeicherten Seiten nicht enthalten: je Budgetjahr eine Weisung aus der Vorlage von 2027 mit den Büchern des Jahres, auch bei einem Listentitel «Budgets» im Plural. Vorhandene Novemberbrief-PDF werden mit ihrem eigenen Inhalt verlinkt und ausgeliefert. Für jede Behörde der Fraktions- und der Kommissionsliste entsteht eine Detailseite mit heutigen Mitgliedern. Ihre Adressen prüft `npm run test:quelle` einzeln, ohne Stack.
+
+`parlwin-quelle` hat einen Endpoint für die Tests: `PUT http://parlwin-quelle:8080/_steuerung/stadtratsbeschluesse-fehler` lässt die Liste der Stadtratsbeschlüsse mit 500 antworten, `DELETE` auf dieselbe Adresse nimmt das zurück. Nur das Image der Quelle stellt diesen Endpoint bereit.
+
+`npm run test:ci` setzt `PARLWIN_TESTS_OHNE_E2E=1`. Damit entfallen die Stacks, die E2E-Tests und die Bilder; Image- und Quellen-Vertrag bauen ihre Images dann selbst. Der vollständige E2E-Teil läuft auf dem Rechner der Entwicklung.
 
 `npm test` ist **streng** eingestellt: `skip`, `warning`, `deprecation`, `notice`, `risky` und `incomplete` gelten als **Fehler**.
 
 ### Automatischer E2E-Test (Compose-basiert)
+
+Der Abschnitt `int:janus` läuft unmittelbar nach `aufbau:start` und vor `aufbau:nextcloud`. Er sichert die tatsächliche Container-ID, Image-ID, Startargumente, den Zustand und die Anzahl Neustarts sowie das vollständige Janus-Log mit Zeitstempeln. Ein fehlender, neu startender oder bereits neu gestarteter Janus lässt die Startprüfung scheitern. Die unabhängigen Nextcloud- und App-Prüfungen behalten ihre bisherigen Voraussetzungen. Auch ein wiederverwendeter Stack wird vor seiner weiteren Nutzung geprüft; ein roter Janus-Zustand wird gemeldet. Vor dem regulären Stackabbau entsteht eine zweite Aufnahme. Beide Aufnahmen bleiben unter `tests/.regression/janus-diagnose/<Compose-Projekt>/` erhalten; eine mit `PARLWIN_REGRESSION_ABLAGE` gewählte Ablage enthält dieselbe Struktur. Der Logabruf beginnt erst nach Prüfung der vollständigen Container-ID, der tatsächlichen Compose-Projektwurzel und des mit `PARLWIN_STACK_OWNER` gebundenen Erstellers. Ein leerer Ersteller wird verweigert. Der bestehende gespeicherte lokale Ersteller erhält direkte menschliche Aufrufe ohne Queue. Der Startnachweis belegt den Containerzustand zum Messzeitpunkt. Die tatsächliche Medienübertragung über Janus wird gesondert geprüft. Die nativen Docker-Abfragen warten auf ihre Rückkehr; das vorhandene Queue-Cleanup begrenzt den eigenen Lauf. Ein abrupter Abbruch kann die letzte Aufnahme verhindern, die bereits geschriebene Startaufnahme bleibt erhalten.
+
+Der Browserfall «Pauschalantrag speichert Ziel-Typ und Zielbetrag über HTTP und nach Neuladen (F84)» wählt «Festes Defizit» und gibt den Betrag über die vorhandenen Felder ein. Die tatsächlichen PUT- und GET-Antworten müssen denselben gespeicherten Ziel-Typ und Zielbetrag liefern; nach erneutem Öffnen zeigt das Formular diese Angaben weiterhin. Der Fall entfernt seinen eigenen Antrag und stellt ein vorübergehend geändertes vorhandenes absolutes Ziel wieder her. Wählt man ein zweites absolutes Ziel, wird das ältere zur Einsparung 0.
+
+Der Browserfall «Zwei Pauschalanträge desselben Jahres kumulieren und bleiben nach Neuladen erhalten (F100)» legt zwei Anträge über die vorhandenen Bedienelemente an und ändert deren CHF-Einsparungen. Er prüft die tatsächlichen gespeicherten Anträge, die Beträge ihrer erzeugten Einzelanträge und deren gemeinsame Wirkung. Nach erneutem Öffnen der App müssen beide Formulare und dieselben Wirkungen erhalten sein. Anschliessend entfernt der Fall ausschliesslich seine erfassten Antrags-IDs über die vorhandene API und prüft den vorherigen Bestand.
+
+Die Prüfung `int:websocket-appfreigabe` berücksichtigt Nextclouds tatsächlichen HTTP412-Status für eine gesperrte App. Nach der Wiederherstellung wartet sie innerhalb ihrer bestehenden Frist wieder auf die ursprünglichen HTTP200-Antworten und prüft anschliessend die erneute WebSocket-Zulassung. Unbekannte HTTP-Status bleiben Fehler.
+
+Der Abschnitt `int:redis` setzt ausschliesslich `aufbau:nextcloud` voraus und läuft in jeder vollständigen Regression. Zwei native PHP-Prozesse verwenden die tatsächliche `ICacheFactory` und den tatsächlichen `ILockingProvider` der gestarteten Nextcloud. Sie lesen denselben Redis-Wert, verweigern den zweiten Erwerb einer bereits exklusiven Sperre und erwerben die Sperre nach ihrer Freigabe. Eine Rückantwort über Redis belegt auch die Gegenrichtung. Der Abschnitt entfernt seine zufällig benannten Testschlüssel und seine eigenen Sperren im `finally`; unabhängige Cleanup-Schritte laufen auch nach einer Ausnahme weiter. `int:redis-ipc` prüft dieselbe nicht blockierende IPC mit einem eigenen Kind ohne Antwort und dessen tatsächlichem Ende nach EOF. Die monotone Frist gilt für IPC. `proc_close` und der Docker-Aufruf warten nativ auf ihr tatsächliches Ende. Ein Kind, das auch auf EOF nicht endet, benötigt das vorhandene Queue-Cleanup des eigenen Stacks; der Abschnitt behauptet dafür keine harte Gesamtfrist.
+
+Eine npnp-Phase für Integrationsabschnitte kann ausschliesslich `tests/e2e/run-compose-e2e.sh` aus ihrer erfassten privaten Projektkopie ausführen. Die Kopie bleibt bis zum Ende des tatsächlichen Bash-Aufrufs erhalten. Pfade, Inhalt und Dateimodus werden davor und danach geprüft. Die positive Phase verwendet denselben privaten Quellpfad; gemeinsame Quellen und der bestehende Stack bleiben erhalten. `PARLWIN_STACK_WURZEL` bezeichnet dabei stets die tatsächliche Projektwurzel des gestarteten Stacks. Der Aufrufer bindet sie nach zusätzlichen Umgebungswerten fest; die private Quellwurzel bleibt davon getrennt.
+
+Die unabhängigen Abschnitte `int:scraper-weiterleitung-erlaubt` und `int:scraper-weiterleitung-fremd` setzen jeweils `aufbau:benutzer` voraus und prüfen den bestehenden Scraper mit dem tatsächlichen HTTP-Client von Nextcloud. Eine eigene Weiterleitung führt zur gespeicherten Liste und zum vollständigen Stadtratsbeschluss. Eine Weiterleitung auf die gemessene Container-IP derselben lokalen Testquelle wird vor dem Zielabruf abgewiesen; eine anschliessende direkte Kontrollanfrage prüft Inhalt und Erreichbarkeit. Das Zugriffsprotokoll unterscheidet den verweigerten Abruf von dieser Kontrolle.
+
+Die Prüfung `int:amtliche-dokumente` verwendet ein gelesenes Dokument mit mehr als 200 Zeichen Volltext. Geschäfts-ID und Text kommen aus derselben nach Dokument-ID geordneten Auswahl. Ausschliesslich die Textabfrage verwendet die unveränderte Ausgabe des MariaDB-Clients mit `--raw`, damit echte Zeilenumbrüche und Tabulatoren erhalten bleiben. Ein geeigneter Suchbegriff muss vorhanden sein, und die Dokumentsuche muss das tatsächliche Ursprungsgeschäft liefern. Die übrigen SQL-Abfragen behalten ihr bisheriges Batchformat. Danach setzt `int:amtliche-dokumente-original` bei einem gelesenen Dokument die Prüfsumme des Originals auf NULL und verlangt, dass `occ parlwin:dokumente-lesen` das Original nachholt, ohne das Dokument neu zu lesen.
 
 Der E2E-Test nutzt dieselbe `docker-compose.yml` wie der lokale Betrieb, ergänzt um `tests/e2e/docker-compose.e2e.yml`:
 
@@ -679,7 +918,7 @@ Direkt aufgerufen führt das Skript einen vollständigen End-to-End-Ablauf aus:
 - ändert Felder von Sitzungen und Traktanden und prüft, dass sie gespeichert bleiben
 - prüft die Daten über die Antworten der Schnittstelle und zusätzlich direkt per SQL auf den Tabellen
 - räumt die Container am Ende wieder auf (`down -v`)
-- läuft standardmässig in einem eigenen Compose-Projekt `parlwin_e2e` und ohne nach aussen veröffentlichte Ports (nur interne Docker-Netze), damit die Volumes der Entwicklung (`parlwin_dev`) nicht gelöscht werden
+- läuft standardmässig in einem eigenen Compose-Projekt `parlwin_e2e-<Hash>` (der Hash des Pfads des Checkouts, `tests/stack.sh`) und ohne nach aussen veröffentlichte Ports (nur interne Docker-Netze), damit die Volumes der Entwicklung (`parlwin_dev`) nicht gelöscht werden; jeder Dienst, jedes Volume und jedes Netz trägt das Label `parlwin.e2e-owner` mit diesem Hash, und `npm run stop:e2e` sowie der Abbau am Ende des Laufs entfernen den Stack nur, wenn alle seine Container, Volumes und Netze dieses Label tragen
 
 Die Synchronisation lässt sich je Bereich auf eine Zahl von Einträgen begrenzen. Jede Grenze ist standardmässig leer, und leer heisst ohne Grenze; auch `tests/e2e/run-compose-e2e.sh` setzt sie leer. Der Code liest die Grenzen in jeder Umgebung, `docker-compose.yml` reicht alle ausser `PARLWIN_SYNC_LIMIT_STADTRATSBESCHLUESSE` durch, und `example/docker-compose.yml` reicht keine durch.
 - `PARLWIN_SYNC_LIMIT_GESCHAEFTE` Die Quelle liefert ihre Liste unsortiert, und jede Grenze schneidet irgendwann das Budget-Geschäft weg, aus dem der Budget-Import sein Buch holt.
@@ -709,6 +948,9 @@ Wie ein Vorstoss seinen Weg nimmt, beschreibt `parlwin/docs/vorstoss-modell.md` 
 - Jede fachliche Änderung (Einlesen, Parser, Aufbau der Datenbank, Rollen, Rechte, Abläufe, Synchronisation, Testaufbau) wird im selben Commit im README beschrieben oder dort nachgeführt.
 - Änderungen am Weg eines Vorstosses zusätzlich in `parlwin/docs/vorstoss-modell.md` nachführen.
 
+### Geplante Funktionen
+
+- **Abstimmung zu Vorlagen und Vorstössen.** Jedes Fraktionsmitglied kann zu jeder Vorlage (Geschäft) und jedem Vorstoss angeben, ob es **dafür, dagegen oder neutral** ist, und die Haltung begründen. Wo die Fraktion einig ist, entfällt die Besprechung in der Fraktionssitzung, und kurzfristige Entscheide fallen ohne Sitzung.
 
 ## Interna
 
@@ -721,13 +963,14 @@ Wie ein Vorstoss seinen Weg nimmt, beschreibt `parlwin/docs/vorstoss-modell.md` 
 - Wichtige Schreibvorgänge werden als Ereignis veröffentlicht; offene Fenster aktualisieren sich über die WebSocket-Verbindung von selbst.
 - Der Arbeitsprozess hat keine Zeitgrenze (`set_time_limit(0)`).
 - Lebt der Arbeitsprozess nicht mehr, steht der Lauf sofort auf `abgebrochen` und bleibt nicht auf dem letzten Prozentstand stehen.
-- Fortsetzen über mehrere Läufe: Nach `abgebrochen` oder `fehler` macht jeder Bereich (`mitglieder`, `fraktionen`, `kommissionen`, `geschaefte`, `sitzungen`) dort weiter, wo er stehen geblieben ist.
+- Ein beendeter Lauf behält seine Abschluss-, Fehler- oder Abbruchmeldung, während sein Arbeitsprozess aufräumt. Auch eine später eintreffende Antwort auf den Abbruch erhält die Meldung des beendeten Laufs.
+- Fortsetzen über mehrere Läufe: Nach `abgebrochen` oder `fehler` macht jeder Bereich (`mitglieder`, `fraktionen`, `kommissionen`, `geschaefte`, `sitzungen`, `stadtratsbeschluesse`) dort weiter, wo er stehen geblieben ist. Ein Abbruch während des Starts erhält die gespeicherten Fortsetzungspunkte. Bei den Stadtratsbeschlüssen wird die Quelle vollständig gelesen; geschrieben werden die Beschlüsse nach dem gespeicherten Punkt. Nach einem Schreibfehler bleibt der letzte durchgehend gespeicherte Punkt stehen; beim Fortsetzen werden der Fehler und die danach bereits gespeicherten Beschlüsse erneut verarbeitet, ohne doppelte Einträge anzulegen. Fehlt dieser Punkt inzwischen in der Quelle, werden alle gelesenen Beschlüsse geschrieben. Überlappende Listenseiten werden vor dem Laden der Details nach der Kennung zusammengeführt.
 - Bereits verarbeitete Datensätze bleiben gespeichert, denn geschrieben wird Element für Element.
 - Geschäfte, die lokal als `erledigt` oder `abgeschlossen` markiert sind, überschreibt die Synchronisation nicht; abgeschlossene Geschäfte gelten als endgültig.
 - Eine einzige Sperre: Systemweit läuft immer nur **eine** Synchronisation, gleich ob von Hand oder nach Zeitplan gestartet.
 - Startet ein zweiter Benutzer während einer laufenden Synchronisation, hängt sich sein Aufruf an den bestehenden Lauf an.
 - Auch nach einem Seitenwechsel erscheint eine laufende Synchronisation sofort wieder. Die Aktualisierung kommt als Ereignis über die WebSocket-Verbindung (`sync.progress`); fällt diese Verbindung aus, fragt die Seite regelmässig über HTTP nach.
-- In der Verwaltung lässt sich eine laufende Synchronisation über «Synchronisierung abbrechen» anhalten. Der Arbeitsprozess beendet sich geordnet; reagiert er nicht, wird er nach kurzer Frist hart beendet (TERM/KILL), danach steht der Status auf `abgebrochen` und die Sperre ist wieder frei. Das gilt auch gleich nach dem Start: Zwischen dem Start des Arbeitsprozesses und dem Greifen seiner Sperre liegen ein bis zwei Sekunden. Das Abbruch-Signal (die Datei neben der Sperrdatei) trägt seinen Zeitpunkt, der startende Lauf nimmt an, was nach seinem Start kam, und räumt nur weg, was von einem früheren Lauf übrig blieb.
+- In der Verwaltung lässt sich eine laufende Synchronisation über «Synchronisierung abbrechen» anhalten. Der Arbeitsprozess beendet sich geordnet; reagiert er nicht, wird er nach kurzer Frist hart beendet (TERM/KILL), danach steht der Status auf `abgebrochen` und die Sperre ist wieder frei. Auch nach einem Signal steht der Lauf genau einmal als abgebrochen im Protokoll, mit dem ursprünglichen Auslöser. Wiederholtes Abbrechen und ein verspäteter Abschluss erzeugen keinen weiteren Eintrag. Ein inzwischen abgeschlossener oder fehlgeschlagener Lauf behält sein Ergebnis; ein nachfolgender Worker wird über seine eigene Laufkennung und Prozessnummer unterschieden. Das gilt auch gleich nach dem Start: Zwischen dem Start des Arbeitsprozesses und dem Greifen seiner Sperre liegen ein bis zwei Sekunden. Das Abbruch-Signal (die Datei neben der Sperrdatei) trägt seinen Zeitpunkt, der startende Lauf nimmt an, was nach seinem Start kam, und räumt nur weg, was von einem früheren Lauf übrig blieb. Ein wartender Auftrag lässt sich bereits vor dem Prozessstart abbrechen. Ein verspäteter Worker startet nach dem Abbruch keinen neuen Lauf. Ein Fehler bei der Starterfassung erhält den bereits gespeicherten oder protokollierten Endstand desselben Laufs.
 - Die Verwaltung zeigt einen Gesamtfortschritt von 0 bis 100% über alle laufenden Bereiche (`100% = alle Bereiche vollständig synchronisiert`).
 
 Synchronisation über die Schnittstelle starten:
@@ -744,6 +987,10 @@ Synchronisation über die Schnittstelle starten:
   - Der Zähler zeigt schon beim Herunterladen laufende Werte.
   - Werden die Seiten ohne `curl_multi` nacheinander geladen, zählt der Zähler je geladenem Geschäft weiter.
 
+#### Budgetimporte
+
+Der Hintergrundauftrag liest das neueste verfügbare Budgetjahr bis einschliesslich 1. Dezember des Vorjahres ein. Der Tag endet in der App-Einstellung `budget_zeitzone`, standardmässig `Europe/Zurich`. Vergangene fehlende Jahre bleiben dem manuellen Import vorbehalten. Die Synchronisation der Geschäfte prüft für alle vorhandenen Budgetjahre, ob eine Quelle Novemberbrief-Korrekturen enthält, und übernimmt sie automatisch. Ein Fehler eines Jahres lässt die übrigen Jahre weiterlaufen. Die Budgetansicht liest den gespeicherten Stand ohne weiteren Abruf; «Novemberbrief einlesen» erscheint frühestens 48 Stunden nach dem ersten bestätigten Fund, solange die Korrekturen noch fehlen. Diese Frist gilt für die manuelle Schaltfläche; der automatische Import übernimmt Korrekturen unmittelbar. Neu-Einlesen und Novemberbrief-Import desselben Jahres sind gegeneinander gesperrt. Die Novemberbrief-Korrekturen und ihre Markierung werden gemeinsam gespeichert, sodass eine fehlgeschlagene Änderung vollständig zurückgerollt wird. Nach erfolgreichem Import berechnet die App ihre Automatik neu und schreibt einen Eintrag je Jahr ins Protokoll. Scheitert dieser Abschluss, holt der nächste Lauf ihn nach und erhält die bereits korrigierten Budgetzahlen. Das gilt auch im geplanten Hintergrundauftrag und beim erstmaligen Einlesen eines Budgetjahres ohne Novemberbrief. Hintergrundauftrag und Synchronisation können denselben offenen Abschluss übernehmen; ein reiner Budgetentwurf wird ohne Novemberbrief-Zusatz protokolliert. Quellenprüfung, Importentscheidung und Abschluss halten dieselbe Jahressperre, sodass ein zweiter Import und ein Neu-Einlesen nicht dazwischen schreiben. Nach erfolgreichem Abschluss wird er nicht nochmals ausgeführt. Ein bereits gespeicherter offener Abschluss verwendet nur die vorhandenen Budgetdaten und benötigt keinen neuen Quellenabruf. Neuberechnung, Erfolgseintrag und Abschlusskennzeichen werden gemeinsam in einer Transaktion bestätigt. Bei einem Fehler bleiben keine Teiländerungen dieses Abschlusses zurück; auch der Konfigurationscache erhält den vorherigen offenen Stand. Die Echtzeitmeldung folgt erst nach dem Commit.
+
 ### Datenquellen
 
 | Datenquelle          | URL                                                  |
@@ -759,6 +1006,12 @@ Synchronisation über die Schnittstelle starten:
 ### Datenstrukturen
 
 #### Geschäfte
+
+Geschäftsdetails und die Traktanden einer Sitzung laden die amtlichen Dokumente ohne ihren Text. Der Server liest die Geschäfte aller Traktanden zusammen; beim Aufklappen lädt der Browser das gespeicherte Original-PDF. Der gelesene Text bleibt für die Suche verfügbar.
+
+Die vorhandenen Kartenlisten verwenden Masonry auf ihren bisherigen HTML-Elementen. Spaltenbreite und Abstände folgen den zentralen CSS-Werten. Nachfolgende Karten nutzen den Platz unter kürzeren Karten. Aufklappen, Suche und Breitenwechsel erhalten DOM-Reihenfolge und Bedienung. Ohne messbare Breite oder die benötigten Browser-Schnittstellen bleibt das CSS-Raster wirksam. Vor dem Druck endet Masonry; danach kehrt die Bildschirmdarstellung zurück.
+
+Die Ansicht «Geschäfte» erzeugt am Bildschirm jeweils die Tabelle oder die Karten, sobald ihre Breite und die Fensterabfrage verfügbar sind. Karten gelten bei höchstens 60em Containerbreite oder höchstens 60rem Fensterbreite, entsprechend den bestehenden CSS-Regeln. Im Druck erscheint je verfügbarer Containerbreite die Tabelle oder die Karten. Die Karten stehen auf dem Papier untereinander; die Titelzellen der Tabelle behalten ihre gemeinsame Zeilenkante. Die Auswahlwerte für Zuständigkeiten und Beschlüsse bleiben je Geschäft gespeichert, bis sich deren Daten ändern; eine Änderung eines anderen Geschäfts berechnet sie nicht erneut.
 
 Eingelesene Felder aus der Parlamentswebseite, nur lesbar:
 - `id` / `extern_id`: numerische ID aus `/_rte/information/{id}`, die technische Kennung
@@ -797,7 +1050,7 @@ Die beschreibbaren Felder der Fraktion liegen in eigenen Tabellen, getrennt von 
   - Markierung des Hauptzuständigen
 - `pw_geschaeft_aktionen`
   - Zeitleiste aller Aktionen der Fraktion mit Autor und Zeitstempel
-  - Typen: `notiz`, `beschluss`, `votum`, `zuweisung`
+  - Unter anderem die Typen `notiz`, `beschluss`, `votum` und `zuweisung`
   - Beschlüsse tragen `entscheid_gueltig`; Listen zeigen standardmässig den letzten gültigen Beschluss
 - Pro Geschäft berechnet die App einen abgeleiteten `fraktionsstatus`:
   - `offen` (noch kein gültiger Fraktionsbeschluss)
@@ -827,7 +1080,7 @@ Ist ein Geschäft in einer Kommission hängig (das letzte Verfahrensereignis nen
 - Beschlüsse schreiben im Modus `Fraktionssitzung` nur der Protokollführer oder seine aktive Stellvertretung.
 - Der Fraktionspräsident und seine aktive Stellvertretung schalten den Modus um und setzen den Protokollführer.
 - Eine befristete Stellvertretung des Protokollführers setzen der Protokollführer oder das Präsidium.
-- Bei aktivem Modus filtert die Geschäftsübersicht standardmässig auf `Nur Entscheid nötig`.
+- Bei aktivem Modus wählt die Geschäftsübersicht im Filter «Beschluss» beim Öffnen «Offen (noch kein Beschluss)» und «Neu zu entscheiden».
 
 Zusätzliche Rollenverwaltung:
 - Tabelle `pw_fraktionsrollen` für zeitlich gültige Rollen und Stellvertretungen
@@ -864,7 +1117,7 @@ Felder aus der Parlamentswebseite:
 
 Fraktionsinterne Felder:
 - `bemerkungen`: Kurznotiz zum Traktandum, etwa «Dringlichkeit klären»
-- `notizen`: JSON-Array mit Zeitstempel, Autor und Freitext
+- `notizen`: bestehendes JSON-Feld mit Zeitstempel, Autor und Freitext; die aktuelle Notizoberfläche verwendet zusätzlich den gemeinsamen `NotizService` mit den Objekttypen `traktandum` und, bei einem zugeordneten Geschäft, `geschaeft`
 
 #### Mitglieder
 
@@ -876,6 +1129,8 @@ Fraktionsinterne Felder:
 - Name, Beschreibung, Mitgliederliste (extern_id)
 
 ### Datenbankmodell
+
+Die folgende Übersicht zeigt die wichtigsten Tabellen und Felder. Die Entitäten unter `parlwin/lib/Db` und die Migrationen unter `parlwin/lib/Migration` enthalten das vollständige Schema.
 
 ```text
 pw_geschaefte               pw_geschaeft_ereignisse
@@ -896,14 +1151,13 @@ pw_geschaeft_zustaendigkeiten    pw_geschaeft_aktionen
 ─────────────────────────────    ─────────────────────
 id                               id
 geschaeft_id -> pw_geschaefte    geschaeft_id -> pw_geschaefte
-uid                              typ
-hauptzustaendig                  titel
-erstellt_am                      text
-aktualisiert_am                  autor_uid
-                                 autor_name
-                                 entscheid_gueltig
-                                 erstellt_am
-                                 aktualisiert_am
+person_key                       objekt_typ, objekt_schluessel
+mitglied_extern_id               aktion_typ, aktion_code
+person_name                      titel, text
+ist_haupt                        autor_uid, autor_name
+aktiv                            entscheid_gueltig
+erstellt_am                      geloescht
+aktualisiert_am                  erstellt_am
 
 pw_mitglieder               pw_fraktionen        pw_kommissionen
 ──────────────────────────  ──────────────────   ───────────────
@@ -924,8 +1178,10 @@ titel                       geschaeft_id -> pw_geschaefte
 datum                       nummer
 zeit_von, zeit_bis          titel
 ort, url                    beschreibung, url
-typ                         bemerkungen
-kommission_id               notizen (JSON)
+typ_id                      bemerkungen
+verknuepfung_id              notizen (JSON)
+teilnehmer (JSON)
+protokoll_url, protokoll_titel
 geloescht                   geloescht
 erstellt_am                 erstellt_am
 aktualisiert_am             aktualisiert_am
@@ -1019,15 +1275,16 @@ Zusätzliche Spalten für die Sitzungs-Verknüpfung:
 
 - Ereignisse, die der Server bei Änderungen sendet:
   - `geschaefte.updated`, `geschaefte.action`
-  - `sitzungen.updated`, `traktanden.updated`
+  - `sitzungen.created`, `sitzungen.updated`, `sitzungstypen.updated`, `traktanden.updated`
   - `fraktionssitzung.updated`, `fraktion.roles.updated`
-  - `fragestunde.updated`
+  - `fragestunde.updated`, `vorstoesse.updated`, `budget.updated`
+  - `settings.updated`, `settings.members.provisioned`
   - `stadtratsbeschluesse.updated`
   - `sync.progress`, `sync.cancel.requested`, `sync.cancelled`, `sync.failed`
   - `sync.completed`
 - Die Oberfläche verbindet sich immer mit dem Dienst `parlwin-realtime`, über den Pfad `/ws/parlwin/` am Port von Nextcloud (`ws(s)://<host>[<WEBROOT>]/ws/parlwin/`).
-- Jeder Verbindungsaufbau wird gegen die laufende Nextcloud-Anmeldung geprüft (Sitzungs-Cookie, App-Passwort oder HTTP-Basisauthentifizierung).
-- Offene Fenster hören auf diese Ereignisse und laden nur die geänderten Einträge nach, etwa ein einzelnes Geschäft oder die Notizen eines Traktandums; `sync.completed`, `sync.cancelled` und `sync.failed` nennen in `geschaeftIds` die Geschäfte, die die Synchronisation bis zu ihrem Ende geändert hat; bei `null` lädt die Oberfläche die ganze Liste. Das Fenster, das gespeichert hat, lädt nichts.
+- Jeder Verbindungsaufbau wird gegen die laufende Nextcloud-Anmeldung und die App-Freigabe des Benutzers geprüft (Sitzungs-Cookie, App-Passwort oder HTTP-Basisauthentifizierung).
+- Offene Fenster hören auf diese Ereignisse und laden nur die geänderten Einträge nach, etwa ein einzelnes Geschäft oder die Notizen eines Traktandums; `sync.completed`, `sync.cancelled` und `sync.failed` nennen in `geschaeftIds` die Geschäfte, die die Synchronisation bis zu ihrem Ende geändert hat; bei `null` lädt die Oberfläche die ganze Liste. Eigene Ereignisse lösen keine weitere Nachladung aus; die Ansicht übernimmt ihre gespeicherte Antwort oder lädt das betroffene Geschäft selbst nach. Beim Verknüpfen wird auch das Geschäft mit der übernommenen Priorität ausdrücklich nachgeladen. Eine Änderung des Fraktionssitzungsmodus lädt die ganze Geschäftsliste. Das offene Geschäft holt seine Aktionen auch nach einer abgebrochenen oder fehlgeschlagenen Synchronisation und erhält aktuelle Eingaben. Die Kommissionsansicht bündelt Abschlussereignisse und übernimmt nur die jüngste Antwort. Die geteilte Geschäftsliste vereinigt überlappende Seiten nach ID und zeigt ein Geschäft einmal mit seinen zuletzt gelieferten Angaben. Ein endgültiger Ladefehler bleibt in «Geschäfte», «Kommissionen» und «Sitzungen» sichtbar; «Erneut versuchen» lädt bewusst neu und erhält bis zum Erfolg einen vorhandenen Bestand. Nach endgültig gescheiterter Erstladung kann auch ein relevantes fremdes Ereignis den vollständigen Versuch auslösen. Ein offener Verknüpfen-Dialog übernimmt neue und entfernte Geschäfte und erhält seinen Suchtext.
 
 ### Datenstruktur und Geschäftsablauf
 
@@ -1064,6 +1321,8 @@ Die beiden bleiben trotzdem getrennte Felder (`id`/`extern_id` und `nummer`), da
 - Die eingelesenen Felder sind nur lesbar und kommen ausschliesslich aus der Synchronisation.
 - Die Fraktion arbeitet in `pw_geschaeft_zustaendigkeiten` (mehrere Zuständige und ein Hauptzuständiger) und `pw_geschaeft_aktionen` (die Zeitleiste: Notizen, Beschlüsse, Voten, Änderungen der Zuweisung).
 - Jede Aktion trägt Autor und Zeitstempel.
+- Zeitstempel werden intern in UTC verarbeitet und in der lokalen Zeitzone des Browsers angezeigt. Die Sommer- oder Winterzeit richtet sich nach dem Datum des Eintrags. Das gilt auch für die Verwaltung, das Erfassungsdatum eines Vorstosses und die Druckansichten von Votum und Budgetanträgen. Die Druckansichten setzen die lokale Anzeige vor dem automatischen und dem manuellen Druck. Sitzungstage, Fristen und andere reine Datumswerte bleiben unverändert.
+- Verzögerte Antworten im Geschäftsdetail bleiben an das angefragte Geschäft gebunden. Beschluss- und Votumeingaben bleiben während des Nachladens erhalten. Schreibaufträge behalten ihr ursprüngliches Ziel auch beim direkten Wechsel auf ein anderes Geschäft; die Liste erhält weiterhin die gespeicherte ursprüngliche ID.
 - Die Standardansicht zeigt den letzten gültigen Beschluss; das Detail zeigt alle Aktionen.
 - Der Fraktionsstatus folgt aus zwei Zeitpunkten:
   - letzter gültiger Fraktionsbeschluss (`pw_geschaeft_aktionen.erstellt_am`)
@@ -1115,7 +1374,7 @@ Die Geschäftsarten der Quelle gehören zu diesen Kategorien; eine unbekannte Ar
 
 Die Zuordnung steht an einer Stelle, in `parlwin/lib/Service/GeschaeftWorkflow.php`, und `parlwin/tests/Service/GeschaeftWorkflowTest.php` prüft sie mit den Kategorien, die in der Quelle vorkommen.
 
-
 ## Lizenz
 
 MIT
+

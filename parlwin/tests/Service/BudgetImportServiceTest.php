@@ -44,8 +44,13 @@ class BudgetImportServiceTest extends TestCase {
         BudgetJahrMapper $jahre,
         ?array $weisungsTitel = null,
         ?string $seitenHtml = null,
-        ?array &$geladeneUrls = null
+        ?array &$geladeneUrls = null,
+        ?\OCP\IConfig $config = null,
+        int $jetzt = 100,
+        ?callable $transaktion = null,
+        ?callable $vorAbruf = null,
     ): BudgetImportService {
+        $jahre->method('transaktion')->willReturnCallback($transaktion ?? static fn (callable $aktion) => $aktion());
         $gruppen = $this->createStub(BudgetProduktegruppeMapper::class);
         $gruppen->method('insert')->willReturnArgument(0);
         $investitionen = $this->createStub(BudgetInvestitionMapper::class);
@@ -72,9 +77,10 @@ class BudgetImportServiceTest extends TestCase {
         ]);
         // Der Test-Bootstrap definiert ITimeFactory als leeres Interface; eine
         // lokale Implementierung liefert das vom Import benötigte getTime().
-        $time = new class implements ITimeFactory {
+        $time = new class($jetzt) implements ITimeFactory {
+            public function __construct(private readonly int $jetzt) {}
             public function getTime(): int {
-                return 100;
+                return $this->jetzt;
             }
         };
         // Budget-Geschäfte: ohne eigene Angabe ein Budget 2026 → verfuegbareJahre = [2026].
@@ -93,7 +99,8 @@ class BudgetImportServiceTest extends TestCase {
         $html = $seitenHtml ?? '<a href="/_doc/a">Teil A</a><a href="/_doc/b">Teil B</a>';
         $client = $this->createStub(IClient::class);
         $client->method('get')->willReturnCallback(
-            function (string $url) use ($html, &$geladeneUrls): IResponse {
+            function (string $url) use ($html, &$geladeneUrls, $vorAbruf): IResponse {
+                if ($vorAbruf !== null) $vorAbruf($url);
                 if ($geladeneUrls !== null) {
                     $geladeneUrls[] = $url;
                 }
@@ -112,7 +119,616 @@ class BudgetImportServiceTest extends TestCase {
         $traktanden->method('findByGeschaeft')->willReturn([]);
         $sitzungen = $this->createStub(SitzungMapper::class);
         $drehbuch = $this->createStub(BudgetDrehbuchParser::class);
-        return new BudgetImportService($jahre, $gruppen, $investitionen, $antraege, $parser, $time, $geschaefte, $clientService, $traktanden, $sitzungen, $drehbuch);
+        return new BudgetImportService($config ?? $this->createStub(\OCP\IConfig::class), $jahre, $gruppen, $investitionen, $antraege, $parser, $time, $geschaefte, $clientService, $traktanden, $sitzungen, $drehbuch);
+    }
+
+    public function testAutomatischerImportEndetNachDemErstenDezemberDesVorjahres(): void {
+        $config = $this->createStub(\OCP\IConfig::class);
+        $config->method('getAppValue')->willReturn('Europe/Zurich');
+        foreach (['2025-12-02 00:00:00', '2026-11-05 12:00:00'] as $datum) {
+            $jahre = $this->createMock(BudgetJahrMapper::class);
+            $jahre->method('existiert')->willReturn(false);
+            $jahre->expects(self::never())->method('insert');
+            $geladen = [];
+            $jetzt = (new \DateTimeImmutable($datum, new \DateTimeZone('Europe/Zurich')))->getTimestamp();
+            self::assertNull($this->service($jahre, null, null, $geladen, $config, $jetzt)->automatischerImport());
+            self::assertSame([], $geladen, 'Vergangene Jahre laden keine Quelldokumente automatisch');
+        }
+    }
+
+    private function reimportController(BudgetImportService $import, array &$bestand): \OCA\ParliamentWinterthur\Controller\BudgetController {
+        $service = $this->createStub(\OCA\ParliamentWinterthur\Service\BudgetService::class);
+        $service->method('budgetFraktionsdatenLeeren')->willReturnCallback(static function () use (&$bestand): void { $bestand = []; });
+        $service->method('ansicht')->willReturn([]);
+        return new \OCA\ParliamentWinterthur\Controller\BudgetController(
+            $this->createStub(\OCP\IRequest::class), $service, $import,
+            $this->createStub(\Psr\Log\LoggerInterface::class),
+            $this->createStub(\OCA\ParliamentWinterthur\Service\RealtimePublisherService::class),
+            $this->createStub(\OCA\ParliamentWinterthur\Service\EreignisService::class),
+            $this->createStub(\OCA\ParliamentWinterthur\Service\DokumentAblageService::class),
+        );
+    }
+
+    public function testNeuEinlesenBeiGehaltenemJahresschlossErhaeltAntraegeNotizenUndZahlen(): void {
+        $jahr = new BudgetJahr();
+        $jahr->setJahr(2026);
+        $jahr->setSteuerfuss(321);
+        $jahre = $this->createStub(BudgetJahrMapper::class);
+        $jahre->method('findByJahr')->willReturn($jahr);
+        $bestand = ['antrag' => ['betrag' => -1234, 'notiz' => 'Bestehende Notiz']];
+        $vorher = $bestand;
+        $import = $this->service($jahre);
+        $sperre = new \OCA\ParliamentWinterthur\Service\SyncLockService(sys_get_temp_dir() . '/parlwin-budget-2026.lock');
+        self::assertTrue($sperre->acquire());
+        try {
+            self::assertSame(500, $this->reimportController($import, $bestand)->reimport(2026)->getStatus());
+            self::assertSame($vorher, $bestand);
+            self::assertSame(321, (int) $jahr->getSteuerfuss());
+        } finally { $sperre->release(); }
+    }
+
+    public function testNeuEinlesenBeiQuellfehlerErhaeltAntraegeNotizenUndZahlen(): void {
+        $jahr = new BudgetJahr();
+        $jahr->setJahr(2026);
+        $jahr->setSteuerfuss(321);
+        $jahre = $this->createStub(BudgetJahrMapper::class);
+        $jahre->method('findByJahr')->willReturn($jahr);
+        $bestand = ['antrag' => ['betrag' => -1234, 'notiz' => 'Bestehende Notiz']];
+        $vorher = $bestand;
+        $import = $this->service($jahre, null, '<html>Kein Budgetbuch</html>');
+        self::assertSame(500, $this->reimportController($import, $bestand)->reimport(2026)->getStatus());
+        self::assertSame($vorher, $bestand);
+        self::assertSame(321, (int) $jahr->getSteuerfuss());
+    }
+
+    public function testNeuEinlesenLoeschtErstInnerhalbDerTransaktionNachGueltigemParse(): void {
+        $jahr = new BudgetJahr();
+        $jahr->setJahr(2026);
+        $jahr->setSteuerfuss(321);
+        $jahre = $this->createStub(BudgetJahrMapper::class);
+        $jahre->method('findByJahr')->willReturn($jahr);
+        $folge = [];
+        $transaktion = static function (callable $aktion) use (&$folge): void {
+            $folge[] = 'begin';
+            $aktion();
+            $folge[] = 'commit';
+        };
+        $geladen = [];
+        $import = $this->service($jahre, null, null, $geladen, null, 100, $transaktion);
+        $bestand = ['antrag' => ['notiz' => 'Bestehend']];
+        $import->importiereJahr(2026, false, static function () use (&$bestand, &$folge, &$geladen): void {
+            self::assertNotEmpty($geladen);
+            self::assertSame(['begin'], $folge);
+            $probe = new \OCA\ParliamentWinterthur\Service\SyncLockService(sys_get_temp_dir() . '/parlwin-budget-2026.lock');
+            self::assertFalse($probe->acquire(), 'Die gesamte Änderung muss dieselbe Jahressperre halten');
+            $folge[] = 'leeren';
+            $bestand = [];
+        });
+        self::assertSame([], $bestand);
+        self::assertSame(['begin', 'leeren', 'commit'], $folge);
+        self::assertSame(125, (int) $jahr->getSteuerfuss());
+    }
+
+    public function testAutomatischerImportIstAmErstenDezemberNochMoeglich(): void {
+        $jahre = $this->createStub(BudgetJahrMapper::class);
+        $jahre->method('existiert')->willReturn(false);
+        $jahre->method('findByJahr')->willThrowException(new DoesNotExistException('neu'));
+        $jahre->method('insert')->willReturnArgument(0);
+        $config = $this->createStub(\OCP\IConfig::class);
+        $config->method('getAppValue')->willReturn('Europe/Zurich');
+        $geladen = [];
+        $jetzt = (new \DateTimeImmutable('2025-12-01 23:59:59', new \DateTimeZone('Europe/Zurich')))->getTimestamp();
+        self::assertTrue($this->service($jahre, null, null, $geladen, $config, $jetzt)->automatischerImport()['importiert']);
+        self::assertNotEmpty($geladen);
+    }
+
+    public function testNovemberbriefAngebotWartetBisGenau48StundenSeitDemErstenFund(): void {
+        foreach ([172799 => false, 172800 => true] as $alter => $erwartet) {
+            $jahr = new BudgetJahr();
+            $jahr->setJahr(2022);
+            $werte = ['budget_novemberbrief_2022' => json_encode([
+                'verfuegbar' => true, 'gefundenAm' => 1000, 'geprueftAm' => 1000,
+            ], JSON_THROW_ON_ERROR)];
+            $dienst = $this->novemberbriefDienst($this->novemberbriefGruppe(), $jahr,
+                $this->budgetConfig($werte), 1000 + $alter);
+            self::assertSame($erwartet, $dienst->novemberbriefVerfuegbar(2022),
+                'Die verfügbare Beilage darf erst nach 48 Stunden angeboten werden');
+        }
+    }
+
+    public function testNovemberbriefAngebotLiestNurDenGespeichertenStandNachZweiTagen(): void {
+        $jahr = new BudgetJahr();
+        $jahr->setJahr(2026);
+        $jahre = $this->createStub(BudgetJahrMapper::class);
+        $jahre->method('existiert')->willReturn(true);
+        $jahre->method('findByJahr')->willReturn($jahr);
+        foreach ([null, ['verfuegbar' => false, 'gefundenAm' => 100], ['verfuegbar' => true, 'gefundenAm' => 101], ['verfuegbar' => true, 'gefundenAm' => 100]] as $stand) {
+            $config = $this->createStub(\OCP\IConfig::class);
+            $config->method('getAppValue')->willReturn(json_encode($stand));
+            $geladen = [];
+            $dienst = $this->service($jahre, null, null, $geladen, $config, 172900);
+            self::assertSame($stand !== null && $stand['verfuegbar'] && $stand['gefundenAm'] === 100, $dienst->novemberbriefVerfuegbar(2026));
+            self::assertSame([], $geladen, 'Das Öffnen des Budgets ruft die Quelle nicht auf');
+        }
+    }
+
+    private function budgetConfig(array &$werte): \OCP\IConfig {
+        $config = $this->createStub(\OCP\IConfig::class);
+        $config->method('getAppValue')->willReturnCallback(static function (string $app, string $key, string $default = '') use (&$werte): string {
+            return $werte[$key] ?? $default;
+        });
+        $config->method('setAppValue')->willReturnCallback(static function (string $app, string $key, string $value) use (&$werte): void {
+            $werte[$key] = $value;
+        });
+        return $config;
+    }
+
+    public function testSyncSpeichertDenErstenFundUndBeginntNachVerschwindenNeu(): void {
+        $werte = [];
+        $config = $this->budgetConfig($werte);
+        $jahr = new BudgetJahr();
+        $jahr->setJahr(2022);
+        $gruppe = $this->novemberbriefGruppe();
+        foreach ([1000, 2000] as $jetzt) {
+            self::assertTrue($this->novemberbriefDienst($gruppe, $jahr, $config, $jetzt)->aktualisiereNovemberbriefStand(2022));
+            $stand = json_decode($werte['budget_novemberbrief_2022'], true);
+            self::assertSame(1000, $stand['gefundenAm']);
+            self::assertSame($jetzt, $stand['geprueftAm']);
+        }
+        $jahre = $this->createStub(BudgetJahrMapper::class);
+        $jahre->method('existiert')->willReturn(true);
+        $jahre->method('findByJahr')->willReturn($jahr);
+        $geladen = [];
+        self::assertFalse($this->service($jahre, null, null, $geladen, $config, 3000)->aktualisiereNovemberbriefStand(2022));
+        self::assertNull(json_decode($werte['budget_novemberbrief_2022'], true)['gefundenAm']);
+        self::assertTrue($this->novemberbriefDienst($gruppe, $jahr, $config, 4000)->aktualisiereNovemberbriefStand(2022));
+        self::assertSame(4000, json_decode($werte['budget_novemberbrief_2022'], true)['gefundenAm']);
+    }
+
+    public function testHintergrundjobZiehtNovemberbriefGenauEinmalNach(): void {
+        $jahr = new BudgetJahr();
+        $jahr->setJahr(2022);
+        $gruppe = $this->novemberbriefGruppe();
+        $dienst = $this->novemberbriefDienst($gruppe, $jahr);
+        self::assertSame(['jahr' => 2022, 'importiert' => false, 'novemberbrief' => true], $dienst->automatischerImport());
+        self::assertSame(['jahr' => 2022, 'importiert' => false, 'novemberbrief' => false], $dienst->automatischerImport());
+        self::assertSame(-44_822_350, (int) $gruppe->getGlobalkreditSoll());
+    }
+
+    public function testSynchronisationUebernimmtNovemberbriefEinesAelterenBudgetjahresGenauEinmal(): void {
+        $jahr = new BudgetJahr();
+        $jahr->setJahr(2022);
+        $gruppe = $this->novemberbriefGruppe();
+        $dienst = $this->novemberbriefDienst($gruppe, $jahr);
+        $uebernommen = [];
+        $nachImport = static function (int $nummer) use (&$uebernommen): void { $uebernommen[] = $nummer; };
+        self::assertSame([], $dienst->aktualisiereNovemberbriefStaende(null, true, $nachImport));
+        self::assertSame([2022], $uebernommen);
+        self::assertSame(-44_822_350, (int) $gruppe->getGlobalkreditSoll());
+        self::assertSame(1, (int) $jahr->getNovemberbriefImportiert());
+        self::assertSame([], $dienst->aktualisiereNovemberbriefStaende(null, true, $nachImport));
+        self::assertSame([2022], $uebernommen);
+        self::assertSame(-44_822_350, (int) $gruppe->getGlobalkreditSoll());
+    }
+
+    public function testNovemberbriefPruefungBeachtetAbbruchVorDemSchreiben(): void {
+        $jahr = new BudgetJahr();
+        $jahr->setJahr(2022);
+        $gruppe = $this->novemberbriefGruppe();
+        $dienst = $this->novemberbriefDienst($gruppe, $jahr);
+        $aufrufe = 0;
+        try {
+            $dienst->aktualisiereNovemberbriefStaende(static function (array $fortschritt) use (&$aufrufe): void {
+                if (++$aufrufe === 2) {
+                    throw new \RuntimeException('Synchronisation wurde manuell abgebrochen');
+                }
+            }, true);
+            self::fail('Der Abbruch muss bis zum Aufrufer gelangen');
+        } catch (\RuntimeException $e) {
+            self::assertSame('Synchronisation wurde manuell abgebrochen', $e->getMessage());
+        }
+        self::assertSame(2, $aufrufe);
+        self::assertSame(-45_622_696, (int) $gruppe->getGlobalkreditSoll());
+        self::assertSame(0, (int) $jahr->getNovemberbriefImportiert());
+    }
+
+    public function testNovemberbriefFehlerLaesstWeitereJahreWeiterlaufen(): void {
+        $liste = [];
+        foreach ([2023, 2022] as $nummer) {
+            $jahr = new BudgetJahr();
+            $jahr->setJahr($nummer);
+            $liste[$nummer] = $jahr;
+        }
+        $jahre = $this->createStub(BudgetJahrMapper::class);
+        $jahre->method('alle')->willReturn(array_values($liste));
+        $jahre->method('existiert')->willReturn(true);
+        $jahre->method('findByJahr')->willReturnCallback(static fn (int $jahr) => $liste[$jahr]);
+        $werte = [];
+        $config = $this->createStub(\OCP\IConfig::class);
+        $config->method('getAppValue')->willReturn('');
+        $config->method('setAppValue')->willReturnCallback(static function (string $app, string $key, string $wert) use (&$werte): void {
+            if ($key === 'budget_novemberbrief_2023') {
+                throw new \RuntimeException('Stand 2023 konnte nicht gespeichert werden');
+            }
+            $werte[$key] = $wert;
+        });
+        $geladen = [];
+        $fehler = $this->service($jahre, null, null, $geladen, $config)->aktualisiereNovemberbriefStaende();
+        self::assertSame([2023], array_keys($fehler));
+        self::assertSame('Stand 2023 konnte nicht gespeichert werden', $fehler[2023]->getMessage());
+        self::assertArrayHasKey('budget_novemberbrief_2022', $werte);
+        self::assertFalse(json_decode($werte['budget_novemberbrief_2022'], true)['verfuegbar']);
+    }
+
+    public function testNovemberbriefHoltFehlgeschlagenenNachlaufOhneDoppelteKorrekturNach(): void {
+        $jahr = new BudgetJahr();
+        $jahr->setJahr(2022);
+        $gruppe = $this->novemberbriefGruppe();
+        $werte = [];
+        $dienst = $this->novemberbriefDienst($gruppe, $jahr, $this->budgetConfig($werte));
+        $versuche = 0;
+        $erfolgreich = [];
+        $nachImport = static function (int $nummer) use (&$versuche, &$erfolgreich): void {
+            if (++$versuche === 1) {
+                throw new \RuntimeException('Automatik konnte nicht gespeichert werden');
+            }
+            $erfolgreich[] = $nummer;
+        };
+        $fehler = $dienst->aktualisiereNovemberbriefStaende(null, true, $nachImport);
+        self::assertSame([2022], array_keys($fehler));
+        self::assertSame('Automatik konnte nicht gespeichert werden', $fehler[2022]->getMessage());
+        self::assertSame('1', $werte['budget_novemberbrief_nachlauf_2022']);
+        self::assertSame(1, (int) $jahr->getNovemberbriefImportiert());
+        self::assertSame(-44_822_350, (int) $gruppe->getGlobalkreditSoll());
+        self::assertSame([], $dienst->aktualisiereNovemberbriefStaende(null, true, $nachImport));
+        self::assertSame([2022], $erfolgreich);
+        self::assertSame('0', $werte['budget_novemberbrief_nachlauf_2022']);
+        self::assertSame([], $dienst->aktualisiereNovemberbriefStaende(null, true, $nachImport));
+        self::assertSame(2, $versuche);
+        self::assertSame([2022], $erfolgreich);
+        self::assertSame(-44_822_350, (int) $gruppe->getGlobalkreditSoll());
+    }
+
+    public function testEchterSyncJobHoltFehlgeschlagenenNovemberbriefNachlaufGenauEinmalNach(): void {
+        $jahr = new BudgetJahr();
+        $jahr->setJahr(2022);
+        $gruppe = $this->novemberbriefGruppe();
+        $werte = [];
+        $config = $this->budgetConfig($werte);
+        $dienst = $this->novemberbriefDienst($gruppe, $jahr, $config);
+        $versuche = 0;
+        $budget = $this->createStub(\OCA\ParliamentWinterthur\Service\BudgetService::class);
+        $budget->method('automatikNeuBerechnen')->willReturnCallback(static function (int $nummer) use (&$versuche, $dienst): void {
+            self::assertSame(2022, $nummer);
+            try {
+                $dienst->importiereJahr($nummer);
+                self::fail('Der Hintergrundjob hält während des Nachlaufs keine Jahressperre');
+            } catch (\RuntimeException $e) {
+                self::assertStringContainsString('wird bereits eingelesen', $e->getMessage());
+            }
+            if (++$versuche === 1) throw new \RuntimeException('Automatik vorübergehend nicht verfügbar');
+        });
+        $protokoll = [];
+        $ereignisse = $this->createStub(\OCA\ParliamentWinterthur\Service\EreignisService::class);
+        $ereignisse->method('protokolliere')->willReturnCallback(static function (string $typ) use (&$protokoll): \OCA\ParliamentWinterthur\Db\Ereignis {
+            $protokoll[] = $typ;
+            return new \OCA\ParliamentWinterthur\Db\Ereignis();
+        });
+        $command = $this->createStub(\OCA\ParliamentWinterthur\Command\SyncCommand::class);
+        $command->method('run')->willReturn(0);
+        $job = new class(
+            $this->createStub(ITimeFactory::class), $command, $this->createStub(\Psr\Log\LoggerInterface::class),
+            $this->createStub(\OCA\ParliamentWinterthur\Service\FraktionsraumService::class), $config,
+            $this->createStub(\OCA\ParliamentWinterthur\Service\VorstossImportService::class), $dienst, $budget, $ereignisse,
+        ) extends \OCA\ParliamentWinterthur\BackgroundJob\SyncJob {
+            protected function istFaellig(): bool { return true; }
+        };
+        $run = new \ReflectionMethod($job, 'run');
+        $run->invoke($job, null);
+        self::assertSame(1, (int) $jahr->getNovemberbriefImportiert());
+        self::assertSame('1', $werte['budget_novemberbrief_nachlauf_2022'] ?? '0');
+        $run->invoke($job, null);
+        $run->invoke($job, null);
+        self::assertSame(2, $versuche);
+        self::assertSame(['fehler', 'budget_import'], $protokoll);
+        self::assertSame('0', $werte['budget_novemberbrief_nachlauf_2022']);
+        self::assertSame(-44_822_350, (int) $gruppe->getGlobalkreditSoll());
+    }
+
+    private function neuerBudgetDienst(array &$werte, ?BudgetJahr &$jahr): BudgetImportService {
+        $jahre = $this->createMock(BudgetJahrMapper::class);
+        $jahre->method('alle')->willReturnCallback(static function () use (&$jahr): array { return $jahr === null ? [] : [$jahr]; });
+        $jahre->method('existiert')->willReturnCallback(static function () use (&$jahr): bool { return $jahr !== null; });
+        $jahre->method('findByJahr')->willReturnCallback(static function () use (&$jahr): BudgetJahr {
+            if ($jahr === null) throw new DoesNotExistException('Noch nicht importiert');
+            return $jahr;
+        });
+        $jahre->expects(self::once())->method('insert')->willReturnCallback(static function (BudgetJahr $neu) use (&$jahr): BudgetJahr {
+            $neu->setId(1);
+            return $jahr = $neu;
+        });
+        $jahre->method('update')->willReturnArgument(0);
+        return $this->service($jahre, config: $this->budgetConfig($werte));
+    }
+
+    public function testEchterSyncJobHoltBudgetNachlaufOhneNovemberbriefGenauEinmalNach(): void {
+        $werte = [];
+        $jahr = null;
+        $dienst = $this->neuerBudgetDienst($werte, $jahr);
+        $versuche = 0;
+        $budget = $this->createStub(\OCA\ParliamentWinterthur\Service\BudgetService::class);
+        $budget->method('automatikNeuBerechnen')->willReturnCallback(static function (int $nummer) use (&$versuche, $dienst): void {
+            self::assertSame(2026, $nummer);
+            try {
+                $dienst->automatischerImport();
+                self::fail('Ein zweiter Caller konnte den laufenden Nachlauf betreten');
+            } catch (\RuntimeException $e) {
+                self::assertStringContainsString('wird bereits eingelesen', $e->getMessage());
+            }
+            if (++$versuche === 1) throw new \RuntimeException('Automatik vorübergehend nicht verfügbar');
+        });
+        $protokoll = [];
+        $ereignisse = $this->createStub(\OCA\ParliamentWinterthur\Service\EreignisService::class);
+        $ereignisse->method('protokolliere')->willReturnCallback(static function (string $typ, string $bereich, bool $erfolg, string $titel) use (&$protokoll): \OCA\ParliamentWinterthur\Db\Ereignis {
+            $protokoll[] = [$typ, $titel];
+            return new \OCA\ParliamentWinterthur\Db\Ereignis();
+        });
+        $command = $this->createStub(\OCA\ParliamentWinterthur\Command\SyncCommand::class);
+        $command->method('run')->willReturn(0);
+        $job = new class(
+            $this->createStub(ITimeFactory::class), $command, $this->createStub(\Psr\Log\LoggerInterface::class),
+            $this->createStub(\OCA\ParliamentWinterthur\Service\FraktionsraumService::class), $this->budgetConfig($werte),
+            $this->createStub(\OCA\ParliamentWinterthur\Service\VorstossImportService::class), $dienst, $budget, $ereignisse,
+        ) extends \OCA\ParliamentWinterthur\BackgroundJob\SyncJob {
+            protected function istFaellig(): bool { return true; }
+        };
+        $run = new \ReflectionMethod($job, 'run');
+        $run->invoke($job, null);
+        self::assertNotNull($jahr);
+        self::assertSame(0, (int) $jahr->getNovemberbriefImportiert());
+        self::assertSame('budget', $werte['budget_novemberbrief_nachlauf_2026'] ?? '0');
+        $run->invoke($job, null);
+        $run->invoke($job, null);
+        self::assertSame(2, $versuche);
+        self::assertSame(['fehler', 'budget_import'], array_column($protokoll, 0));
+        self::assertSame('Budget 2026 automatisch eingelesen', $protokoll[1][1]);
+        self::assertSame('0', $werte['budget_novemberbrief_nachlauf_2026']);
+    }
+
+    public function testSammelpfadHoltBudgetNachlaufOhneNovemberbriefNach(): void {
+        $werte = [];
+        $jahr = null;
+        $dienst = $this->neuerBudgetDienst($werte, $jahr);
+        try {
+            $dienst->automatischerImport(static function (): void { throw new \RuntimeException('Nachlauf ausgefallen'); });
+            self::fail('Der vorbereitete Nachlauffehler wurde verschluckt');
+        } catch (\RuntimeException $e) {
+            self::assertSame('Nachlauf ausgefallen', $e->getMessage());
+        }
+        $abgeschlossen = [];
+        $nachImport = static function (int $nummer, bool $novemberbrief) use (&$abgeschlossen): void { $abgeschlossen[] = [$nummer, $novemberbrief]; };
+        self::assertSame([], $dienst->aktualisiereNovemberbriefStaende(null, true, $nachImport));
+        self::assertSame([], $dienst->aktualisiereNovemberbriefStaende(null, true, $nachImport));
+        self::assertSame([[2026, false]], $abgeschlossen);
+        self::assertSame('0', $werte['budget_novemberbrief_nachlauf_2026']);
+    }
+
+    private function bestandBudgetDienst(BudgetJahr $jahr, \OCP\IConfig $config, ?callable $transaktion = null, ?callable $vorAbruf = null): BudgetImportService {
+        $jahre = $this->createStub(BudgetJahrMapper::class);
+        $jahre->method('alle')->willReturn([$jahr]);
+        $jahre->method('existiert')->willReturn(true);
+        $jahre->method('findByJahr')->willReturn($jahr);
+        return $this->service($jahre, config: $config, transaktion: $transaktion, vorAbruf: $vorAbruf);
+    }
+
+    private function budgetJob(BudgetImportService $dienst, \OCA\ParliamentWinterthur\Service\BudgetService $budget, \OCA\ParliamentWinterthur\Service\EreignisService $ereignisse, \OCP\IConfig $config): \OCA\ParliamentWinterthur\BackgroundJob\SyncJob {
+        $command = $this->createStub(\OCA\ParliamentWinterthur\Command\SyncCommand::class);
+        $command->method('run')->willReturn(0);
+        return new class(
+            $this->createStub(ITimeFactory::class), $command, $this->createStub(\Psr\Log\LoggerInterface::class),
+            $this->createStub(\OCA\ParliamentWinterthur\Service\FraktionsraumService::class), $config,
+            $this->createStub(\OCA\ParliamentWinterthur\Service\VorstossImportService::class), $dienst, $budget, $ereignisse,
+        ) extends \OCA\ParliamentWinterthur\BackgroundJob\SyncJob {
+            protected function istFaellig(): bool { return true; }
+        };
+    }
+
+    public function testEchterSyncJobBeendetGespeichertenBudgetNachlaufTrotzQuellenausfall(): void {
+        $jahr = new BudgetJahr();
+        $jahr->setJahr(2026);
+        $werte = ['budget_novemberbrief_nachlauf_2026' => 'budget'];
+        $config = $this->budgetConfig($werte);
+        $abrufe = 0;
+        $dienst = $this->bestandBudgetDienst($jahr, $config, vorAbruf: static function () use (&$abrufe): void {
+            $abrufe++;
+            throw new \RuntimeException('Parlamentsquelle ausgefallen');
+        });
+        $budget = $this->createMock(\OCA\ParliamentWinterthur\Service\BudgetService::class);
+        $budget->expects(self::once())->method('automatikNeuBerechnen')->with(2026);
+        $erfolge = [];
+        $ereignisse = $this->createStub(\OCA\ParliamentWinterthur\Service\EreignisService::class);
+        $ereignisse->method('protokolliere')->willReturnCallback(static function (string $typ) use (&$erfolge): \OCA\ParliamentWinterthur\Db\Ereignis {
+            if ($typ === 'budget_import') $erfolge[] = $typ;
+            return new \OCA\ParliamentWinterthur\Db\Ereignis();
+        });
+        $job = $this->budgetJob($dienst, $budget, $ereignisse, $config);
+        (new \ReflectionMethod($job, 'run'))->invoke($job, null);
+        self::assertSame(['budget_import'], $erfolge);
+        self::assertSame('0', $werte['budget_novemberbrief_nachlauf_2026']);
+        self::assertSame(0, $abrufe, 'Der offene Nachlauf benötigt nur die gespeicherten Budgetdaten');
+    }
+
+    public function testSammelpfadBeendetGespeichertenBudgetNachlaufTrotzQuellenausfall(): void {
+        $jahr = new BudgetJahr();
+        $jahr->setJahr(2026);
+        $werte = ['budget_novemberbrief_nachlauf_2026' => 'budget'];
+        $dienst = $this->bestandBudgetDienst($jahr, $this->budgetConfig($werte), vorAbruf: static function (): void {
+            throw new \RuntimeException('Parlamentsquelle ausgefallen');
+        });
+        $abgeschlossen = [];
+        self::assertSame([], $dienst->aktualisiereNovemberbriefStaende(null, true, static function (int $nummer, bool $nb) use (&$abgeschlossen): void {
+            $abgeschlossen[] = [$nummer, $nb];
+        }));
+        self::assertSame([[2026, false]], $abgeschlossen);
+        self::assertSame('0', $werte['budget_novemberbrief_nachlauf_2026']);
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('nachlaufFehler')]
+    public function testEchterSyncJobRolltUnvollstaendigenNachlaufSamtProtokollUndConfigCacheZurueck(string $fehlerort): void {
+        $jahr = new BudgetJahr();
+        $jahr->setJahr(2026);
+        $db = ['budget_novemberbrief_nachlauf_2026' => 'budget'];
+        $cache = $db;
+        $protokoll = [];
+        $berechnet = 0;
+        $inTransaktion = false;
+        $fehlversuch = true;
+        $config = $this->createStub(\OCP\IConfig::class);
+        $config->method('getAppValue')->willReturnCallback(static function (string $app, string $key, string $default = '') use (&$cache): string { return $cache[$key] ?? $default; });
+        $config->method('setAppValue')->willReturnCallback(static function (string $app, string $key, string $value) use (&$db, &$cache, &$fehlversuch, $fehlerort): void {
+            $db[$key] = $cache[$key] = $value;
+            if ($fehlerort === 'config' && $value === '0' && $fehlversuch) {
+                $fehlversuch = false;
+                throw new \RuntimeException('Konfiguration nach Cacheänderung fehlgeschlagen');
+            }
+        });
+        $transaktion = static function (callable $aktion) use (&$db, &$protokoll, &$berechnet, &$inTransaktion, &$fehlversuch, $fehlerort): void {
+            $vorher = [$db, $protokoll, $berechnet];
+            $inTransaktion = true;
+            try {
+                $aktion();
+                if ($fehlerort === 'commit' && $fehlversuch) {
+                    $fehlversuch = false;
+                    throw new \RuntimeException('Commit fehlgeschlagen');
+                }
+            }
+            catch (\Throwable $e) { [$db, $protokoll, $berechnet] = $vorher; throw $e; }
+            finally { $inTransaktion = false; }
+        };
+        $dienst = $this->bestandBudgetDienst($jahr, $config, $transaktion);
+        $budget = $this->createStub(\OCA\ParliamentWinterthur\Service\BudgetService::class);
+        $budget->method('automatikNeuBerechnen')->willReturnCallback(static function () use (&$berechnet): void { $berechnet++; });
+        $mapper = $this->createStub(\OCA\ParliamentWinterthur\Db\EreignisMapper::class);
+        $mapper->method('insert')->willReturnCallback(static function (\OCA\ParliamentWinterthur\Db\Ereignis $ereignis) use (&$protokoll): \OCA\ParliamentWinterthur\Db\Ereignis {
+            $protokoll[] = $ereignis;
+            return $ereignis;
+        });
+        $mapper->method('loescheAelterAls')->willReturnCallback(static function () use (&$fehlversuch, $fehlerort): void {
+            if ($fehlerort === 'protokoll' && $fehlversuch) {
+                $fehlversuch = false;
+                throw new \RuntimeException('Protokollbereinigung fehlgeschlagen');
+            }
+        });
+        $time = new class implements ITimeFactory { public function getTime(): int { return 100; } };
+        $ereignisse = new \OCA\ParliamentWinterthur\Service\EreignisService($mapper, $time, $this->createStub(\OCP\IUserSession::class));
+        $job = $this->budgetJob($dienst, $budget, $ereignisse, $config);
+        $run = new \ReflectionMethod($job, 'run');
+        $run->invoke($job, null);
+        self::assertSame(0, $berechnet, 'Der fehlgeschlagene Nachlauf hinterlässt keine Teiländerung');
+        self::assertSame(['fehler'], array_map(static fn ($e) => $e->getArt(), $protokoll));
+        self::assertSame('budget', $db['budget_novemberbrief_nachlauf_2026']);
+        self::assertSame('budget', $config->getAppValue('parlwin', 'budget_novemberbrief_nachlauf_2026'));
+        $run->invoke($job, null);
+        $run->invoke($job, null);
+        self::assertSame(1, $berechnet);
+        self::assertSame(['fehler', 'budget_import'], array_map(static fn ($e) => $e->getArt(), $protokoll));
+        self::assertSame('0', $db['budget_novemberbrief_nachlauf_2026']);
+    }
+
+    public static function nachlaufFehler(): array {
+        return [['protokoll'], ['config'], ['commit']];
+    }
+
+    public function testSammelpfadMeldetAbgeschlossenenNachlaufErstNachCommit(): void {
+        $jahr = new BudgetJahr();
+        $jahr->setJahr(2026);
+        $werte = ['budget_novemberbrief_nachlauf_2026' => 'budget'];
+        $inTransaktion = false;
+        $dienst = $this->bestandBudgetDienst($jahr, $this->budgetConfig($werte), static function (callable $aktion) use (&$inTransaktion): void {
+            $inTransaktion = true;
+            try { $aktion(); } finally { $inTransaktion = false; }
+        });
+        $meldungen = 0;
+        self::assertSame([], $dienst->aktualisiereNovemberbriefStaende(null, true, static function () use (&$inTransaktion, &$werte, &$meldungen): \Closure {
+            self::assertTrue($inTransaktion, 'Berechnung und Protokoll laufen in derselben Transaktion');
+            return static function () use (&$inTransaktion, &$werte, &$meldungen): void {
+                self::assertFalse($inTransaktion);
+                self::assertSame('0', $werte['budget_novemberbrief_nachlauf_2026']);
+                $meldungen++;
+            };
+        }));
+        self::assertSame(1, $meldungen);
+    }
+
+    public function testNovemberbriefNachlaufSperrtZweitenCallerUndReimport(): void {
+        $jahr = new BudgetJahr();
+        $jahr->setJahr(2022);
+        $gruppe = $this->novemberbriefGruppe();
+        $werte = [];
+        $dienst = $this->novemberbriefDienst($gruppe, $jahr, $this->budgetConfig($werte));
+        $aussen = 0;
+        $innen = 0;
+        $fehler = $dienst->aktualisiereNovemberbriefStaende(null, true, function (int $nummer) use ($dienst, &$aussen, &$innen): void {
+            $aussen++;
+            $zweiter = $dienst->aktualisiereNovemberbriefStaende(null, true, static function () use (&$innen): void { $innen++; });
+            self::assertArrayHasKey($nummer, $zweiter);
+            self::assertStringContainsString('wird bereits eingelesen', $zweiter[$nummer]->getMessage());
+            try {
+                $dienst->importiereJahr($nummer);
+                self::fail('Ein Reimport konnte zwischen Zahlen und Nachlauf schreiben');
+            } catch (\RuntimeException $e) {
+                self::assertStringContainsString('wird bereits eingelesen', $e->getMessage());
+            }
+        });
+        self::assertSame([], $fehler);
+        self::assertSame(1, $aussen);
+        self::assertSame(0, $innen);
+        self::assertSame('0', $werte['budget_novemberbrief_nachlauf_2022']);
+        self::assertSame(-44_822_350, (int) $gruppe->getGlobalkreditSoll());
+    }
+
+    public function testGleichzeitigesEinlesenDesselbenJahresAendertKeineZahlen(): void {
+        $jahr = new BudgetJahr();
+        $jahr->setJahr(2022);
+        $gruppe = $this->novemberbriefGruppe();
+        $dienst = $this->novemberbriefDienst($gruppe, $jahr);
+        $sperre = new \OCA\ParliamentWinterthur\Service\SyncLockService(sys_get_temp_dir() . '/parlwin-budget-2022.lock');
+        self::assertTrue($sperre->acquire());
+        try {
+            $dienst->importiereNovemberbrief(2022);
+            self::fail('Ein zweiter Import muss vor Änderungen scheitern');
+        } catch (\RuntimeException $e) {
+            self::assertStringContainsString('bereits eingelesen', $e->getMessage());
+            self::assertSame(-45_622_696, (int) $gruppe->getGlobalkreditSoll());
+            self::assertSame(0, (int) $jahr->getNovemberbriefImportiert());
+        } finally {
+            $sperre->release();
+        }
+        $dienst->importiereNovemberbrief(2022);
+        self::assertSame(-44_822_350, (int) $gruppe->getGlobalkreditSoll());
+    }
+
+    public function testNovemberbriefTransaktionUebernimmtAllesOderRolltZurueck(): void {
+        foreach ([false, true] as $mitFehler) {
+            $db = $this->createMock(\OCP\IDBConnection::class);
+            $folge = [];
+            $db->expects(self::once())->method('beginTransaction')->willReturnCallback(static function () use (&$folge): void { $folge[] = 'begin'; });
+            $db->expects($mitFehler ? self::never() : self::once())->method('commit')->willReturnCallback(static function () use (&$folge): void { $folge[] = 'commit'; });
+            $db->expects($mitFehler ? self::once() : self::never())->method('rollBack')->willReturnCallback(static function () use (&$folge): void { $folge[] = 'rollback'; });
+            try {
+                (new BudgetJahrMapper($db))->transaktion(static function () use (&$folge, $mitFehler): void {
+                    $folge[] = 'schreiben';
+                    if ($mitFehler) {
+                        throw new \RuntimeException('Schreiben fehlgeschlagen');
+                    }
+                });
+                self::assertFalse($mitFehler);
+            } catch (\RuntimeException $e) {
+                self::assertSame('Schreiben fehlgeschlagen', $e->getMessage());
+                self::assertTrue($mitFehler);
+            }
+            self::assertSame(['begin', 'schreiben', $mitFehler ? 'rollback' : 'commit'], $folge);
+        }
     }
 
     public function testAntraegePdfNutztFraktionUndFremdenOption(): void {
@@ -154,6 +770,7 @@ class BudgetImportServiceTest extends TestCase {
             }
         };
         $svc = new BudgetImportService(
+            $this->createStub(\OCP\IConfig::class),
             $this->createStub(BudgetJahrMapper::class), $gruppen, $investitionen, $antraege,
             $this->createStub(BudgetBuchParser::class), $time, $this->createStub(GeschaeftMapper::class),
             $this->createStub(IClientService::class), $this->createStub(TraktandumMapper::class),
@@ -216,6 +833,7 @@ class BudgetImportServiceTest extends TestCase {
             }
         };
         $svc = new BudgetImportService(
+            $this->createStub(\OCP\IConfig::class),
             $this->createStub(BudgetJahrMapper::class), $gruppen, $investitionen, $antraege,
             $this->createStub(BudgetBuchParser::class), $time, $this->createStub(GeschaeftMapper::class),
             $this->createStub(IClientService::class), $this->createStub(TraktandumMapper::class),
@@ -285,6 +903,7 @@ class BudgetImportServiceTest extends TestCase {
             }
         };
         $svc = new BudgetImportService(
+            $this->createStub(\OCP\IConfig::class),
             $this->createStub(BudgetJahrMapper::class), $gruppen, $investitionen, $antragMapper,
             $this->createStub(BudgetBuchParser::class), $time, $this->createStub(GeschaeftMapper::class),
             $this->createStub(IClientService::class), $this->createStub(TraktandumMapper::class),
@@ -502,6 +1121,7 @@ class BudgetImportServiceTest extends TestCase {
             }
         };
         $service = new BudgetImportService(
+            $this->createStub(\OCP\IConfig::class),
             $this->createStub(BudgetJahrMapper::class),
             $gruppen,
             $this->createStub(BudgetInvestitionMapper::class),
@@ -578,6 +1198,7 @@ class BudgetImportServiceTest extends TestCase {
             }
         };
         $service = new BudgetImportService(
+            $this->createStub(\OCP\IConfig::class),
             $this->createStub(BudgetJahrMapper::class),
             $gruppen,
             $this->createStub(BudgetInvestitionMapper::class),
@@ -618,7 +1239,7 @@ class BudgetImportServiceTest extends TestCase {
         $jahrRow->setJahr(2022);
         $service = $this->novemberbriefDienst($gruppe, $jahrRow);
 
-        self::assertTrue($service->novemberbriefVerfuegbar(2022), 'Der Novemberbrief der Beilage wird nicht gefunden');
+        self::assertTrue($service->aktualisiereNovemberbriefStand(2022), 'Der Novemberbrief der Beilage wird nicht gefunden');
 
         $service->importiereNovemberbrief(2022);
         self::assertSame(-44_822_350, (int) $gruppe->getGlobalkreditSoll(), 'Globalkredit nach dem Novemberbrief');
@@ -691,7 +1312,7 @@ class BudgetImportServiceTest extends TestCase {
      * Der Dienst für die Novemberbrief-Fälle: Am Budget-Geschäft hängt die Beilage
      * «Novemberbrief», der Parser liefert die Korrekturen der einen Produktegruppe.
      */
-    private function novemberbriefDienst(BudgetProduktegruppe $gruppe, BudgetJahr $jahrRow): BudgetImportService {
+    private function novemberbriefDienst(BudgetProduktegruppe $gruppe, BudgetJahr $jahrRow, ?\OCP\IConfig $config = null, int $jetzt = 100): BudgetImportService {
         $gruppen = $this->createStub(BudgetProduktegruppeMapper::class);
         $gruppen->method('findByJahr')->willReturn([$gruppe]);
         $gruppen->method('update')->willReturnArgument(0);
@@ -703,6 +1324,7 @@ class BudgetImportServiceTest extends TestCase {
         $weisung->setUrl('https://test.local/budget');
         $geschaefte = $this->createStub(GeschaeftMapper::class);
         $geschaefte->method('findeBudgetWeisung')->willReturn($weisung);
+        $geschaefte->method('alleBudgetWeisungen')->willReturn([$weisung]);
         $client = $this->createStub(IClient::class);
         $client->method('get')->willReturnCallback(
             function (string $url): IResponse {
@@ -733,14 +1355,18 @@ class BudgetImportServiceTest extends TestCase {
         $jahre = $this->createStub(BudgetJahrMapper::class);
         $jahre->method('existiert')->willReturn(true);
         $jahre->method('findByJahr')->willReturn($jahrRow);
+        $jahre->method('alle')->willReturn([$jahrRow]);
         $jahre->method('update')->willReturnArgument(0);
+        $jahre->method('transaktion')->willReturnCallback(static fn (callable $aktion) => $aktion());
 
-        $time = new class implements ITimeFactory {
+        $time = new class($jetzt) implements ITimeFactory {
+            public function __construct(private readonly int $jetzt) {}
             public function getTime(): int {
-                return 100;
+                return $this->jetzt;
             }
         };
         return new BudgetImportService(
+            $config ?? $this->createStub(\OCP\IConfig::class),
             $jahre,
             $gruppen,
             $this->createStub(BudgetInvestitionMapper::class),

@@ -1,3 +1,4 @@
+import { druckMitschreiben, pruefeDruckZeitpunkte } from './zeitstempel-druck.js'
 import { test, expect, sperreVorAllem } from './fixtures.js'
 import { login } from './anmeldung.js'
 
@@ -365,16 +366,13 @@ test.afterAll(async ({ browser }) => {
 // F26 — Votum im Rat
 // ===========================================================================
 test.describe('F26 Votum im Rat', () => {
-  test('Druckansicht: ohne Votum der Leer-Hinweis, mit Votum Kopf, Metadaten, Wortlaut und automatischer Drucken-Dialog', async ({ page }) => {
+  test('Druckansicht: ohne Votum der Leer-Hinweis, mit Votum Kopf, Metadaten, Wortlaut und automatischer Drucken-Dialog', async ({ page, browser }) => {
     const jsFehler = fehlerWaechter(page)
     // Der Drucken-Dialog des Browsers ist im Test nicht bedienbar und würde die
     // Seite blockieren. Er wird darum durch einen Zähler ersetzt — damit ist
     // zugleich belegt, dass die Ansicht ihn automatisch auslöst. Auf Kontext-Ebene
     // registriert, damit der Zähler auch im über den PDF-Verweis geöffneten Tab gilt.
-    await page.context().addInitScript(() => {
-      window.__pwDruckAufrufe = 0
-      window.print = () => { window.__pwDruckAufrufe += 1 }
-    })
+    await page.context().addInitScript(druckMitschreiben)
 
     await login(page, USERS.u1)
     await gotoGeschaefte(page)
@@ -403,7 +401,7 @@ test.describe('F26 Votum im Rat', () => {
       await expect(page.locator('header.kopf h1')).toHaveText('Votum im Rat')
       await expect(page.locator('header.kopf .geschaeft-titel')).toHaveText(titel)
       await expect(page.locator('h2.abschnitt')).toHaveText('Wortlaut')
-      await expect(page.locator('.votum .leer')).toHaveText('— Noch kein Votum erfasst —')
+      await expect(page.locator('.votum .leer')).toHaveText('Noch kein Votum erfasst.')
 
       // (2) Votum über das Feld «Votum im Rat» in der Geschäftsmaske erfassen.
       // Ohne erfasstes Votum gibt es in der Werkzeugleiste noch keinen PDF-Verweis
@@ -439,10 +437,18 @@ test.describe('F26 Votum im Rat', () => {
       await expect(druckTab.locator('footer.fuss')).toContainText('ausgedruckt am')
 
       // Der Drucken-Dialog wird automatisch ausgelöst.
-      await expect
-        .poll(() => druckTab.evaluate(() => window.__pwDruckAufrufe || 0), { timeout: 20_000 })
-        .toBeGreaterThan(0)
+      await pruefeDruckZeitpunkte(druckTab, 3, 'votum-druckansicht')
       await druckTab.close().catch(() => {})
+      for (const zone of ['Europe/Zurich', 'America/Los_Angeles']) {
+        const kontext = await browser.newContext({ storageState: await page.context().storageState(), timezoneId: zone })
+        try {
+          await kontext.addInitScript(druckMitschreiben)
+          const druck = await kontext.newPage()
+          await druck.goto(`${APP}/geschaefte/${id}/votum/pdf`)
+          expect(await druck.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone)).toBe(zone)
+          await pruefeDruckZeitpunkte(druck, 3, 'votum-' + zone.replaceAll('/', '-'))
+        } finally { await kontext.close() }
+      }
     } finally {
       await gotoGeschaefte(page).catch(() => {})
       await api(page, 'delete', `/geschaefte/${id}`).catch(() => {})
@@ -496,7 +502,7 @@ test.describe('F26 Votum im Rat', () => {
 
       // Und die Druckansicht ist danach wieder leer — ein neues Votum kann beginnen.
       await page.goto(`${APP}/geschaefte/${id}/votum/pdf`)
-      await expect(page.locator('.votum .leer')).toHaveText('— Noch kein Votum erfasst —')
+      await expect(page.locator('.votum .leer')).toHaveText('Noch kein Votum erfasst.')
     } finally {
       await gotoGeschaefte(page).catch(() => {})
       await api(page, 'delete', `/geschaefte/${id}`).catch(() => {})
@@ -957,14 +963,18 @@ test.describe('F62 Rollen und befristete Stellvertretungen', () => {
       expect(eingeschaltet.ok(), 'Gültige Stellvertretung darf den Sitzungsmodus schalten').toBeTruthy()
       expect((await eingeschaltet.json()).modusAktiv, 'Sitzungsmodus wurde nicht aktiviert').toBe(true)
 
-      // Wirkung im Browser: die Geschäfteliste des Mitglieds stellt beim Öffnen
-      // automatisch auf «Nur Entscheid nötig» um.
+      // Wirkung im Browser: Der Filter «Beschluss» der Geschäfteliste des
+      // Mitglieds wählt beim Öffnen die beiden Werte des Entscheidungsbedarfs.
       await gotoGeschaefte(mitglied.page)
-      const bedarfFilter = mitglied.page.locator('#pw-filter-slot .v-select').first()
+      const beschlussFilter = mitglied.page.locator('#pw-filter-slot').getByLabel('Beschluss', { exact: true }).locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " v-select ")][1]')
       await expect(
-        bedarfFilter.locator('.vs__selected'),
-        'Im Sitzungsmodus wird der Entscheidungsbedarf-Filter nicht automatisch gesetzt',
-      ).toHaveText(/Entscheid nötig/, { timeout: 30_000 })
+        beschlussFilter.locator('.vs__selected').first(),
+        'Im Sitzungsmodus wird der Entscheidungsbedarf im Filter «Beschluss» nicht vorgewählt',
+      ).toHaveText(/Offen \(noch kein Beschluss\)|Neu zu entscheiden/, { timeout: 30_000 })
+      // Vorgewählt ist nur der Entscheidungsbedarf, so weit er in den Daten vorkommt.
+      for (const text of await beschlussFilter.locator('.vs__selected').allTextContents()) {
+        expect(text.trim()).toMatch(/^(Offen \(noch kein Beschluss\)|Neu zu entscheiden)$/)
+      }
     } finally {
       await api(page, 'post', '/settings/fraktionssitzung', { aktiv: '0' }).catch(() => {})
       if (mitglied) {

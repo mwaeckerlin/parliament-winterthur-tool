@@ -4,7 +4,7 @@
       <h2 class="pw-view-title">Änderungsverlauf</h2>
       <span class="pw-view-count">{{ versionen.length }}</span>
     </header>
-    <div class="pw-card-grid">
+    <div v-card-grid class="pw-card-grid">
       <div v-for="v in versionen" :key="v.version" class="pw-data-card">
         <div
           class="pw-data-card-header"
@@ -17,7 +17,6 @@
           <span class="pw-view-count">{{ v.datum }}</span>
           <span class="pw-toggle">{{ offen.includes(v.version) ? '▲' : '▼' }}</span>
         </div>
-        <!-- Card-Inhalt: sauber formatiertes Markdown (fett, Listen, …) -->
         <div v-if="offen.includes(v.version)" class="pw-changelog-eintraege" v-html="v.html" />
       </div>
     </div>
@@ -27,11 +26,8 @@
 <script>
 import changelogText from '@changelog'
 import { markdownZuHtml } from '../utils'
+import cardGrid from './card-grid'
 
-// Parst die CHANGELOG.md in Versionen. Die Seiten-Hülle nutzt exakt dieselbe
-// Struktur/CSS wie alle Ansichten (pw-view-content, pw-card-grid, pw-data-card,
-// pw-toggle, Handorgel); der Card-Inhalt einer Version wird als sauber
-// formatiertes Markdown gerendert.
 function parseChangelog(text) {
   const versionen = []
   let aktuelle = null
@@ -43,8 +39,7 @@ function parseChangelog(text) {
       continue
     }
     if (!aktuelle) continue
-    // Änderungs-Zeilen (eingerückt) sammeln, eine Ebene Einrückung entfernen,
-    // damit markdown-it sie als eigenständige (verschachtelte) Liste rendert.
+    // Eine Einrückungsebene entfällt, damit Markdown die Einträge als eigene Liste darstellt.
     if (/^\s+-\s+/.test(zeile)) {
       aktuelle.mdZeilen.push(zeile.replace(/^ {4}/, ''))
     }
@@ -56,7 +51,7 @@ function parseChangelog(text) {
   }))
 }
 
-/** «1.7.12» → «1.7» — Einträge derselben Minor-Version gehören zusammen. */
+/** Die ersten beiden Versionszahlen bestimmen die gemeinsame Gruppe. */
 function minorVon(version) {
   const treffer = String(version).match(/^(\d+)\.(\d+)/)
   return treffer ? `${treffer[1]}.${treffer[2]}` : ''
@@ -64,10 +59,10 @@ function minorVon(version) {
 
 export default {
   name: 'Changelog',
+  directives: { cardGrid },
   data() {
     const versionen = parseChangelog(changelogText)
-    // Alle Einträge der aktuellen Minor-Version sind aufgeklappt (z.B. 1.7.0 …
-    // 1.7.12); ältere Versionen bleiben zugeklappt.
+    // Die aktuelle Gruppe ist beim Öffnen aufgeklappt.
     const aktuelleMinor = versionen.length ? minorVon(versionen[0].version) : ''
     return {
       versionen,

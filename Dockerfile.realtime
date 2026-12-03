@@ -1,8 +1,9 @@
+# syntax=docker/dockerfile:1.4
 FROM mwaeckerlin/nodejs-build AS build
 WORKDIR /app
 
-COPY --chown=${BUILD_USER} realtime-server/package*.json ./
-RUN npm install --omit=dev --no-audit --no-fund
+COPY --chown=${BUILD_USER} realtime-server/package.json realtime-server/package-lock.json ./
+RUN --mount=type=cache,target=/home/coder/.npm,uid=101,gid=1001 npm ci --omit=dev --no-fund
 
 COPY --chown=${BUILD_USER} realtime-server/server.js ./server.js
 

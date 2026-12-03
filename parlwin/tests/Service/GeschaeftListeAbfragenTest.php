@@ -78,6 +78,7 @@ class GeschaeftListeAbfragenTest extends TestCase
                 'quelle_hash' => 'abc',
                 'gelesen_am' => '2026-03-03 10:00:00',
                 'fehler' => '',
+                'original_hash' => str_repeat('a', 64),
             ];
         }
         return $geschaefte;
@@ -133,6 +134,9 @@ class GeschaeftListeAbfragenTest extends TestCase
         $this->db->tabellen[self::DOKUMENTE][1]['markdown'] = null;
         $this->db->tabellen[self::DOKUMENTE][1]['fehler'] = 'Zu gross';
         $this->db->tabellen[self::DOKUMENTE][2]['markdown'] = '';
+        // Ein Dokument von vor dem Original (NULL) und eines, dessen Abruf scheiterte.
+        $this->db->tabellen[self::DOKUMENTE][1]['original_hash'] = null;
+        $this->db->tabellen[self::DOKUMENTE][2]['original_hash'] = 'fehlt';
 
         $liste = $this->dienst()->angereicherteGeschaefte($geschaefte);
 
@@ -147,8 +151,11 @@ class GeschaeftListeAbfragenTest extends TestCase
             'seiten' => 3,
             'gelesenAm' => '2026-03-03 10:00:00',
             'fehler' => '',
+            'hatOriginal' => true,
             'hatInhalt' => true,
         ], $liste[0]['amtlicheDokumente'][0]);
+        self::assertFalse($liste[1]['amtlicheDokumente'][0]['hatOriginal']);
+        self::assertFalse($liste[2]['amtlicheDokumente'][0]['hatOriginal']);
         self::assertFalse($liste[1]['amtlicheDokumente'][0]['hatInhalt']);
         self::assertSame('Zu gross', $liste[1]['amtlicheDokumente'][0]['fehler']);
         self::assertFalse($liste[2]['amtlicheDokumente'][0]['hatInhalt']);

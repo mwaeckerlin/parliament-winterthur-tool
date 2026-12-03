@@ -5,7 +5,11 @@
     :options="aufbereitet"
     :calculate-position="filterDropdownPosition"
     @update:model-value="onUpdate"
-  />
+  >
+    <template #footer>
+      <span v-if="!gewaehlt" class="pw-select-print-empty">{{ $attrs.placeholder || '—' }}</span>
+    </template>
+  </NcSelect>
 </template>
 
 <script>
@@ -13,18 +17,10 @@ import NcSelect from '@nextcloud/vue/components/NcSelect'
 import { filterDropdownPosition } from '../filter-dropdown'
 
 /**
- * Einheitliches Einzel-Auswahl-Widget — die gemeinsame Basis für ALLE
- * konkreten Datentyp-Selects (Kommission, Priorität, Typ, …). Kein Aufrufer
- * benutzt NcSelect für einen Wert direkt; jeder Datentyp hat genau ein davon
- * abgeleitetes Widget.
- *
- * Ein-/Ausgabe ist immer der ROHWERT (String), nie das Option-Objekt. Die
- * Anzeige läuft über einen optionalen `format`-Formatierer (z.B. Kürzel),
- * gespeichert wird trotzdem der Originalwert.
- *
- * `options` akzeptiert eine String-Liste oder `{ label, value }`-Objekte.
- * Übrige Props/Attribute (clearable, placeholder, aria-label …) reicht es an
- * NcSelect durch.
+ * Gemeinsame Einzelauswahl für Kommission, Priorität und Typ. Ein- und
+ * Ausgabe verwenden den Rohwert. options enthält einfache Werte oder
+ * Objekte mit label und value; format verändert nur die Beschriftung.
+ * Weitere Attribute werden an NcSelect weitergegeben.
  */
 export default {
   name: 'PwSelect',
@@ -33,7 +29,7 @@ export default {
   props: {
     modelValue: { default: null },
     options: { type: Array, default: () => [] },
-    // Formatiert NUR die Anzeige (Label); der gespeicherte Wert bleibt roh.
+    // Formatiert die Beschriftung; der Rohwert bleibt erhalten.
     format: { type: Function, default: null },
   },
   emits: ['update:model-value'],

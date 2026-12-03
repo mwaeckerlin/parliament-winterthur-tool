@@ -3,7 +3,7 @@
     <NcTextField
       v-model="suche"
       label="Suche"
-      placeholder="Nr. oder Titel"
+      placeholder="Sitzung, Traktanden, Namen, Notizen, Dokumente"
       trailing-button-icon="close"
       :show-trailing-button="!!suche"
       @trailing-button-click="suche = ''"
@@ -11,6 +11,15 @@
   </Teleport>
   <Teleport v-if="filterReady" to="#pw-filter-slot">
     <FilterPanel @reset="filterZuruecksetzen">
+      <PwMultiSelect :model-value="filterTyp" :options="typOptionen" input-label="Typ" placeholder="Alle" @update:model-value="filterTyp = $event || []" />
+      <PwMultiSelect :model-value="filterZustaendigeOptions" :options="zustaendigeOptionen" input-label="Zuständigkeit" placeholder="Alle" @update:model-value="filterZustaendige = ($event || []).map(o => o.value)" />
+      <PwMultiSelect :model-value="filterBeschlussOptions" :options="beschlussOptionen" input-label="Beschluss" placeholder="Alle" @update:model-value="filterBeschluss = ($event || []).map(o => o.value)" />
+      <PwMultiSelect :model-value="filterPrioritaetOptions" :options="prioritaetOptionen" input-label="Priorität" placeholder="Alle" @update:model-value="filterPrioritaet = ($event || []).map(o => o.value)" />
+      <PwMultiSelect :model-value="filterEinreicher" :options="einreicherOptionen" input-label="Einreicher" placeholder="Alle" @update:model-value="filterEinreicher = $event || []" />
+      <NcCheckboxRadioSwitch v-model="nurErsteinreicher" type="switch">
+        Nur Ersteinreicher
+      </NcCheckboxRadioSwitch>
+      <PwMultiSelect :model-value="filterPartei" :options="parteiOptionen" input-label="Partei" placeholder="Alle" @update:model-value="filterPartei = $event || []" />
       <NcCheckboxRadioSwitch v-model="nurKuenftige" type="switch">
         Nur zukünftige Sitzungen
       </NcCheckboxRadioSwitch>
@@ -21,9 +30,7 @@
     <header class="pw-view-header">
       <h2 class="pw-view-title">Sitzungen</h2>
       <span class="pw-view-count">{{ gefilterteSitzungen.length }}</span>
-      <!-- «+ Neue Sitzung» folgt dem Nextcloud-Standard für Neu-Aktionen: ein
-           Aktionsmenü mit je einem Eintrag pro Sitzungstyp — genau wie «+ Neu»
-           in der Dateien-App. Kein eigener Auswahl-Dialog. -->
+      <!-- «+ Neue Sitzung» bietet je Sitzungstyp einen Menüeintrag an. -->
       <NcActions :aria-label="'Neue Sitzung aus Vorlage erstellen'" type="primary" menu-name="+ Neue Sitzung" :force-menu="true" class="pw-neue-sitzung-btn">
         <NcActionButton v-if="sitzungstypen.length === 0" :disabled="true">Kein Sitzungstyp definiert</NcActionButton>
         <NcActionButton
@@ -36,17 +43,31 @@
       </NcActions>
     </header>
 
-  <!-- Neue Sitzung: Vollständiges Formular (1:1 NC-Kalender-Layout) -->
+    <div v-if="bestand?.zustand.fehler" class="pw-fehler" role="alert">
+      <p>{{ bestand.zustand.fehler }}</p>
+      <button type="button" class="button" :disabled="bestand.zustand.laden" :aria-busy="bestand.zustand.laden" @click="geschaefteErneutLaden">Erneut versuchen</button>
+    </div>
+    <div v-if="traktandenIndexFehler" class="pw-fehler" role="alert" data-traktanden-index-fehler>
+      <p>Die Traktanden konnten nicht geladen werden. Filter und Suche zeigen deshalb keine Sitzungen.</p>
+      <button type="button" class="button" @click="ladeTraktandenIndex">Erneut versuchen</button>
+    </div>
+    <p v-if="automatischNichtOffen > 0" class="pw-hinweis" data-automatisch-nicht-offen>
+      {{ automatischNichtOffen }} weitere Sitzungen mit Treffern sind zugeklappt.
+    </p>
+    <div v-if="serverSucheFehler" class="pw-fehler" role="alert" data-server-suche-fehler>
+      <p>Die Suche auf dem Server ist fehlgeschlagen. Durchsucht sind nur die angezeigten Angaben.</p>
+      <button type="button" class="button" @click="serverSuchen">Erneut versuchen</button>
+    </div>
+
+  <!-- Formular für eine neue Sitzung aus einer Vorlage. -->
   <Teleport to="body">
-    <!-- Derselbe Dialog-Hintergrund wie überall: er liegt bewusst knapp unter
-         der aufgeklappten Auswahlliste, die an den Seitenkörper gehängt wird.
-         Ein eigener Hintergrund auf höherer Ebene deckte die Liste zu. -->
-    <div v-if="gewaehlterTyp" class="pw-modal-overlay pw-neue-sitzung-overlay" @click.self="gewaehlterTyp = null">
+    <!-- Der gemeinsame Dialoghintergrund liegt unter den an body angehängten Auswahllisten. -->
+    <div v-if="gewaehlterTyp" class="pw-modal-overlay pw-neue-sitzung-overlay">
       <div class="pw-neue-sitzung-form pw-neue-sitzung-form-gross">
         <div class="pw-modal-kopf pw-modal-kopf-leer">
-          <button type="button" class="button pw-btn-schliessen" aria-label="Dialog schliessen" @click.stop="gewaehlterTyp = null">✕</button>
+          <button type="button" class="button pw-btn-schliessen" aria-label="Dialog schliessen" @click.stop="schliesseNeueSitzung">✕</button>
         </div>
-        <!-- Titel – prominent oben -->
+        <!-- Titel oberhalb der übrigen Felder. -->
         <input
           v-model="neueSitzungTitel"
           type="text"
@@ -155,7 +176,7 @@
                 <option value="fraktion">Ganze Fraktion</option>
                 <option value="eigeneFraktion">Eigene Fraktion</option>
                 <option value="kommission">Ganze Kommission</option>
-                <option value="rolle">Fraktions-Rolle</option>
+                <option value="rolle">Fraktionsrolle</option>
                 <option value="ncGruppe">Nextcloud-Gruppe</option>
                 <option value="ncUser">Nextcloud-Benutzer</option>
               </select>
@@ -173,15 +194,15 @@
                 <option v-for="k in aktiveKommissionen" :key="k.id" :value="k.id">{{ kuerze(k.name) }}</option>
               </select>
               <select v-else-if="p.art === 'ncGruppe'" v-model="p.referenzName" class="pw-form-feld pw-form-feld-flex">
-                <option value="">{{ ncGruppenLaden ? '— Lade … —' : '— Nextcloud-Gruppe —' }}</option>
+                <option value="">{{ ncGruppenLaden ? 'Gruppen werden geladen…' : 'Nextcloud-Gruppe wählen' }}</option>
                 <option v-for="g in ncGruppen" :key="g.gid" :value="g.gid">{{ g.displayName || g.gid }}</option>
               </select>
               <select v-else-if="p.art === 'ncUser'" v-model="p.referenzName" class="pw-form-feld pw-form-feld-flex">
-                <option value="">{{ ncUserLaden ? '— Lade … —' : '— Nextcloud-Benutzer —' }}</option>
+                <option value="">{{ ncUserLaden ? 'Benutzer werden geladen…' : 'Nextcloud-Benutzer wählen' }}</option>
                 <option v-for="u in ncUser" :key="u.uid" :value="u.uid">{{ u.displayName || u.uid }} ({{ u.uid }})</option>
               </select>
               <select v-else-if="p.art === 'rolle'" v-model="p.referenzName" class="pw-form-feld pw-form-feld-flex">
-                <option value="">— Fraktions-Rolle —</option>
+                <option value="">Fraktionsrolle wählen</option>
                 <option v-for="r in verfuegbareRollen" :key="r.code" :value="r.code">{{ r.bezeichnung }}</option>
               </select>
               <input v-else v-model="p.referenzName" placeholder="Bezeichnung" class="pw-form-feld pw-form-feld-flex" />
@@ -201,9 +222,9 @@
             :disabled="!neueSitzungDatum || neuerSitzungLaden"
             @click="erstelleNeueSession"
           >
-            {{ neuerSitzungLaden ? 'Erstellt …' : 'Erstellen' }}
+            {{ neuerSitzungLaden ? 'Wird erstellt\u00a0…' : 'Erstellen' }}
           </NcButton>
-          <NcButton @click="gewaehlterTyp = null">Abbrechen</NcButton>
+          <NcButton @click="verwerfeNeueSitzung">Abbrechen</NcButton>
         </div>
       </div>
     </div>
@@ -229,9 +250,7 @@
           </div>
           <p v-if="sitzung.typId > 0 && sitzung.bemerkungen" class="pw-sitzung-zweck">{{ sitzung.bemerkungen }}</p>
           <div class="pw-sitzung-ort">{{ sitzung.ort }}</div>
-          <!-- Beide Links teilen eine Spalte. «Protokoll» steht davor, damit
-               «Extern» — auf jeder Karte vorhanden — in jeder Karte an
-               derselben Stelle steht. -->
+          <!-- In der gemeinsamen Linkspalte steht «Protokoll» vor «Extern». -->
           <div v-if="sitzung.url || sitzung.protokollUrl" class="pw-sitzung-links">
             <a
               v-if="sitzung.protokollUrl"
@@ -333,7 +352,7 @@
               Keine weiteren Sitzungen in dieser Verknüpfung.
             </div>
             <div v-for="vs in (verknuepfteSitzungen[sitzung.id] || [])" :key="vs.id" class="pw-verknuepfte-sitzung">
-              <h5>{{ formatieredatum(vs.datum) }} – {{ vs.titel }}</h5>
+              <h5>{{ formatieredatum(vs.datum) }}, {{ vs.titel }}</h5>
               <NotizenListe
                 :basis-url="'sitzungen/' + vs.id"
                 :notizen="sitzungNotizenNs[vs.id] || []"
@@ -346,7 +365,7 @@
           <!-- Traktanden -->
           <div class="pw-traktanden">
             <h4>Traktanden</h4>
-            <div v-if="ladenTraktanden[sitzung.id]" class="pw-laden">Traktanden laden...</div>
+            <div v-if="ladenTraktanden[sitzung.id]" class="pw-laden">Traktanden werden geladen…</div>
             <template v-else>
               <!-- Interne Sitzung: vereinfachte Traktanden-Ansicht -->
               <template v-if="sitzung.typId > 0">
@@ -401,7 +420,7 @@
                   </tbody>
                 </table>
                 <p v-if="gefilterteTraktanden(sitzung.id).length === 0">
-                  Keine Traktanden vorhanden.
+                  {{ geschaeftFilterAktiv || suchbegriff ? 'Keine Traktanden für diese Auswahl.' : 'Keine Traktanden vorhanden.' }}
                 </p>
               </template>
 
@@ -685,12 +704,16 @@
 import { generateUrl } from '@nextcloud/router'
 import axios from '@nextcloud/axios'
 import { getCurrentUser } from '@nextcloud/auth'
-import { vollerName, personKey, parseNotizen, kuerze } from '../utils'
+import { vollerName, personKey, parseNotizen, kuerze, formatiereDatum } from '../utils'
 import { showError } from '@nextcloud/dialogs'
 import '@nextcloud/dialogs/style.css'
 import { subscribeRealtime } from '../realtime'
 import { ereignisseBuendeln, listeAbgleichen } from '../nachladen'
 import { ABGLEICH_ENDE, BESTAND_SCHLUESSEL, bestandAnbinden, istErledigt } from '../geschaefte-bestand.js'
+import {
+  zustaendigkeitOptionen, geschaeftSuchtexte, enthaeltBegriff, SERVERSUCHE_AB, typOptionen, beschlussOptionen, prioritaetOptionen,
+  einreicherOptionen, parteiIndex, parteiOptionen, passtGeschaeftFilter, filterGesetzt,
+} from '../geschaeft-filter.js'
 import GeschaeftMaske from './GeschaeftMaske.vue'
 import BudgetSitzungsantraege from './BudgetSitzungsantraege.vue'
 import NotizenListe from './NotizenListe.vue'
@@ -708,6 +731,13 @@ import PwMultiSelect from './PwMultiSelect.vue'
 import PwField from './PwField.vue'
 import PwDatumInput from './PwDatumInput.vue'
 
+// Die Seite liefert den Wert aus PARLWIN_SITZUNGEN_AUTOMATISCH_OFFEN_MAX (Standard 25).
+const AUTOMATISCH_OFFEN_STANDARD = 25
+function automatischOffenMax() {
+  const wert = Number(typeof window !== 'undefined' && window.PARLWIN_CONFIG && window.PARLWIN_CONFIG.sitzungenAutomatischOffenMax)
+  return Number.isInteger(wert) && wert > 0 ? wert : AUTOMATISCH_OFFEN_STANDARD
+}
+
 export default {
   name: 'Sitzungsliste',
   components: { GeschaeftMaske, BudgetSitzungsantraege, NotizenListe, Aktionszeitleiste, GeschaeftDokumente, NcActions, NcActionButton, NcButton, NcCheckboxRadioSwitch, NcLoadingIcon, NcSelect, NcTextField, PwMultiSelect, PwField, PwDatumInput, FilterPanel },
@@ -724,24 +754,40 @@ export default {
       laden: true,
       suche: '',
       nurKuenftige: true,
+      // Filter über die Geschäfte der Traktanden, wie in der Ansicht «Geschäfte».
+      filterZustaendige: [],
+      filterTyp: [],
+      filterBeschluss: [],
+      filterPrioritaet: [],
+      filterEinreicher: [],
+      nurErsteinreicher: false,
+      filterPartei: [],
+      // Die Traktanden aller Sitzungen in knapper Form: Filter und Suche
+      // wirken damit auch auf zugeklappte Sitzungen.
+      traktandenIndex: [],
+      // Was der Server zum Suchbegriff findet: Notizen, Dokumenttext,
+      // verknüpfte Einträge und Dateinamen.
+      serverTreffer: { sitzungIds: [], traktandumIds: [], geschaeftIds: [] },
+      serverSucheNummer: 0,
+      serverSucheFehler: false,
+      // Wie viele Sitzungen mit Treffern die Suche über die Grenze hinaus nicht von selbst aufklappt.
+      automatischNichtOffen: 0,
+      traktandenIndexNummer: 0,
+      traktandenIndexFehler: false,
       offeneSitzungen: [],
       traktanden: {},
       ladenTraktanden: {},
-      // Sitzungs-Notizen über den geteilten NotizService (objekt_typ «sitzung»):
-      // sitzungId -> Array von Notiz-Aktionen. Dieselbe Komponente/Optik wie überall.
+      traktandenLadeNummern: {},
+      // Notizaktionen je Sitzungs-ID, geladen über den gemeinsamen NotizService.
       sitzungNotizenNs: {},
       traktandumNotizen: {},
-      // Traktandum-Notizen (geschäftslose Traktanden) über den geteilten
-      // NotizService — dieselbe Komponente/Optik wie überall.
+      // Notizen geschäftsloser Traktanden über denselben NotizService.
       traktandumNotizenNs: {},
-      // Sitzungsnotizen: geschaeftId -> Array von Notiz-Aktionen. Am Geschäft
-      // haftende, in einer Sitzung erfasste Notizen (kategorie «sitzungsnotiz»).
+      // Sitzungsnotizen je Geschäfts-ID, am Geschäft mit Kategorie sitzungsnotiz gespeichert.
       sitzungsnotizen: {},
       verknuepfteSitzungen: {},
       verknuepfteGeschaeftIds: {},
       geschaefteAlle: [],
-      verknuepfteVorstossIds: {},
-      vorstoesseAlle: [],
       verknuepfteVorstossIds: {},
       vorstoesseAlle: [],
       neuesTodoText: {},
@@ -751,7 +797,10 @@ export default {
       // Neue Sitzung aus Vorlage
       sitzungstypen: [],
       gewaehlterTyp: null,
-      // Zwischendialog zur Typ-Auswahl (nur bei mehreren Sitzungstypen)
+      sitzungsentwuerfe: {},
+      sitzungsentwurfNummer: 0,
+      sitzungErstellNummer: 0,
+      // Felder des Sitzungsentwurfs zum gewählten Typ.
       neueSitzungDatum: '',
       neueSitzungTitel: '',
       neueSitzungOrt: '',
@@ -781,7 +830,7 @@ export default {
     }
   },
   computed: {
-    // UID des angemeldeten Nutzers — für «nur der Autor darf» in der Notizen-Liste.
+    // Die Notizkomponente vergleicht diese UID mit dem Autor.
     aktuelleUid() {
       return getCurrentUser()?.uid || ''
     },
@@ -810,7 +859,7 @@ export default {
         .sort((a, b) => (b.datum || '').localeCompare(a.datum || ''))
       return [...kuenftig, ...vergangen].map(s => ({
         id: s.id,
-        label: `${this.formatieredatum(s.datum)} – ${s.titel}`,
+        label: `${this.formatieredatum(s.datum)}, ${s.titel}`,
       }))
     },
     verknuepfungsAuswahl: {
@@ -830,31 +879,115 @@ export default {
     konfigurierteGruppe() {
       return (typeof window !== 'undefined' && window.PARLWIN_CONFIG && window.PARLWIN_CONFIG.nextcloudGruppe) || ''
     },
+    // Der Schalter «Nur zukünftige Sitzungen» wirkt vor Filter und Suche.
+    basisSitzungen() {
+      if (!this.nurKuenftige) return this.sitzungen
+      const heute = new Date().toISOString().slice(0, 10)
+      return this.sitzungen.filter(s => (s.datum || '') >= heute)
+    },
+    geschaeftNachId() {
+      return new Map(this.geschaefteAlle.map((g) => [Number(g.id), g]))
+    },
+    indexJeSitzung() {
+      const jeSitzung = new Map()
+      for (const t of this.traktandenIndex) {
+        if (!jeSitzung.has(t.sitzungId)) jeSitzung.set(t.sitzungId, [])
+        jeSitzung.get(t.sitzungId).push(t)
+      }
+      return jeSitzung
+    },
+    // Die Geschäfte der Traktanden aller Sitzungen, die der Schalter zeigt:
+    // Aus ihnen kommen die Werte der Filter.
+    geschaefteDerSitzungen() {
+      const ids = new Set()
+      for (const sitzung of this.basisSitzungen) {
+        for (const t of this.traktandenVon(sitzung.id)) {
+          if (t.geschaeftId > 0) ids.add(t.geschaeftId)
+        }
+      }
+      return [...ids].map((id) => this.geschaeftNachId.get(id)).filter(Boolean)
+    },
+    zustaendigeOptionen() {
+      return zustaendigkeitOptionen(this.geschaefteDerSitzungen, this.mitglieder, this.aktuelleUid)
+    },
+    filterZustaendigeOptions() {
+      return this.zustaendigeOptionen.filter((o) => this.filterZustaendige.includes(o.value))
+    },
+    typOptionen() {
+      return typOptionen(this.geschaefteDerSitzungen)
+    },
+    beschlussOptionen() {
+      return beschlussOptionen(this.geschaefteDerSitzungen)
+    },
+    filterBeschlussOptions() {
+      return this.beschlussOptionen.filter((o) => this.filterBeschluss.includes(o.value))
+    },
+    prioritaetOptionen() {
+      return prioritaetOptionen(this.geschaefteDerSitzungen)
+    },
+    filterPrioritaetOptions() {
+      return this.prioritaetOptionen.filter((o) => this.filterPrioritaet.includes(o.value))
+    },
+    einreicherOptionen() {
+      return einreicherOptionen(this.geschaefteDerSitzungen)
+    },
+    parteiIndex() {
+      return parteiIndex(this.mitglieder)
+    },
+    parteiOptionen() {
+      return parteiOptionen(this.geschaefteDerSitzungen, this.parteiIndex)
+    },
+    // Die angebotenen Werte aller Filter als Text: ändert er sich, etwa mit dem Schalter «Nur zukünftige
+    // Sitzungen», fallen gewählte Werte weg, die nicht mehr angeboten werden.
+    optionenSchluessel() {
+      const werte = (optionen) => optionen.map((o) => (o && typeof o === 'object' ? o.value : o))
+      return JSON.stringify([
+        werte(this.zustaendigeOptionen), werte(this.typOptionen), werte(this.beschlussOptionen),
+        werte(this.prioritaetOptionen), werte(this.einreicherOptionen), werte(this.parteiOptionen),
+      ])
+    },
+    // Die gesetzten Filter über die Geschäfte der Traktanden.
+    filterObjekt() {
+      return {
+        zustaendige: this.filterZustaendige, typ: this.filterTyp, beschluss: this.filterBeschluss, prioritaet: this.filterPrioritaet,
+        einreicher: this.filterEinreicher, nurErsteinreicher: this.nurErsteinreicher, partei: this.filterPartei,
+      }
+    },
+    geschaeftFilterAktiv() {
+      return filterGesetzt(this.filterObjekt)
+    },
+    suchbegriff() {
+      return (this.suche || '').trim()
+    },
+    // Sitzungen, die schon über ihre eigenen Angaben, Notizen, Dokumente oder
+    // Verknüpfungen zur Suche passen; sie zeigen alle Traktanden.
+    sitzungenSelbstGetroffen() {
+      if (!this.suchbegriff) return new Set()
+      return new Set(this.sitzungenImFilter.filter((s) => this.sitzungTrifftSelbst(s)).map((s) => s.id))
+    },
+    // Die Sitzungen, die Schalter und Filter zeigen: der Bereich der Suche.
+    sitzungenImFilter() {
+      if (!this.geschaeftFilterAktiv) return this.basisSitzungen
+      return this.basisSitzungen.filter((s) => this.traktandenVon(s.id).some((t) => this.traktandumPasstFilter(t)))
+    },
+    sitzungenImFilterSchluessel() {
+      return this.sitzungenImFilter.map((s) => s.id).join(',')
+    },
     gefilterteSitzungen() {
-      let liste = this.sitzungen
-      if (this.nurKuenftige) {
-        const heute = new Date().toISOString().slice(0, 10)
-        liste = liste.filter(s => (s.datum || '') >= heute)
-      }
-      const s = (this.suche || '').trim().toLowerCase()
-      if (s) {
-        liste = liste.filter((sit) => {
-          // Sitzung selbst (Titel/Ort) auch durchsuchen.
-          const titel = (sit.titel || '').toLowerCase()
-          const ort = (sit.ort || '').toLowerCase()
-          if (titel.includes(s) || ort.includes(s)) return true
-          // Wenn Traktanden noch nicht geladen sind: optimistisch anzeigen –
-          // der Watcher unten lädt sie nach und reduziert die Liste dann weiter.
-          const traks = this.traktanden[sit.id]
-          if (!traks) return true
-          return traks.some((t) => {
-            const tt = (t.geschaeft?.titel || t.titel || '').toLowerCase()
-            const tn = (t.geschaeft?.nummer || '').toLowerCase()
-            return tt.includes(s) || tn.includes(s)
-          })
-        })
-      }
-      return liste
+      const begriff = this.suchbegriff
+      if (!begriff) return this.sitzungenImFilter
+      return this.sitzungenImFilter.filter((sitzung) => this.sitzungenSelbstGetroffen.has(sitzung.id)
+        || this.traktandenVon(sitzung.id).some((t) => this.traktandumPasstFilter(t) && this.traktandumTrifftSuche(t)))
+    },
+    // Sitzungen, die nur über ein Traktandum zur Suche passen, klappen von
+    // selbst auf. Als Text, damit eine wieder zugeklappte Sitzung erst bei
+    // einer neuen Trefferliste aufklappt.
+    sitzungenMitTraktandumTreffer() {
+      if (this.suchbegriff.length < SERVERSUCHE_AB) return ''
+      return this.gefilterteSitzungen
+        .filter((s) => !this.sitzungenSelbstGetroffen.has(s.id))
+        .map((s) => s.id)
+        .join(',')
     },
     zustaendigeOptionenFuerSelect() {
       return this.mitglieder
@@ -869,20 +1002,28 @@ export default {
     },
   },
   watch: {
-    suche(neu) {
-      const term = (neu || '').trim()
-      if (!term) return
-      // Beim Tippen: Traktanden aller (gefilterten) Sitzungen nachladen, damit
-      // die Suche tatsächlich greift. Trefferliste klappt sich automatisch auf.
-      this.sitzungen.forEach((sit) => {
-        if (this.nurKuenftige) {
-          const heute = new Date().toISOString().slice(0, 10)
-          if ((sit.datum || '') < heute) return
-        }
-        if (!this.traktanden[sit.id] && !this.ladenTraktanden[sit.id]) {
-          this.ladeTraktandenFuerSitzung(sit.id)
-        }
-      })
+    suche() {
+      this.serverSuchen()
+    },
+    // Ändern Schalter oder Filter die gezeigten Sitzungen, sucht der Server neu.
+    sitzungenImFilterSchluessel() {
+      if (this.suchbegriff.length >= SERVERSUCHE_AB) this.serverSuchen()
+    },
+    optionenSchluessel() {
+      this.veralteteFilterwerteEntfernen()
+    },
+    sitzungenMitTraktandumTreffer(liste) {
+      // Die Suche klappt Sitzungen mit Treffern auf, höchstens so viele, wie der Betreiber
+      // erlaubt (PARLWIN_SITZUNGEN_AUTOMATISCH_OFFEN_MAX, Standard 25): Jede aufgeklappte Sitzung
+      // lädt ihre Traktanden und Notizen. Die übrigen lassen sich von Hand aufklappen.
+      const ids = liste.split(',').filter(Boolean).map(Number)
+      const grenze = automatischOffenMax()
+      this.automatischNichtOffen = Math.max(0, ids.length - grenze)
+      for (const sid of ids.slice(0, grenze)) {
+        if (this.offeneSitzungen.includes(sid)) continue
+        this.offeneSitzungen.push(sid)
+        this.ladeTraktandenFuerSitzung(sid)
+      }
     },
   },
   created() {
@@ -894,11 +1035,17 @@ export default {
     this.$nextTick(() => { this.filterReady = true })
     this.ladeSitzungen()
     this.ladeSitzungstypen()
+    // Filter und Suche brauchen die Traktanden aller Sitzungen und ihre Geschäfte.
+    this.ladeTraktandenIndex()
+    this.ladeGeschaefteAlle()
     // Ereignisse kommen gebündelt an, eigene fallen weg (nachladen.js).
     this.ereignisAnnehmen = ereignisseBuendeln(this.ereignisseVerarbeiten)
     this.unsubRealtime = subscribeRealtime(this.handleRealtimeEvent)
   },
   beforeUnmount() {
+    this.serverSucheNummer++
+    this.traktandenIndexNummer++
+    for (const sid of Object.keys(this.traktandenLadeNummern)) this.traktandenLadeNummern[sid]++
     if (this.unsubRealtime) {
       this.unsubRealtime()
       this.unsubRealtime = null
@@ -908,9 +1055,123 @@ export default {
   },
   methods: {
     kuerze,
+    // Ein gewählter Wert, den die gezeigten Sitzungen nicht mehr anbieten, bliebe sonst wirksam und
+    // unsichtbar in der Auswahl. Solange die Geschäfte oder die Traktanden laden, fehlen Werte
+    // vorübergehend; dann bleibt die Wahl, wie sie ist.
+    veralteteFilterwerteEntfernen() {
+      if (!this.traktandenIndex.length || this.bestand?.zustand?.laden || this.geschaefteDerSitzungen.length === 0) return
+      const wertVon = (o) => (o && typeof o === 'object' ? o.value : o)
+      const behalten = (auswahl, optionen) => {
+        const angeboten = new Set(optionen.map(wertVon))
+        const rest = auswahl.filter((o) => angeboten.has(wertVon(o)))
+        return rest.length === auswahl.length ? auswahl : rest
+      }
+      this.filterZustaendige = behalten(this.filterZustaendige, this.zustaendigeOptionen)
+      this.filterTyp = behalten(this.filterTyp, this.typOptionen)
+      this.filterBeschluss = behalten(this.filterBeschluss, this.beschlussOptionen)
+      this.filterPrioritaet = behalten(this.filterPrioritaet, this.prioritaetOptionen)
+      this.filterEinreicher = behalten(this.filterEinreicher, this.einreicherOptionen)
+      this.filterPartei = behalten(this.filterPartei, this.parteiOptionen)
+    },
     filterZuruecksetzen() {
       this.suche = ''
+      this.filterZustaendige = []
+      this.filterTyp = []
+      this.filterBeschluss = []
+      this.filterPrioritaet = []
+      this.filterEinreicher = []
+      this.nurErsteinreicher = false
+      this.filterPartei = []
       this.nurKuenftige = true
+    },
+    // Der Server sucht nur in den Sitzungen, die Schalter und Filter zeigen.
+    async serverSuchen() {
+      const nummer = ++this.serverSucheNummer
+      const gesucht = this.suchbegriff
+      if (gesucht.length < SERVERSUCHE_AB) {
+        this.serverTreffer = { sitzungIds: [], traktandumIds: [], geschaeftIds: [] }
+        this.serverSucheFehler = false
+        return
+      }
+      // Die bisherigen Treffer bleiben stehen, bis die Antwort zum neuen Begriff
+      // da ist; sonst schrumpft die Liste bei jedem Tastendruck und wächst wieder.
+      try {
+        const { data } = await axios.get(generateUrl('/apps/parlwin/sitzungen/suche'), {
+          // Der Server nimmt höchstens 200 Zeichen an.
+          params: { begriff: gesucht.slice(0, 200), sitzungen: this.sitzungenImFilterSchluessel },
+          // Eine überholte Suche wiederholt sich nicht im Hintergrund weiter.
+          timeout: 30000,
+          _pwKeinRetry: true,
+        })
+        if (nummer !== this.serverSucheNummer) return
+        const ids = (liste) => (Array.isArray(liste) ? liste.map(Number) : [])
+        this.serverTreffer = {
+          sitzungIds: ids(data?.sitzungIds),
+          traktandumIds: ids(data?.traktandumIds),
+          geschaeftIds: ids(data?.geschaeftIds),
+        }
+        this.serverSucheFehler = false
+      } catch (e) {
+        // Ohne Antwort sucht die Liste in dem weiter, was sie selbst hat, und sagt es.
+        if (nummer !== this.serverSucheNummer) return
+        this.serverTreffer = { sitzungIds: [], traktandumIds: [], geschaeftIds: [] }
+        this.serverSucheFehler = true
+      }
+    },
+    async ladeTraktandenIndex() {
+      const nummer = ++this.traktandenIndexNummer
+      try {
+        const { data } = await axios.get(generateUrl('/apps/parlwin/sitzungen/traktanden'))
+        if (nummer !== this.traktandenIndexNummer) return
+        this.traktandenIndex = Array.isArray(data) ? data : []
+        this.traktandenIndexFehler = false
+      } catch (e) {
+        if (nummer !== this.traktandenIndexNummer) return
+        console.error('Fehler beim Laden der Traktanden für Filter und Suche:', e)
+        this.traktandenIndexFehler = true
+      }
+    },
+    // Die Traktanden einer Sitzung: geladen, wenn sie aufgeklappt war, denn
+    // diese Liste folgt den Ereignissen; sonst aus der knappen Liste aller.
+    traktandenVon(sitzungId) {
+      return this.traktanden[sitzungId] || this.indexJeSitzung.get(sitzungId) || []
+    },
+    geschaeftFuer(t) {
+      const gid = this.geschaeftIdVon(t)
+      return gid > 0 ? (this.geschaeftNachId.get(gid) || t.geschaeft || null) : null
+    },
+    geschaeftPasstFilter(geschaeft) {
+      return passtGeschaeftFilter(geschaeft, this.filterObjekt, this.parteiIndex)
+    },
+    // Ein gesetzter Filter zeigt nur Traktanden, deren Geschäft passt; ein
+    // Traktandum ohne Geschäft hat keine Zuständigkeit und fällt dann weg.
+    traktandumPasstFilter(t) {
+      if (!this.geschaeftFilterAktiv) return true
+      const geschaeft = this.geschaeftFuer(t)
+      return !!geschaeft && this.geschaeftPasstFilter(geschaeft)
+    },
+    traktandumTrifftSuche(t) {
+      const begriff = this.suchbegriff
+      if (!begriff) return true
+      if (this.serverTreffer.traktandumIds.includes(Number(t.id))) return true
+      const gid = this.geschaeftIdVon(t)
+      if (gid > 0 && this.serverTreffer.geschaeftIds.includes(gid)) return true
+      return enthaeltBegriff([
+        String(t.nummer ?? ''), t.titel, t.beschreibung, t.dokumentTitel,
+        ...geschaeftSuchtexte(this.geschaeftFuer(t)),
+      ], begriff)
+    },
+    // Was die Karte einer Sitzung zeigt, dazu ihr Typ und was der Server über
+    // ihre Notizen, Dokumente und Verknüpfungen gefunden hat.
+    sitzungTrifftSelbst(sitzung) {
+      if (this.serverTreffer.sitzungIds.includes(Number(sitzung.id))) return true
+      const typ = sitzung.typId > 0
+        ? ['intern', this.sitzungstypen.find((t) => t.id === sitzung.typId)?.name]
+        : []
+      return enthaeltBegriff([
+        sitzung.titel, sitzung.ort, sitzung.bemerkungen, sitzung.datum, this.formatieredatum(sitzung.datum),
+        sitzung.zeitVon, sitzung.zeitBis, sitzung.protokollTitel, ...typ,
+      ], this.suchbegriff)
     },
     async ladeSitzungstypen() {
       try {
@@ -920,8 +1181,42 @@ export default {
         console.error('Fehler beim Laden der Sitzungstypen:', e)
       }
     },
+    bewahreSitzungsentwurf() {
+      if (!this.gewaehlterTyp) return
+      this.sitzungsentwuerfe[this.gewaehlterTyp.id] = {
+        entwurfNummer: this.sitzungsentwurfNummer,
+        neueSitzungDatum: this.neueSitzungDatum,
+        neueSitzungTitel: this.neueSitzungTitel,
+        neueSitzungOrt: this.neueSitzungOrt,
+        neueSitzungZeitVon: this.neueSitzungZeitVon,
+        neueSitzungZeitBis: this.neueSitzungZeitBis,
+        neueSitzungBemerkungen: this.neueSitzungBemerkungen,
+        neueSitzungTraktanden: this.neueSitzungTraktanden,
+        neueSitzungTeilnehmer: this.neueSitzungTeilnehmer,
+        neueSitzungVerknuepfungId: this.neueSitzungVerknuepfungId,
+        neuerSitzungFehler: this.neuerSitzungFehler,
+      }
+    },
+    schliesseNeueSitzung() {
+      this.bewahreSitzungsentwurf()
+      this.gewaehlterTyp = null
+    },
+    verwerfeNeueSitzung() {
+      if (this.gewaehlterTyp) delete this.sitzungsentwuerfe[this.gewaehlterTyp.id]
+      this.gewaehlterTyp = null
+    },
     waehleTypFuerNeueSitzung(typ) {
+      this.bewahreSitzungsentwurf()
+      this.sitzungsentwurfNummer++
+      this.neuerSitzungLaden = false
       this.gewaehlterTyp = typ
+      const entwurf = this.sitzungsentwuerfe[typ.id]
+      if (entwurf) {
+        const felder = { ...entwurf }
+        delete felder.entwurfNummer
+        Object.assign(this, felder)
+        return
+      }
       this.neueSitzungDatum = this.datumInEinerWoche
       this.neueSitzungTitel = typ.name || ''
       this.neueSitzungOrt = typ.standardOrt || ''
@@ -941,12 +1236,18 @@ export default {
       this.neuerSitzungFehler = ''
     },
     async erstelleNeueSession() {
-      if (!this.gewaehlterTyp || !this.neueSitzungDatum) return
+      if (!this.gewaehlterTyp || !this.neueSitzungDatum || this.neuerSitzungLaden) return
+      const typId = this.gewaehlterTyp.id
+      const verknuepfungId = this.neueSitzungVerknuepfungId
+      const entwurfNummer = this.sitzungsentwurfNummer
+      const anfrageNummer = ++this.sitzungErstellNummer
+      const istAktuell = () => this.gewaehlterTyp?.id === typId
+        && this.sitzungsentwurfNummer === entwurfNummer && this.sitzungErstellNummer === anfrageNummer
       this.neuerSitzungLaden = true
       this.neuerSitzungFehler = ''
       try {
         const { data } = await axios.post(generateUrl('/apps/parlwin/sitzungen'), {
-          typId:       this.gewaehlterTyp.id,
+          typId,
           datum:       this.neueSitzungDatum,
           titel:       this.neueSitzungTitel,
           ort:         this.neueSitzungOrt,
@@ -959,16 +1260,16 @@ export default {
         let neueSitzung = data
         let verknuepftMitAnderer = false
         // Optional mit einer bestehenden Sitzung verknüpfen (gemeinsame Sicht).
-        if (this.neueSitzungVerknuepfungId) {
+        if (verknuepfungId) {
           try {
             const { data: verknuepft } = await axios.post(
               generateUrl(`/apps/parlwin/sitzungen/${data.id}/verknuepfen`),
-              { zielId: this.neueSitzungVerknuepfungId },
+              { zielId: verknuepfungId },
             )
             neueSitzung = verknuepft || data
             verknuepftMitAnderer = true
           } catch (e) {
-            showError('Sitzung erstellt, Verknüpfung fehlgeschlagen: ' + (e?.response?.data?.fehler || e?.message || ''))
+            showError('Die Sitzung wurde erstellt. Die Verknüpfung ist fehlgeschlagen: ' + (e?.response?.data?.fehler || e?.message || ''))
           }
         }
         this.sitzungen.push(neueSitzung)
@@ -977,15 +1278,20 @@ export default {
         if (verknuepftMitAnderer) { this.ladeSitzungen(false) }
         this.sitzungNotizenNs[neueSitzung.id] = []
         this.offeneSitzungen.push(neueSitzung.id)
+        this.ladeTraktandenIndex()
         await this.ladeTraktandenFuerSitzung(neueSitzung.id)
-        this.gewaehlterTyp = null
+        if (this.sitzungsentwuerfe[typId]?.entwurfNummer === entwurfNummer) delete this.sitzungsentwuerfe[typId]
+        if (istAktuell()) {
+          this.neuerSitzungLaden = false
+          this.gewaehlterTyp = null
+        }
       } catch (e) {
         const meldung = e?.response?.data?.fehler || e?.message || 'Unbekannter Fehler'
-        this.neuerSitzungFehler = 'Fehler: ' + meldung
-        showError('Sitzung konnte nicht erstellt werden: ' + meldung)
+        if (istAktuell()) this.neuerSitzungFehler = 'Die Sitzung konnte nicht erstellt werden: ' + meldung
+        showError('Die Sitzung konnte nicht erstellt werden: ' + meldung)
         console.error('Fehler beim Erstellen der Sitzung:', e)
       } finally {
-        this.neuerSitzungLaden = false
+        if (istAktuell()) this.neuerSitzungLaden = false
       }
     },
     onArtChange(p) {
@@ -1023,8 +1329,8 @@ export default {
         kommission: 'Kommission',
         rolle: 'Rolle',
         mitglied: 'Mitglied',
-        ncGruppe: 'NC-Gruppe',
-        ncUser: 'NC-Benutzer',
+        ncGruppe: 'Nextcloud-Gruppe',
+        ncUser: 'Nextcloud-Benutzer',
       }
       const prefix = artLabel[p.art] || p.art
       return p.referenzName ? `${prefix}: ${p.referenzName}` : prefix
@@ -1043,9 +1349,8 @@ export default {
     vollerName,
     personKey,
     async ladeSitzungen(zeigeLaden = true) {
-      // Bei Realtime-Updates KEIN Lade-Zustand: sonst verschwindet die Liste kurz
-      // (v-if auf `laden`) und der Scrollbalken/Fokus springt bei allen Mitlesenden.
-      // Die eigentliche Aktualisierung läuft über mergeSitzungen() in-place.
+      // Hintergrundaktualisierungen lassen die Liste eingeblendet und gleichen
+      // die vorhandenen Objekte über mergeSitzungen ab.
       if (zeigeLaden) this.laden = true
       try {
         const { data } = await axios.get(generateUrl('/apps/parlwin/sitzungen'), {
@@ -1058,8 +1363,7 @@ export default {
         if (zeigeLaden) this.laden = false
       }
     },
-    // Aktualisiert die Sitzungsliste an Ort und Stelle, damit ein Realtime-Sync
-    // nicht das ganze DOM neu aufbaut (sonst springt der Scrollbalken).
+    // Gleicht den Bestand unter Erhalt vorhandener Objekte nach Möglichkeit ab.
     mergeSitzungen(neu) {
       listeAbgleichen(this.sitzungen, neu)
     },
@@ -1091,6 +1395,10 @@ export default {
       await this.bestand.laden()
       this.geschaefteUebernehmen()
     },
+    async geschaefteErneutLaden() {
+      await this.bestand.laden({ neu: true })
+      this.geschaefteUebernehmen()
+    },
     geschaefteUebernehmen() {
       listeAbgleichen(this.geschaefteAlle, this.bestand.zustand.geschaefte)
     },
@@ -1116,7 +1424,7 @@ export default {
     },
     geschaefteOptionenFuer(sitzungId) {
       const verknuepft = new Set(this.verknuepfteGeschaeftIds[sitzungId] || [])
-      // Zur Auswahl stehen die hängigen Geschäfte, wie vor der geteilten Liste.
+      // Zur Auswahl stehen noch nicht verknüpfte, hängige Geschäfte.
       return this.geschaefteAlle
         .filter(g => !verknuepft.has(g.id) && !istErledigt(g))
         .map(g => ({ id: g.id, label: `${g.nummer || ''} ${g.titel || ''}`.trim() }))
@@ -1129,7 +1437,7 @@ export default {
         const { data } = await axios.post(generateUrl(`/apps/parlwin/sitzungen/${sitzungId}/geschaefte`), { geschaeftId })
         this.verknuepfteGeschaeftIds = { ...this.verknuepfteGeschaeftIds, [sitzungId]: (data && data.geschaeftIds) || [] }
       } catch (e) {
-        showError('Geschäft konnte nicht verknüpft werden: ' + (e?.response?.data?.fehler || e?.message || ''))
+        showError('Das Geschäft konnte nicht verknüpft werden: ' + (e?.response?.data?.fehler || e?.message || ''))
       }
     },
     async todoZuDeck(sitzung) {
@@ -1142,7 +1450,7 @@ export default {
         })
         this.neuesTodoText = { ...this.neuesTodoText, [sitzung.id]: '' }
       } catch (e) {
-        showError('To-do konnte nicht zu Deck hinzugefügt werden: ' + (e?.response?.data?.fehler || e?.message || ''))
+        showError('Die Aufgabe konnte nicht zu Deck hinzugefügt werden: ' + (e?.response?.data?.fehler || e?.message || ''))
       }
     },
     async entlinkeGeschaeftVonSitzung(sitzungId, geschaeftId) {
@@ -1150,7 +1458,7 @@ export default {
         const { data } = await axios.delete(generateUrl(`/apps/parlwin/sitzungen/${sitzungId}/geschaefte/${geschaeftId}`))
         this.verknuepfteGeschaeftIds = { ...this.verknuepfteGeschaeftIds, [sitzungId]: (data && data.geschaeftIds) || [] }
       } catch (e) {
-        showError('Verknüpfung konnte nicht gelöst werden: ' + (e?.response?.data?.fehler || e?.message || ''))
+        showError('Die Verknüpfung konnte nicht gelöst werden: ' + (e?.response?.data?.fehler || e?.message || ''))
       }
     },
     // --- Verknüpfte Vorstösse (eigene und fremde), analog zu den Geschäften ---
@@ -1193,7 +1501,7 @@ export default {
         const { data } = await axios.post(generateUrl(`/apps/parlwin/sitzungen/${sitzungId}/vorstoesse`), { vorstossId })
         this.verknuepfteVorstossIds = { ...this.verknuepfteVorstossIds, [sitzungId]: (data && data.vorstossIds) || [] }
       } catch (e) {
-        showError('Vorstoss konnte nicht verknüpft werden: ' + (e?.response?.data?.fehler || e?.message || ''))
+        showError('Der Vorstoss konnte nicht verknüpft werden: ' + (e?.response?.data?.fehler || e?.message || ''))
       }
     },
     async entlinkeVorstossVonSitzung(sitzungId, vorstossId) {
@@ -1201,7 +1509,7 @@ export default {
         const { data } = await axios.delete(generateUrl(`/apps/parlwin/sitzungen/${sitzungId}/vorstoesse/${vorstossId}`))
         this.verknuepfteVorstossIds = { ...this.verknuepfteVorstossIds, [sitzungId]: (data && data.vorstossIds) || [] }
       } catch (e) {
-        showError('Verknüpfung konnte nicht gelöst werden: ' + (e?.response?.data?.fehler || e?.message || ''))
+        showError('Die Verknüpfung konnte nicht gelöst werden: ' + (e?.response?.data?.fehler || e?.message || ''))
       }
     },
     async ladeVerknuepfteSitzungen(id) {
@@ -1214,8 +1522,7 @@ export default {
         const { data } = await axios.get(generateUrl(`/apps/parlwin/sitzungen/${id}/verknuepft`))
         const andere = (Array.isArray(data) ? data : []).filter(s => s.id !== id)
         this.verknuepfteSitzungen = { ...this.verknuepfteSitzungen, [id]: andere }
-        // Notizen der verknüpften Sitzungen über denselben NotizService nachladen
-        // (readonly-Anzeige) — dieselbe Komponente/Optik wie die eigene Sitzung.
+        // Notizen verknüpfter Sitzungen für die schreibgeschützte Anzeige nachladen.
         for (const vs of andere) { this.ladeSitzungNotizen(vs.id) }
       } catch (e) {
         this.verknuepfteSitzungen = { ...this.verknuepfteSitzungen, [id]: [] }
@@ -1229,12 +1536,12 @@ export default {
         // Auch die andere Sitzung ist jetzt entkoppelt.
         this.ladeSitzungen(false)
       } catch (e) {
-        showError('Entkoppeln fehlgeschlagen: ' + (e?.response?.data?.fehler || e?.message || ''))
+        showError('Die Sitzungsverknüpfung konnte nicht gelöst werden: ' + (e?.response?.data?.fehler || e?.message || ''))
       }
     },
     /**
-     * Lädt die Traktanden einer Sitzung. Beim ersten Öffnen erscheint «Traktanden
-     * laden...» und jedes Traktandum holt seine Notizen. Nach einem Ereignis
+     * Lädt die Traktanden einer Sitzung und beim ersten Öffnen ihre Notizen.
+     * Nach einem Ereignis
      * (`hintergrund`) lädt nur die Liste nach: Die angezeigte Tabelle bleibt
      * stehen und wird danach an Ort und Stelle angeglichen; die Notizen der
      * Traktanden, die schon dastanden, kommen über ihr eigenes Ereignis, die
@@ -1242,6 +1549,8 @@ export default {
      */
     async ladeTraktandenFuerSitzung(sitzungId, force = false, hintergrund = false) {
       if (this.traktanden[sitzungId] && !force) return
+      const nummer = (this.traktandenLadeNummern[sitzungId] || 0) + 1
+      this.traktandenLadeNummern[sitzungId] = nummer
       const vorhanden = Array.isArray(this.traktanden[sitzungId])
       const bekannt = new Set(vorhanden ? this.traktanden[sitzungId].map((t) => t.id) : [])
       if (!hintergrund && !vorhanden) this.ladenTraktanden = { ...this.ladenTraktanden, [sitzungId]: true }
@@ -1249,6 +1558,7 @@ export default {
         const { data } = await axios.get(
           generateUrl(`/apps/parlwin/sitzungen/${sitzungId}/traktanden`)
         )
+        if (nummer !== this.traktandenLadeNummern[sitzungId]) return
         const liste = Array.isArray(data) ? data : []
         if (vorhanden) {
           listeAbgleichen(this.traktanden[sitzungId], liste)
@@ -1265,20 +1575,11 @@ export default {
           if (gid > 0) { this.ladeSitzungsnotizen(gid) } else { this.ladeTraktandumNotizen(sitzungId, t.id) }
         })
         this.traktandumNotizen = notizen
-        // Wenn aktive Suche Treffer ergibt, Sitzung automatisch aufklappen.
-        const term = (this.suche || '').trim().toLowerCase()
-        if (term && !this.offeneSitzungen.includes(sitzungId)) {
-          const hit = liste.some((t) => {
-            const tt = (t.geschaeft?.titel || t.titel || '').toLowerCase()
-            const tn = (t.geschaeft?.nummer || '').toLowerCase()
-            return tt.includes(term) || tn.includes(term)
-          })
-          if (hit) this.offeneSitzungen.push(sitzungId)
-        }
       } catch (e) {
+        if (nummer !== this.traktandenLadeNummern[sitzungId]) return
         console.error('Fehler beim Laden der Traktanden:', e)
       } finally {
-        this.ladenTraktanden = { ...this.ladenTraktanden, [sitzungId]: false }
+        if (nummer === this.traktandenLadeNummern[sitzungId]) this.ladenTraktanden = { ...this.ladenTraktanden, [sitzungId]: false }
       }
     },
     handleRealtimeEvent(event) {
@@ -1356,10 +1657,18 @@ export default {
       }
       if (verwerfen.size) {
         const rest = { ...this.traktanden }
-        verwerfen.forEach((sid) => { delete rest[sid] })
+        verwerfen.forEach((sid) => {
+          delete rest[sid]
+          this.traktandenLadeNummern[sid] = (this.traktandenLadeNummern[sid] || 0) + 1
+          this.ladenTraktanden = { ...this.ladenTraktanden, [sid]: false }
+        })
         this.traktanden = rest
       }
-      if (sitzungslisteNeu) this.ladeSitzungen(false)
+      // Mit der Liste der Sitzungen kommen die Traktanden für Filter und Suche.
+      if (sitzungslisteNeu) {
+        this.ladeSitzungen(false)
+        this.ladeTraktandenIndex()
+      }
       sitzungNotizen.forEach((sid) => this.ladeSitzungNotizen(sid))
       traktandenNeu.forEach((sid) => this.ladeTraktandenFuerSitzung(sid, true, true))
       traktandumNotizen.forEach((sid, tid) => this.ladeTraktandumNotizen(sid, tid))
@@ -1388,8 +1697,7 @@ export default {
         this.sitzungsnotizen = { ...this.sitzungsnotizen, [gid]: [] }
       }
     },
-    // Lädt die am (geschäftslosen) Traktandum haftenden Notizen über den
-    // geteilten NotizService — dieselbe Mechanik/Optik wie bei Geschäft/Vorstoss.
+    // Lädt Notizen eines geschäftslosen Traktandums über den gemeinsamen NotizService.
     async ladeTraktandumNotizen(sitzungId, traktandumId) {
       const tid = Number(traktandumId || 0)
       if (tid <= 0) return
@@ -1412,15 +1720,13 @@ export default {
       kopie[idx] = data
       this.sitzungsnotizen = { ...this.sitzungsnotizen, [gid]: kopie }
     },
+    // Die Traktanden einer aufgeklappten Sitzung, die Filter und Suche
+    // treffen. Passt die Sitzung selbst zur Suche, bleibt jedes Traktandum,
+    // das den Filter erfüllt.
     gefilterteTraktanden(sitzungId) {
-      const liste = this.traktanden[sitzungId] || []
-      const s = (this.suche || '').trim().toLowerCase()
-      if (!s) return liste
-      return liste.filter((t) => {
-        const titel = (t.geschaeft?.titel || t.titel || '').toLowerCase()
-        const nummer = (t.geschaeft?.nummer || '').toLowerCase()
-        return titel.includes(s) || nummer.includes(s)
-      })
+      const liste = (this.traktanden[sitzungId] || []).filter((t) => this.traktandumPasstFilter(t))
+      if (!this.suchbegriff || this.sitzungenSelbstGetroffen.has(sitzungId)) return liste
+      return liste.filter((t) => this.traktandumTrifftSuche(t))
     },
     // Budgetjahr, wenn die (Parlaments-)Sitzung das Budget traktandiert hat (F93):
     // aus einem Traktandum-Titel «Budget <Jahr>». 0, wenn kein Budget traktandiert.
@@ -1447,10 +1753,8 @@ export default {
         console.error('Fehler beim Speichern der Traktandum-Notizen:', e)
       }
     },
-    // Lädt die an der Sitzung haftenden Notizen über den geteilten NotizService
-    // (objekt_typ «sitzung») — dieselbe Mechanik/Optik wie bei Geschäft/Vorstoss/
-    // Traktandum. Persistiert wird direkt von NotizenListe über die REST-Endpunkte
-    // unter `sitzungen/{id}/notizen`; hier wird nur die Startliste geholt.
+    // Lädt die Startliste der Sitzungsnotizen über den gemeinsamen NotizService.
+    // NotizenListe speichert über sitzungen/{id}/notizen direkt.
     async ladeSitzungNotizen(id) {
       const sid = Number(id || 0)
       if (sid <= 0) return
@@ -1522,11 +1826,8 @@ export default {
       const sitzungen = new Set([sitzungId, ...this.sitzungenMitGeschaeft(geschaeftId)])
       await Promise.all([...sitzungen].map((sid) => this.ladeTraktandenFuerSitzung(sid, true, true)))
     },
-    // Ein Klick in die Zeile öffnet das Geschäft. Die Links darin gehören sich
-    // selbst: «↗» führt zur Quelle, «Protokoll» zum Protokoll. Geprüft wird das
-    // am Ziel des Klicks, weil der Protokoll-Link hinter dem Titel steht und bei
-    // einem kurzen Titel mitten in der Zelle liegt — dort, wo auch die Zeile
-    // angeklickt wird (F115).
+    // F115: Die Zeile öffnet das Geschäft. Links und andere Bedienelemente
+    // behalten ihre eigene Aktion, geprüft am tatsächlichen Klickziel.
     oeffneGeschaeft(traktandum, sitzung, event) {
       if (event && event.target && event.target.closest('a, button, input, select, textarea, label')) { return }
       const id = Number(traktandum?.geschaeftId || traktandum?.geschaeft?.id || 0)
@@ -1565,14 +1866,7 @@ export default {
       return datum < new Date().toISOString().slice(0, 10)
     },
     formatieredatum(datum) {
-      if (!datum) return ''
-      try {
-        return new Date(datum).toLocaleDateString('de-CH', {
-          weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
-        })
-      } catch {
-        return datum
-      }
+      return formatiereDatum(datum, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })
     },
     // Beschriftung des Protokoll-Links am Traktandum (F115): «Protokoll» und das
     // Datum der Sitzung, die es protokolliert.
@@ -1583,16 +1877,7 @@ export default {
       return `Protokoll ${tag}.${monat}.${jahr}`
     },
     formatieredatumKurz(datum) {
-      if (!datum) return ''
-      try {
-        const d = new Date(datum)
-        const tag = String(d.getDate()).padStart(2, '0')
-        const monat = String(d.getMonth() + 1).padStart(2, '0')
-        const jahr = String(d.getFullYear()).slice(-2)
-        return `${tag}.${monat}.${jahr}`
-      } catch {
-        return ''
-      }
+      return formatiereDatum(datum, { day: '2-digit', month: '2-digit', year: '2-digit' })
     },
     statusKlasse(status) {
       if (!status) return ''
@@ -1607,8 +1892,7 @@ export default {
 </script>
 
 <style scoped>
-/* Aussehen und Ebene kommen aus .pw-modal-overlay (style.scss) — hier steht
-   bewusst nichts mehr, damit es genau einen Dialog-Hintergrund gibt. */
+/* Der gemeinsame Dialoghintergrund wird über .pw-modal-overlay global gestaltet. */
 
 .pw-neue-sitzung-form {
   background: var(--color-main-background);
@@ -1628,9 +1912,7 @@ export default {
   overflow-y: auto;
 }
 
-/* Titelfeld – prominent wie NC Calendar */
-/* Die Darstellung des Titel-Eingabefelds steht global in style.scss —
-   dasselbe Aussehen wie beim bearbeitbaren Geschäftstitel. */
+/* Das Titelfeld verwendet die globale Gestaltung wie der bearbeitbare Geschäftstitel. */
 
 .pw-form-divider {
   border: none;
@@ -1795,7 +2077,7 @@ export default {
   justify-content: flex-end;
 }
 
-/* Interne Sitzung: Badge + Zweck-Text */
+/* Kennzeichnung und Zweck einer internen Sitzung. */
 .pw-badge-intern {
   display: inline-block;
   font-size: 0.7em;

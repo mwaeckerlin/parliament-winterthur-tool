@@ -64,9 +64,10 @@ services:
     # auf und legt den Reverse-Proxy /ws/parlwin/ dazu; dieselbe Marke läuft in
     # allen Tests, sodass die Auslieferung dasselbe Image fährt wie der Lauf,
     # der sie prüft.
-    image: mwaeckerlin/parliament-winterthur-tool:nginx-v1.10.1
+    image: mwaeckerlin/parliament-winterthur-tool:nginx-v1.10.3
     environment:
       WEBROOT:
+      TALK_SIGNALING_HOST: signaling
       # so lange wartet nginx auf die Antwort von PHP, gleich lange wie PHP rechnen darf
       MAX_INPUT_TIME: ${MAX_INPUT_TIME:-3600}
     volumes:
@@ -79,10 +80,12 @@ services:
       - collabora-network
       - realtime-network
       - traefik-nginx
+      - nginx-signaling
+      - nginx-push
     restart: ${RESTART_POLICY:-unless-stopped}
 
   nextcloud-php-fpm:
-    image: mwaeckerlin/parliament-winterthur-tool:php-fpm-v1.10.1
+    image: mwaeckerlin/parliament-winterthur-tool:php-fpm-v1.10.3
     environment:
       HOST: ${HOST}
       PROTOCOL: ${PROTOCOL:-https}
@@ -90,7 +93,16 @@ services:
       MYSQL_HOST: nextcloud-db
       MYSQL_USER: nextcloud
       MYSQL_DATABASE: nextcloud
+      REDIS_HOST: redis
+      NOTIFY_PUSH_HOST: notify-push
+      NOTIFY_PUSH_ENDPOINT: ${NOTIFY_PUSH_ENDPOINT:-}
+      TALK_SIGNALING_HOST: signaling
+      TALK_SIGNALING_URL: ${TALK_SIGNALING_URL:-}
+      TURN_HOST: ${TURN_HOST:-${HOST}}
+      TURN_PORT: ${TURN_PORT:-3478}
+      TURN_PROTOCOLS: ${TURN_PROTOCOLS:-udp,tcp}
       PARLWIN_PHP_MEMORY_LIMIT: ${PARLWIN_PHP_MEMORY_LIMIT:-1024M}
+      MEMORY_LIMIT: ${MEMORY_LIMIT:-1024M}
       # pm.max_children: so viele PHP-Prozesse beantworten gleichzeitig Anfragen
       MAX_REQUEST_WORKERS: ${MAX_REQUEST_WORKERS:-8}
       # max_execution_time und max_input_time in Sekunden
@@ -101,6 +113,8 @@ services:
     secrets:
       - nextcloud_db_password
       - nextcloud_admin_password
+      - nextcloud_signaling_secret
+      - nextcloud_turn_secret
     volumes:
       - data:/app/data
       - config:/app/config
@@ -110,12 +124,15 @@ services:
         condition: service_started
       collabora:
         condition: service_started
+      redis:
+        condition: service_healthy
     networks:
       - php-network
       - db-network
       - smtp-network
       - collabora-network
       - realtime-network
+      - php-redis
     restart: ${RESTART_POLICY:-unless-stopped}
 
   # Realtime broadcaster for parlwin. Reached by browsers same-origin under
@@ -123,11 +140,101 @@ services:
   # location; the alias parlwin-ws below also satisfies the generic
   # /ws/<appid>/ rule of the base image).
   parlwin-realtime:
-    image: mwaeckerlin/parliament-winterthur-tool:realtime-v1.10.1
+    image: mwaeckerlin/parliament-winterthur-tool:realtime-v1.10.3
     networks:
       realtime-network:
         aliases:
           - parlwin-ws
+    restart: ${RESTART_POLICY:-unless-stopped}
+
+  notify-push:
+    image: mwaeckerlin/nextcloud:notify-push
+    user: somebody
+    environment:
+      NEXTCLOUD_URL: http://nextcloud-nginx:8080${WEBROOT:-}
+    volumes:
+      - config:/app/config:ro
+    depends_on:
+      nextcloud-php-fpm:
+        condition: service_healthy
+    networks:
+      - nginx-push
+      - db-network
+      - php-redis
+    restart: ${RESTART_POLICY:-unless-stopped}
+
+  redis:
+    image: mwaeckerlin/redis
+    user: redis
+    volumes:
+      - redis:/data
+    networks:
+      - php-redis
+    restart: ${RESTART_POLICY:-unless-stopped}
+
+  signaling:
+    image: mwaeckerlin/nextcloud:signaling
+    user: somebody
+    environment:
+      NEXTCLOUD_URL: http://nextcloud-nginx:8080${WEBROOT:-}
+      NEXTCLOUD_PUBLIC_URL: ${PROTOCOL:-https}://${HOST}${WEBROOT:-}
+      NATS_URL: nats://nats:4222
+      JANUS_URL: ws://janus:8188
+    secrets:
+      - nextcloud_signaling_secret
+    depends_on:
+      nats:
+        condition: service_started
+      janus:
+        condition: service_started
+    networks:
+      - nginx-signaling
+      - signaling-nats
+      - signaling-janus
+    restart: ${RESTART_POLICY:-unless-stopped}
+
+  nats:
+    image: nats:latest
+    user: "65532:65532"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - signaling-nats
+    restart: ${RESTART_POLICY:-unless-stopped}
+
+  janus:
+    image: mwaeckerlin/nextcloud:janus
+    user: somebody
+    environment:
+      JANUS_PUBLIC_IP: ${TALK_PUBLIC_IP:-}
+      JANUS_RTP_MIN_PORT: ${JANUS_RTP_MIN_PORT:-20000}
+      JANUS_RTP_MAX_PORT: ${JANUS_RTP_MAX_PORT:-20100}
+    ports:
+      - "${BIND_ADDRESS:+${BIND_ADDRESS:-}:}${JANUS_RTP_MIN_PORT:-20000}-${JANUS_RTP_MAX_PORT:-20100}:${JANUS_RTP_MIN_PORT:-20000}-${JANUS_RTP_MAX_PORT:-20100}/udp"
+    networks:
+      - signaling-janus
+    restart: ${RESTART_POLICY:-unless-stopped}
+
+  coturn:
+    image: mwaeckerlin/nextcloud:coturn
+    user: somebody
+    environment:
+      TURN_REALM: ${TURN_REALM:-nextcloud}
+      TURN_EXTERNAL_IP: ${TALK_PUBLIC_IP:-}
+      TURN_LISTEN_PORT: ${TURN_PORT:-3478}
+      TURN_MIN_PORT: ${TURN_MIN_PORT:-49160}
+      TURN_MAX_PORT: ${TURN_MAX_PORT:-49200}
+    secrets:
+      - nextcloud_turn_secret
+    ports:
+      - "${BIND_ADDRESS:+${BIND_ADDRESS:-}:}${TURN_PORT:-3478}:${TURN_PORT:-3478}/tcp"
+      - "${BIND_ADDRESS:+${BIND_ADDRESS:-}:}${TURN_PORT:-3478}:${TURN_PORT:-3478}/udp"
+      - "${BIND_ADDRESS:+${BIND_ADDRESS:-}:}${TURN_MIN_PORT:-49160}-${TURN_MAX_PORT:-49200}:${TURN_MIN_PORT:-49160}-${TURN_MAX_PORT:-49200}/udp"
+    networks:
+      - talk-turn
     restart: ${RESTART_POLICY:-unless-stopped}
 
   smtp-relay:
@@ -138,6 +245,7 @@ services:
 
   collabora:
     image: collabora/code
+    mem_limit: ${COLLABORA_MEM_LIMIT:-640m}
     environment:
       server_name: ${HOST}
       domain: nextcloud-nginx|${HOST}|www.${HOST}
@@ -153,7 +261,9 @@ services:
     restart: ${RESTART_POLICY:-unless-stopped}
 
   nextcloud-db:
-    image: mariadb
+    image: mariadb:latest
+    mem_limit: ${DB_MEM_LIMIT:-384m}
+    oom_score_adj: ${DB_OOM_SCORE_ADJ:--500}
     environment:
       MYSQL_DATABASE: nextcloud
       MYSQL_USER: nextcloud
@@ -181,7 +291,13 @@ secrets:
   nextcloud_admin_password:
     environment: NEXTCLOUD_ADMIN_PASSWORD
 
+  nextcloud_signaling_secret:
+    environment: NEXTCLOUD_SIGNALING_SECRET
+  nextcloud_turn_secret:
+    environment: NEXTCLOUD_TURN_SECRET
+
 volumes:
+  redis:
   traefik-letsencrypt:
   data:
   config:
@@ -205,5 +321,23 @@ networks:
     driver_opts:
       encrypted: 1
   realtime-network:
+    driver_opts:
+      encrypted: 1
+  php-redis:
+    driver_opts:
+      encrypted: 1
+  nginx-push:
+    driver_opts:
+      encrypted: 1
+  nginx-signaling:
+    driver_opts:
+      encrypted: 1
+  signaling-nats:
+    driver_opts:
+      encrypted: 1
+  signaling-janus:
+    driver_opts:
+      encrypted: 1
+  talk-turn:
     driver_opts:
       encrypted: 1

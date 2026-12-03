@@ -87,11 +87,10 @@ class SyncJob extends TimedJob {
         // Budget: neues Budgetjahr automatisch einlesen, sobald die Weisung
         // vorliegt, und einen vorhandenen Novemberbrief nachziehen (F89).
         try {
-            $budget = $this->budgetImport->automatischerImport();
-            if ($budget !== null && ($budget['importiert'] || $budget['novemberbrief'])) {
+            $this->budgetImport->automatischerImport(function (array $budget): \Closure {
                 // Automatik (Pauschalverteilung, Steuerfuss-Senkung) auf dem frisch
                 // eingelesenen Stand rechnen, damit die Ansicht sofort stimmt.
-                $this->budgetService->automatikNeuBerechnen((int) $budget['jahr']);
+                $this->budgetService->automatikNeuBerechnen((int) $budget['jahr'], false);
                 $this->logger->info(
                     'Parlament Winterthur: Budgetjahr ' . $budget['jahr'] . ' automatisch eingelesen'
                     . ($budget['novemberbrief'] ? ' (inkl. Novemberbrief)' : '')
@@ -99,7 +98,8 @@ class SyncJob extends TimedJob {
                 $this->ereignisse->protokolliere('budget_import', 'budget', true,
                     'Budget ' . $budget['jahr'] . ' automatisch eingelesen'
                     . ($budget['novemberbrief'] ? ' (inkl. Novemberbrief)' : ''), '', 'auto');
-            }
+                return fn () => $this->budgetService->aenderungMelden((int) $budget['jahr']);
+            });
         } catch (\Throwable $e) {
             $this->logger->error(
                 'Parlament Winterthur: Fehler beim automatischen Budget-Import: ' . $e->getMessage(),

@@ -14,6 +14,7 @@
 # laufenden E2E-Stacks und startet keinen Container: Die Anfragen stellt PHP im
 # Container nextcloud-php-fpm desselben Stacks, so wie der Abgleich selbst.
 set -uo pipefail
+export COMPOSE_DISABLE_ENV_FILE=1
 
 cd "$(dirname "$0")/.."
 
@@ -23,12 +24,92 @@ HOLER="parlwin-quelle-holer-$$"
 FEHLER=0
 PROJEKT="${PARLWIN_QUELLE_PROJEKT:-}"
 
+
+QUELLE_COMPOSE=""
+QUELLE_PROJEKT=""
+HOLER_COMPOSE=""
+HOLER_PROJEKT=""
+QUELLE_CID=""
+HOLER_CID=""
+QUELLE_ID=""
+HOLER_ID=""
+QUELLE_LIMIT="${PARLWIN_QUELLE_MEMORY_LIMIT:-64m}"
+HOLER_LIMIT="${PARLWIN_CURL_MEMORY_LIMIT:-64m}"
+TEST_CPUS="${PARLWIN_QUELLE_TEST_CPUS:-1}"
+export PARLWIN_TEST_CONTAINER_PREFIX=parlwin-quelle-
+export PARLWIN_TEST_PROJECT_PREFIX=parlwin-quelle-test-
+HILFE=tests/regression/php-container.mjs
+QUELLE_HILFE=tests/regression/quelle-container.mjs
+
 aufraeumen() {
+  local fehler=0 holer_fehler=0
   if [[ -z "$PROJEKT" ]]; then
-    docker rm -f "$CONTAINER" "$HOLER" >/dev/null 2>&1 || true
+    if [[ -n "$HOLER_ID" ]]; then node "$QUELLE_HILFE" --state-if-present "$HOLER_ID" || fehler=1; fi
+    if [[ -n "$QUELLE_ID" ]]; then node "$QUELLE_HILFE" --state-if-present "$QUELLE_ID" || fehler=1; fi
+    # Curl gibt den gemeinsamen Namespace zuerst frei.
+    if [[ -n "$HOLER_COMPOSE" ]]; then node "$QUELLE_HILFE" --project-end "$HOLER_COMPOSE" "$HOLER_PROJEKT" || holer_fehler=1; fi
+    if [[ -n "$HOLER_CID" ]]; then node "$QUELLE_HILFE" --human-end "$HOLER_CID" "$HOLER" || holer_fehler=1; fi
+    if [[ "$holer_fehler" -ne 0 ]]; then
+      echo "[quelle] Curl bleibt vorhanden; das Quellenprojekt mit seinem Container-Netz bleibt für gezieltes Cleanup erhalten." >&2
+      return 1
+    fi
+    if [[ -n "$QUELLE_COMPOSE" ]]; then node "$QUELLE_HILFE" --project-end "$QUELLE_COMPOSE" "$QUELLE_PROJEKT" || fehler=1; fi
+    if [[ -n "$QUELLE_CID" ]]; then node "$QUELLE_HILFE" --human-end "$QUELLE_CID" "$CONTAINER" || fehler=1; fi
   fi
+  return "$fehler"
 }
-trap aufraeumen EXIT
+trap 'RC=$?; if ! aufraeumen && [[ "$RC" -eq 0 ]]; then RC=1; fi; exit "$RC"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
+
+erzeugen() {
+  local rolle="$1" name="$2" image="$3" memory="$4" netz="$5" erben="$6"
+  shift 6
+  local benutzer projekt datei cid rc
+  ERZEUGTE_ID=""
+  unset PARLWIN_TEST_USER
+  benutzer="$(node "$HILFE" --image-user "$image")" || return 1
+  if [[ -n "${PACTA_LOCK_HOLDER_MACHINE:-}" ]]; then
+    export PARLWIN_TEST_USER="$benutzer"
+    unset PARLWIN_TEST_ENTRYPOINT PARLWIN_TEST_NETWORK_MODE PARLWIN_TEST_INHERIT_COMMAND
+    if [[ "$rolle" == holer ]]; then export PARLWIN_TEST_ENTRYPOINT=sleep; fi
+    if [[ -n "$netz" ]]; then export PARLWIN_TEST_NETWORK_MODE="$netz"; fi
+    if [[ "$erben" == 1 ]]; then export PARLWIN_TEST_INHERIT_COMMAND=1; fi
+    projekt="$(node -e 'process.stdout.write("parlwin-quelle-test-"+require("node:crypto").createHash("sha256").update(process.argv[1]+":"+process.argv[2]).digest("hex").slice(0,24))' "$PACTA_LOCK_HOLDER_MACHINE" "$name")" || return 1
+    datei="$(node "$HILFE" "$projekt" "$name" "$image" --memory "$memory" --memory-swap "$memory" --cpus "$TEST_CPUS" -- "$@")" || return 1
+    if [[ "$rolle" == quelle ]]; then QUELLE_COMPOSE="$datei"; QUELLE_PROJEKT="$projekt"; else HOLER_COMPOSE="$datei"; HOLER_PROJEKT="$projekt"; fi
+    local compose=(docker compose --project-directory "$PWD" --file "$datei" -p "$projekt")
+    "${compose[@]}" create --no-recreate --no-build --pull never php-test || return 1
+    node "$HILFE" --verify "$projekt" "$name" || return 1
+    node "$HILFE" --wait "$projekt" || return 1
+    ERZEUGTE_ID="$("${compose[@]}" ps --all --quiet php-test)" || return 1
+    [[ "$ERZEUGTE_ID" =~ ^[a-f0-9]{64}$ ]] || return 1
+  else
+    cid="$(node "$HILFE" --cid-path)" || return 1
+    if [[ "$rolle" == quelle ]]; then QUELLE_CID="$cid"; else HOLER_CID="$cid"; fi
+    local flags=(run -d --cidfile "$cid" --name "$name" --user "$benutzer" --memory "$memory" --memory-swap "$memory" --cpus "$TEST_CPUS")
+    if [[ -n "$netz" ]]; then flags+=(--network "$netz"); fi
+    if [[ "$rolle" == holer ]]; then flags+=(--entrypoint sleep); fi
+    docker "${flags[@]}" "$image" "$@" >/dev/null
+    rc=$?
+    if [[ -f "$cid" ]]; then ERZEUGTE_ID="$(node "$HILFE" --cid-value "$cid")" || return 1; fi
+    if [[ "$rc" -ne 0 ]]; then
+      if [[ "$rolle" == quelle ]]; then QUELLE_ID="$ERZEUGTE_ID"; else HOLER_ID="$ERZEUGTE_ID"; fi
+      return "$rc"
+    fi
+  fi
+  if [[ "$rolle" == quelle ]]; then QUELLE_ID="$ERZEUGTE_ID"; else HOLER_ID="$ERZEUGTE_ID"; fi
+}
+
+starten() {
+  local name="$1" id="$2" rc
+  if [[ -n "${PACTA_LOCK_HOLDER_MACHINE:-}" ]]; then
+    docker start "$name" >/dev/null
+    rc=$?
+    if [[ "$rc" -ne 0 ]]; then return "$rc"; fi
+  fi
+  node "$QUELLE_HILFE" --running "$id"
+}
 
 if [[ -n "$PROJEKT" ]]; then
   echo "[quelle] Prüfe die Gegenstelle des Stacks ${PROJEKT}"
@@ -38,7 +119,7 @@ if [[ -n "$PROJEKT" ]]; then
   holen() {
     docker compose -p "$PROJEKT" exec -T -e Q_URL="${BASIS}$1" -e Q_METHODE="${3:-GET}" nextcloud-php-fpm php -r '
       $methode = getenv("Q_METHODE");
-      $ctx = stream_context_create(["http" => ["ignore_errors" => true, "timeout" => 30, "method" => $methode, "content" => $methode === "PUT" ? "500" : ""]]);
+      $ctx = stream_context_create(["http" => ["ignore_errors" => true, "follow_location" => 0, "timeout" => 30, "method" => $methode, "content" => $methode === "PUT" ? "500" : ""]]);
       $rumpf = @file_get_contents(getenv("Q_URL"), false, $ctx);
       $code = "000";
       if (isset($http_response_header[0]) && preg_match("#\s(\d{3})\s#", $http_response_header[0], $m)) { $code = $m[1]; }
@@ -49,16 +130,29 @@ if [[ -n "$PROJEKT" ]]; then
   }
   protokoll() { docker compose -p "$PROJEKT" logs --no-color parlwin-quelle 2>&1; }
 else
-  echo "[quelle] Baue die Gegenstelle"
-  docker build --file Dockerfile.quelle --tag "$ABBILD" . || exit 1
-
+  node "$QUELLE_HILFE" --gate runtime || exit 1
+  if [[ "${PARLWIN_QUELLE_TEST_GEBAUT:-0}" != 1 ]]; then
+    echo "[quelle] Baue die Gegenstelle"
+    node "$QUELLE_HILFE" --gate build || exit 1
+    docker build --file Dockerfile.quelle --tag "$ABBILD" . || exit 1
+  fi
+  # Menschen behalten den bisherigen einmaligen Bezug des Curl-Images.
+  # Verwaltete Läufe verwenden das zuvor bereitgestellte lokale Image.
+  if ! docker image inspect curlimages/curl:latest >/dev/null 2>&1; then
+    if [[ -n "${PACTA_LOCK_HOLDER_MACHINE:-}" ]]; then
+      echo "[quelle] Das lokale Curl-Testimage fehlt: curlimages/curl:latest" >&2
+      exit 1
+    fi
+    node "$QUELLE_HILFE" --gate build || exit 1
+    docker pull curlimages/curl:latest || exit 1
+  fi
   echo "[quelle] Starte sie"
-  docker run -d --name "$CONTAINER" "$ABBILD" >/dev/null || exit 1
-  # Ein einziger Container mit curl im Netz der Gegenstelle; jede Anfrage
-  # läuft darin über `docker exec`. Bis zum 2026-11-04 startete jede Anfrage
-  # einen eigenen Container, 41 je Lauf.
-  docker run -d --name "$HOLER" --network "container:${CONTAINER}" \
-    --entrypoint sleep curlimages/curl:latest 3600 >/dev/null || exit 1
+  erzeugen quelle "$CONTAINER" "$ABBILD" "$QUELLE_LIMIT" "" 1 || exit 1
+  QUELLE_ID="$ERZEUGTE_ID"
+  starten "$CONTAINER" "$QUELLE_ID" || exit 1
+  node "$QUELLE_HILFE" --gate runtime || exit 1
+  erzeugen holer "$HOLER" curlimages/curl:latest "$HOLER_LIMIT" "container:$QUELLE_ID" 0 3600 || exit 1
+  starten "$HOLER" "$ERZEUGTE_ID" || exit 1
   BASIS="http://127.0.0.1:8080"
   holen() {
     local methode="${3:-GET}"
@@ -83,7 +177,7 @@ fi
 
 # status <erwartet> <pfad> [<muster im Rumpf>] [<methode>]
 status() {
-  local erwartet="$1" pfad="$2" muster="${3:-}" methode="${4:-GET}"
+  local erwartet="$1" pfad="$2" muster="${3:-}" methode="${4:-GET}" datei="${5:-}"
   local antwort rumpf
   rumpf="$(mktemp)"
   antwort="$(holen "$pfad" "$rumpf" "$methode")"
@@ -104,6 +198,12 @@ status() {
       FEHLER=$((FEHLER + 1))
       return
     fi
+  fi
+  if [[ -n "$datei" ]] && ! cmp -s "$rumpf" "$datei"; then
+    echo "[quelle] FEHLER ${pfad}: Die Antwort entspricht nicht ${datei}"
+    rm -f "$rumpf" "$rumpf.status"
+    FEHLER=$((FEHLER + 1))
+    return
   fi
   rm -f "$rumpf" "$rumpf.status"
   echo "[quelle] ok ${pfad} (${antwort})"
@@ -126,6 +226,11 @@ status 200 /_rte/information/999999 'Kategorie:'
 # mit 500 — 36 Tests der Budget-Familie.
 status 200 /_rte/information/2572570 'Budget 2026'
 status 200 /_rte/information/1408642 'Budget 2017'
+for eintrag in 2020:1407418 2021:1414153 2022:1405189 2023:1674833 2024:1969147 2025:2262292; do
+  IFS=: read -r jahr kennung <<<"$eintrag"
+  status 200 "/_rte/information/${kennung}" "/_doc/${jahr}610"
+done
+status 200 /_rte/information/1405189 '/_doc/2022620'
 status 200 /_rte/anlass/6866848 'Drehbuch'
 status 200 /_rte/anlass/999999 'Keine Aufnahme'
 status 200 /_rte/behoerde/27446 'data-entities'
@@ -141,6 +246,8 @@ status 200 /_doc/7242610 '%PDF'
 status 200 /_doc/6378680 '%PDF'
 status 200 /_doc/2026604 '%PDF'
 status 200 /_doc/2017610 '%PDF'
+status 200 /_doc/2022610 '%PDF' GET parlwin/tests/Fixtures/budget/2022/teil-b.pdf
+status 200 /_doc/2022620 '%PDF' GET parlwin/tests/Fixtures/novemberbrief/2022/novemberbrief.pdf
 status 200 /_doc/999999 '%PDF'
 
 echo "[quelle] Ein unbekannter Weg endet mit 404"
@@ -162,6 +269,13 @@ status 403 "$STEUERUNG" '' POST
 status 204 "$STEUERUNG" '' DELETE
 status 404 "$STEUERUNG"
 status 200 /stadtratsbeschluesse '/stadtratsbeschluesse/2026-10-21/20261279'
+
+echo "[quelle] Weiterleitungen und ihre tatsächlichen Ziele"
+status 302 /_weiterleitung/eigen/vertrag/stadtratsbeschluesse
+status 200 /_weiterleitung/eigen/vertrag/liste '20261279' GET parlwin/tests/Fixtures/html/stadtratsbeschluesse-list.html
+status 200 /_weiterleitung/eigen/vertrag/stadtratsbeschluesse/2026-10-21/20261279 'resolution-document' GET parlwin/tests/Fixtures/html/stadtratsbeschluss-detail-20261279.html
+status 302 /_weiterleitung/fremd/vertrag/stadtratsbeschluesse
+status 200 /_weiterleitung/ziel-fremd/vertrag '20261279' GET parlwin/tests/Fixtures/html/stadtratsbeschluesse-list.html
 
 if [[ "${QUELLE_DIAGNOSE:-0}" == "1" ]]; then
   echo "[quelle] Diagnose: Anfang der Antwort"

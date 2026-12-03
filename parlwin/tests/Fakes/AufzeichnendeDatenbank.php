@@ -32,6 +32,21 @@ class AufzeichnendeDatenbank implements IDBConnection
         return 0;
     }
 
+    public function beginTransaction()
+    {
+        throw new \LogicException('Diese Datenbank-Fixture unterstützt nur lesende Abfragen.');
+    }
+
+    public function commit()
+    {
+        throw new \LogicException('Diese Datenbank-Fixture unterstützt nur lesende Abfragen.');
+    }
+
+    public function rollBack()
+    {
+        throw new \LogicException('Diese Datenbank-Fixture unterstützt nur lesende Abfragen.');
+    }
+
     /** @param list<string> $spalten */
     public function aufzeichnen(string $tabelle, array $spalten): void
     {

@@ -45,6 +45,8 @@
               placeholder="Nummer oder Name"
               @update:model-value="opt => z.position = opt ? opt.value : ''"
             />
+            <p v-if="z.fehler" class="pw-erfassen-zeilenfehler" role="alert">{{ z.fehler }}</p>
+            <NcButton v-if="z.unbekannt" type="tertiary" class="pw-erfassen-freigeben" @click="erneutFreigeben(z)">Geprüft, erneut senden</NcButton>
           </td>
           <td data-label="Richtung">
             <NcCheckboxRadioSwitch :model-value="z.mehrausgabe" type="switch" @update:model-value="w => z.mehrausgabe = w">
@@ -57,8 +59,7 @@
           <td data-label="Betrag %">
             <NcTextField :model-value="z.prozent" type="number" label="%" @update:model-value="w => prozentGesetzt(z, w)" @keydown.enter="zeileSpeichern(i)" />
           </td>
-          <!-- Dieselbe mehrzeilige, formatierbare Begründung wie im
-               Antragsformular (Auftrag von Marc am 24.10.2026). -->
+          <!-- Die Begründung verwendet denselben Editor wie das Einzelformular. -->
           <td data-label="Begründung">
             <PwWysiwyg
               :model-value="z.begruendung"
@@ -76,7 +77,7 @@
 
     <div class="pw-erfassen-aktionen">
       <NcButton type="secondary" @click="zeileAnhaengen">+ Zeile</NcButton>
-      <NcButton type="primary" :disabled="!speicherbar" @click="alleSpeichern">{{ speicherbareZahl }} Anträge anlegen</NcButton>
+      <NcButton type="primary" :disabled="!speicherbar || laeuft" @click="alleSpeichern">{{ speicherbareZahl }} {{ speicherbareZahl === 1 ? 'Antrag' : 'Anträge' }} anlegen</NcButton>
     </div>
     <p v-if="meldung" class="pw-erfassen-meldung">{{ meldung }}</p>
   </div>
@@ -96,16 +97,10 @@ const HERKUNFT = [
 ]
 
 /**
- * Erfassungstabelle für viele Anträge (F126).
- *
- * Marc am 24.10.2026: «Die Eingabe von vielen Anträgen, irgendwie 50 Anträge
- * oder so, ist sehr mühsam. Wie kann man das vereinfachen?» Je Antrag brauchte
- * es bisher das Suchen seiner Produktegruppe in der Kachelwand, das Aufklappen
- * ihres Formulars und sieben Felder, von denen zwei den Antrag ausmachen.
- *
- * Hier steht eine Zeile je Antrag; Herkunft, Antragsteller und unterstützende
- * Fraktionen stehen einmal darüber und gelten für alle. Die Eingabetaste
- * speichert die Zeile und öffnet die nächste.
+ * F126: Erfasst mehrere Anträge mit gemeinsamen Angaben für Herkunft,
+ * Antragsteller und unterstützende Fraktionen. In der letzten vollständigen
+ * Zeile öffnet die Eingabetaste eine weitere Zeile. Erst «Anträge anlegen»
+ * übergibt die vollständigen Zeilen an die Elternansicht.
  */
 export default {
   name: 'BudgetAntraegeErfassen',
@@ -125,12 +120,11 @@ export default {
       vorgaben: { herkunft: 'eigene', antragsteller: this.letzterAntragsteller, unterstuetzer: [] },
       zeilen: [this.leereZeile()],
       meldung: '',
+      laeuft: false,
     }
   },
   watch: {
-    // Der zuletzt verwendete Antragsteller kommt aus der Elternansicht und
-    // ändert sich, sobald dort ein Antrag angelegt wurde. Ohne diesen Nachzug
-    // bliebe die Tabelle beim Stand des ersten Rendern stehen.
+    // Einen nachgeladenen Antragsteller nur übernehmen, solange keiner gewählt ist.
     letzterAntragsteller(neu) {
       if (!this.vorgaben.antragsteller) { this.vorgaben.antragsteller = neu }
     },
@@ -151,7 +145,9 @@ export default {
       return (this.vorgaben.unterstuetzer || []).map(u => (u && u.value) ? u : { value: u, label: u })
     },
     speicherbareZeilen() {
-      return this.zeilen.filter(z => this.zeileVollstaendig(z))
+      // Eine Zeile mit unbekanntem Ergebnis geht nicht noch einmal hinaus, bevor
+      // der Benutzer sie freigibt.
+      return this.zeilen.filter(z => this.zeileVollstaendig(z) && !z.unbekannt)
     },
     speicherbareZahl() {
       return this.speicherbareZeilen.length
@@ -162,7 +158,7 @@ export default {
   },
   methods: {
     leereZeile() {
-      return { position: '', mehrausgabe: false, betrag: '', prozent: '', begruendung: '' }
+      return { position: '', mehrausgabe: false, betrag: '', prozent: '', begruendung: '', fehler: '', unbekannt: false }
     },
     zeileVollstaendig(z) {
       return !!z.position && String(z.betrag) !== '' && !isNaN(Number(z.betrag))
@@ -200,19 +196,71 @@ export default {
       this.zeilen.splice(i, 1)
       if (this.zeilen.length === 0) { this.zeilen.push(this.leereZeile()) }
     },
-    // Die Eingabetaste schliesst die Zeile ab und öffnet die nächste: die Hand
-    // bleibt auf der Tastatur.
+    // Die letzte vollständige Zeile erhält eine nachfolgende Leerzeile.
     zeileSpeichern(i) {
       const z = this.zeilen[i]
       if (!this.zeileVollstaendig(z)) { return }
       if (i === this.zeilen.length - 1) { this.zeileAnhaengen() }
     },
     alleSpeichern() {
-      const antraege = this.speicherbareZeilen.map(z => this.alsAntrag(z))
+      if (this.laeuft) { return }
+      const zeilen = this.speicherbareZeilen
+      const antraege = zeilen.map(z => this.alsAntrag(z))
       if (antraege.length === 0) { return }
-      this.$emit('anlegen', antraege)
-      this.zeilen = [this.leereZeile()]
-      this.meldung = antraege.length + ' Anträge angelegt.'
+      // Der Stand jeder Zeile beim Senden: Was der Benutzer danach noch ändert,
+      // gehört nicht zum gesendeten Antrag und bleibt in der Zeile.
+      const staende = zeilen.map(z => this.stand(z))
+      this.laeuft = true
+      this.meldung = ''
+      zeilen.forEach(z => { z.fehler = '' })
+      // Die Eltern speichern und melden das Ergebnis je Zeile zurück; vorher
+      // bleibt jede Zeile stehen.
+      this.$emit('anlegen', antraege, ergebnisse => this.ergebnisseUebernehmen(zeilen, staende, ergebnisse))
+    },
+    /** Die Eingaben einer Zeile, die einen Antrag ausmachen. */
+    stand(z) {
+      return JSON.stringify([z.position, z.mehrausgabe, z.betrag, z.prozent, z.begruendung])
+    },
+    /**
+     * Eine bestätigte Zeile verschwindet, wenn sie sich seit dem Senden nicht
+     * geändert hat; hat der Benutzer sie inzwischen weiter bearbeitet, bleibt sie
+     * mit ihrer neuen Eingabe stehen. Eine abgelehnte Zeile bleibt mit ihrem
+     * Grund stehen. Eine Zeile ohne Antwort des Servers bleibt als «Ergebnis
+     * unbekannt» stehen und wird nicht noch einmal gesendet, bevor der
+     * gespeicherte Stand geprüft ist. Die Meldung nennt alle drei Zahlen.
+     */
+    ergebnisseUebernehmen(zeilen, staende, ergebnisse) {
+      this.laeuft = false
+      const entfernen = new Set()
+      let gespeichert = 0
+      let abgelehnt = 0
+      let unbekannt = 0
+      zeilen.forEach((z, i) => {
+        const e = ergebnisse && ergebnisse[i]
+        if (e && e.ok) {
+          gespeichert += 1
+          z.fehler = ''
+          if (this.stand(z) === staende[i]) { entfernen.add(z) }
+        } else if (!e || e.unbekannt) {
+          unbekannt += 1
+          z.unbekannt = true
+          z.fehler = (e && e.grund) || 'Ergebnis unbekannt: Zu dieser Zeile kam keine Antwort. Unter «Anträge» prüfen, bevor die Zeile noch einmal gesendet wird.'
+        } else {
+          abgelehnt += 1
+          z.fehler = e.grund || 'Der Server hat den Antrag abgelehnt.'
+        }
+      })
+      this.zeilen = this.zeilen.filter(z => !entfernen.has(z))
+      if (this.zeilen.length === 0) { this.zeilen.push(this.leereZeile()) }
+      this.meldung = gespeichert + (gespeichert === 1 ? ' Antrag gespeichert' : ' Anträge gespeichert')
+        + (abgelehnt > 0 ? ', ' + abgelehnt + ' nicht gespeichert (Grund in der Zeile)' : '')
+        + (unbekannt > 0 ? ', ' + unbekannt + ' Ergebnis unbekannt (Zeile prüfen)' : '')
+        + '.'
+    },
+    /** Gibt eine Zeile mit unbekanntem Ergebnis zum erneuten Senden frei, nachdem der Benutzer den gespeicherten Stand geprüft hat. */
+    erneutFreigeben(z) {
+      z.unbekannt = false
+      z.fehler = ''
     },
     /** Eine Zeile als Antrag, wie ihn das Einzelformular abschickt. */
     alsAntrag(z) {
@@ -237,6 +285,7 @@ export default {
 .pw-erfassen-vorgaben > * { flex: 1 1 14rem; min-inline-size: 0; }
 .pw-erfassen-tabelle { inline-size: 100%; border-collapse: collapse; }
 .pw-erfassen-tabelle th { text-align: start; font-weight: 400; font-size: var(--pw-font-sm); color: var(--pw-muted); }
+.pw-erfassen-zeilenfehler { margin: 0; font-size: var(--pw-font-sm); color: var(--color-error, #c0392b); }
 .pw-erfassen-tabelle td { vertical-align: top; padding-block: var(--pw-space-2xs); padding-inline-end: var(--pw-space-xs); min-inline-size: 0; }
 .pw-erfassen-aktionen { display: flex; gap: var(--pw-gap-1); flex-wrap: wrap; }
 

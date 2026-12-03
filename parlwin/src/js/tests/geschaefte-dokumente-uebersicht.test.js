@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach } from 'vitest'
 import { shallowMount, flushPromises } from '@vue/test-utils'
 import Geschaeftsliste from '../components/Geschaeftsliste.vue'
 import GeschaeftDetail from '../components/GeschaeftDetail.vue'

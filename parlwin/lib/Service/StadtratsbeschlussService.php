@@ -57,9 +57,10 @@ class StadtratsbeschlussService
      *
      * @param ?callable $fortschritt Meldet den Stand, gleiche Form wie bei den
      *        übrigen Bereichen des Abgleichs
+     * @param array{resume_cursor?:string} $optionen
      * @return array{neu:int, aktualisiert:int, gelesen:int, fehler:int, fehlermeldung:string}
      */
-    public function synchronisieren(?callable $fortschritt = null): array
+    public function synchronisieren(?callable $fortschritt = null, array $optionen = []): array
     {
         // Das Lesen ist die erste Hälfte, das Schreiben die zweite. Die Zahl
         // der Schritte des Lesens meldet der Scraper; bis die Zahl der
@@ -104,11 +105,22 @@ class StadtratsbeschlussService
         $gesamt = 2 * $haelfte;
         $geschrieben = 0;
         $anzahl = max(1, count($rohdaten));
+        $resumeCursor = trim((string) ($optionen['resume_cursor'] ?? ''));
+        $resumeAktiv = $resumeCursor !== '' && in_array($resumeCursor, array_column($rohdaten, 'externId'), true);
+        $fortsetzCursor = $resumeAktiv ? $resumeCursor : '';
+        $durchgehendGespeichert = true;
 
         foreach ($rohdaten as $daten) {
             $geschrieben++;
             $verarbeitet = $haelfte + intdiv($haelfte * $geschrieben, $anzahl);
             $externId = trim((string) ($daten['externId'] ?? ''));
+            if ($resumeAktiv) {
+                if ($externId === $resumeCursor) {
+                    $resumeAktiv = false;
+                }
+                $melde($verarbeitet, $resumeCursor);
+                continue;
+            }
             if ($externId === '') {
                 $melde($verarbeitet);
                 continue;
@@ -128,7 +140,11 @@ class StadtratsbeschlussService
                     $this->mapper->update($vorhanden);
                     $statistik['aktualisiert']++;
                 }
+                if ($durchgehendGespeichert) {
+                    $fortsetzCursor = $externId;
+                }
             } catch (\Throwable $e) {
+                $durchgehendGespeichert = false;
                 $statistik['fehler']++;
                 if ($statistik['fehlermeldung'] === '') {
                     $statistik['fehlermeldung'] = $externId . ': ' . $e->getMessage();
@@ -138,7 +154,7 @@ class StadtratsbeschlussService
                     ['exception' => $e]
                 );
             }
-            $melde($verarbeitet, $externId);
+            $melde($verarbeitet, $fortsetzCursor);
         }
 
         $melde($gesamt, '', true);
@@ -153,9 +169,10 @@ class StadtratsbeschlussService
      * Synchronisation laufen weiter. Ein Abbruch aus dem Fortschritt geht
      * unverändert an den Aufrufer.
      *
+     * @param array{resume_cursor?:string} $optionen
      * @return array{neu:int, aktualisiert:int, gelesen:int, fehler:int, fehlermeldung:string, ausgefallen?:bool}
      */
-    public function synchronisierenMitFehlerInStatistik(?callable $fortschritt = null): array
+    public function synchronisierenMitFehlerInStatistik(?callable $fortschritt = null, array $optionen = []): array
     {
         $abbruch = null;
         $weitergeben = $fortschritt === null ? null : static function (array $ereignis) use ($fortschritt, &$abbruch): void {
@@ -167,7 +184,7 @@ class StadtratsbeschlussService
             }
         };
         try {
-            return $this->synchronisieren($weitergeben);
+            return $this->synchronisieren($weitergeben, $optionen);
         } catch (\Throwable $e) {
             if ($e === $abbruch) {
                 throw $e;

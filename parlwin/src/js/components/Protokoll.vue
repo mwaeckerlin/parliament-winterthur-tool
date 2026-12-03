@@ -7,9 +7,6 @@
 
     <p v-if="!ereignisse.length" class="pw-protokoll-leer">Noch keine Ereignisse protokolliert.</p>
 
-    <!-- Ein Protokoll ist eine chronologische Liste (neueste oben), keine Kachel-
-         wand: einspaltig, damit die Zeitfolge oben nach unten liest, mit einem
-         Status-Randakzent (grün/rot) plus Zeichen (✓/✕), nicht Farbe allein. -->
     <ul v-else class="pw-protokoll-liste">
       <li
         v-for="e in ereignisse"
@@ -32,6 +29,7 @@
 import axios from '@nextcloud/axios'
 import { generateUrl } from '@nextcloud/router'
 
+// F108: Die Ereignisarten erhalten ihre Beschriftung für das Protokoll.
 const ART_LABEL = {
   sync: 'Synchronisation',
   budget_import: 'Budget-Import',
@@ -41,9 +39,6 @@ const ART_LABEL = {
   fehler: 'Fehler',
 }
 
-// Protokoll-Ansicht (F105): der Verlauf der Synchronisationen und der eingelesenen
-// Budgets, neueste zuerst — und der Ort, an dem Probleme beim Einlesen sichtbar
-// werden. Nutzt exakt dieselbe Seiten-/Card-Struktur wie alle anderen Ansichten.
 export default {
   name: 'Protokoll',
   data() {

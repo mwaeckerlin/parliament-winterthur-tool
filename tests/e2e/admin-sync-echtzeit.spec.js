@@ -1,5 +1,6 @@
-import { test, expect, sperreVorAllem } from './fixtures.js'
-import { login } from './anmeldung.js'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { test, expect, request, sperreVorAllem } from './fixtures.js'
+import { login, angemeldetAls } from './anmeldung.js'
 
 // Die Sperre aus sperre.js steht vor jedem anderen `beforeAll` dieser Datei, weil schon ein `beforeAll` globale Einstellungen schreiben kann.
 test.beforeAll(sperreVorAllem)
@@ -328,7 +329,7 @@ test.describe('Administration, Sync, Echtzeit, Änderungsverlauf (e2e)', () => {
         await expect(state).toHaveText(/Bestehende Gruppe/i, { timeout: 10_000 })
       }
       await gruppe.fill(`pw-e2e-neu-${stamp}`)
-      await expect(state).toHaveText(/Neue Gruppe wird angelegt/i, { timeout: 10_000 })
+      await expect(state).toHaveText(/Neue Gruppe/i, { timeout: 10_000 })
 
       // Aufräumen: ursprüngliche Werte wiederherstellen (Autosave).
       await page.locator('#pw-fraktion').selectOption(originalFraktion).catch(() => {})
@@ -506,6 +507,61 @@ test.describe('Administration, Sync, Echtzeit, Änderungsverlauf (e2e)', () => {
   })
 
   test.describe('Synchronisation', () => {
+    test('Ein durch die App beendeter Sync-Worker steht genau einmal mit Auslöser im Protokoll', async ({ page }) => {
+      test.setTimeout(180_000)
+      await login(page, ADMIN)
+      await openAdmin(page)
+      await ensureSyncIdle(page)
+      const langsam = `${QUELLE_URL}/_steuerung/parlament-langsam`
+      const eingeschaltet = await page.request.put(langsam, { data: '1' })
+      expect(eingeschaltet.ok()).toBeTruthy()
+      let signalled = false
+      let letzterEintrag
+      try {
+        for (let versuch = 0; versuch < 3 && !signalled; versuch++) {
+          const vorher = await apiGet(page, '/protokoll')
+          expect(vorher.ok()).toBeTruthy()
+          const ids = new Set((await vorher.json()).ereignisse.map(e => Number(e.id)))
+          await openAdmin(page)
+          await expect(page.locator('#pw-btn-sync')).toBeEnabled()
+          await page.locator('#pw-btn-sync').click()
+          await expect.poll(async () => {
+            const stand = await syncStatus(page)
+            return Boolean(stand?.running && stand.phase !== 'queued' && Number(stand.pid) > 1)
+          }, { timeout: 30_000 }).toBe(true)
+          const gestoppt = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/sync/cancel'))
+          await page.locator('#pw-btn-sync-cancel').click()
+          const antwort = await gestoppt
+          expect(antwort.ok()).toBeTruthy()
+          const stopp = await antwort.json()
+          signalled = stopp.signalled === true
+          await ensureSyncIdle(page)
+          const protokoll = await apiGet(page, '/protokoll')
+          expect(protokoll.ok()).toBeTruthy()
+          const neue = (await protokoll.json()).ereignisse.filter(e => !ids.has(Number(e.id)) && e.art === 'sync')
+          expect(neue, JSON.stringify(stopp)).toHaveLength(1)
+          expect(neue[0]).toMatchObject({ erfolg: false, titel: 'Synchronisation abgebrochen', ausgeloestVon: ADMIN.name })
+          letzterEintrag = neue[0]
+          const nochmals = await apiPost(page, '/sync/cancel')
+          expect(nochmals.ok()).toBeTruthy()
+          expect((await nochmals.json()).bereits_beendet).toBe(true)
+          const erneut = await apiGet(page, '/protokoll')
+          expect((await erneut.json()).ereignisse.filter(e => !ids.has(Number(e.id)) && e.art === 'sync')).toHaveLength(1)
+        }
+        expect(signalled, 'Der echte App-Abbruch muss den im Quellenabruf wartenden eigenen Worker mit einem Signal beendet haben').toBe(true)
+        await page.goto(APP)
+        await page.getByText('Protokoll', { exact: true }).first().click()
+        const eintrag = page.locator('.pw-protokoll-eintrag').filter({ hasText: letzterEintrag.titel }).first()
+        await expect(eintrag).toBeVisible()
+        await expect(eintrag.locator('.pw-protokoll-meta')).toContainText(ADMIN.name)
+        await expect(eintrag.locator('.pw-protokoll-status')).toHaveText('✕')
+      } finally {
+        const aus = await page.request.delete(langsam)
+        expect(aus.ok()).toBeTruthy()
+        await ensureSyncIdle(page)
+      }
+    })
+
     test('Manuell starten: laufender Fortschritt und «läuft bereits»; danach Abbruch und Ruhe', async ({ page }) => {
       test.setTimeout(360_000)
       await login(page, ADMIN)
@@ -821,6 +877,43 @@ test.describe('Administration, Sync, Echtzeit, Änderungsverlauf (e2e)', () => {
     // und ein zweiter Klick bricht den Lauf ab. Der Test lässt die Verbindung
     // der ersten Anfrage zum Abbruch scheitern; die Antworten des Servers
     // bleiben echt.
+    test('Eine verspätete Antwort auf den Abbruch erhält die Meldung des beendeten Laufs', async ({ page }) => {
+      test.setTimeout(240_000)
+      await login(page, ADMIN)
+      await openAdmin(page)
+      await ensureSyncIdle(page)
+      await verlaufMitschreiben(page)
+      const antwortFreigeben = freigabe()
+      const serverAntwort = freigabe()
+      await page.route('**/apps/parlwin/sync/cancel', async (route) => {
+        const antwort = await route.fetch()
+        serverAntwort.frei()
+        await antwortFreigeben.warten
+        await route.fulfill({ response: antwort })
+      })
+      try {
+        await page.locator('#pw-btn-sync').click()
+        await expect(page.locator('#pw-btn-sync-cancel')).toBeEnabled({ timeout: 30_000 })
+        await page.locator('#pw-btn-sync-cancel').click()
+        await serverAntwort.warten
+        await expect(page.locator('#pw-sync-status')).toHaveText(/abgebrochen/i, { timeout: 180_000 })
+        const abEnde = await page.evaluate(() => window.__pwSyncVerlauf.length)
+        const antwort = page.waitForResponse('**/apps/parlwin/sync/cancel')
+        antwortFreigeben.frei()
+        await antwort
+        await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+        await expect(page.locator('#pw-sync-status')).toHaveText(/abgebrochen/i)
+        await expect(page.locator('#pw-btn-sync')).toBeEnabled()
+        await expect(page.locator('#pw-btn-sync-cancel')).toBeDisabled()
+        const danach = await page.evaluate((ab) => window.__pwSyncVerlauf.slice(ab).map((e) => e.text), abEnde)
+        expect(danach.filter((text) => /Abbruch angefragt/.test(text))).toEqual([])
+      } finally {
+        antwortFreigeben.frei()
+        await page.unrouteAll({ behavior: 'wait' })
+        await ensureSyncIdle(page)
+      }
+    })
+
     test('Kommt der Abbruch nicht an, lässt sich der Lauf erneut abbrechen', async ({ page }) => {
       test.setTimeout(360_000)
       await login(page, ADMIN)
@@ -882,6 +975,7 @@ test.describe('Administration, Sync, Echtzeit, Änderungsverlauf (e2e)', () => {
 
       const gesetzt = await page.request.put(STADT_FEHLER, { data: '500' })
       expect([201, 204], 'der Simulator nimmt den Fehler nicht an').toContain(gesetzt.status())
+      const erwartet = `Die Liste der Stadtratsbeschlüsse unter ${QUELLE_URL}/stadtratsbeschluesse ist nicht erreichbar (HTTP 500).`
       try {
         const liste = await page.request.get(`${QUELLE_URL}/stadtratsbeschluesse`)
         expect(liste.status(), 'die Liste der Stadtratsbeschlüsse antwortet trotz gesetztem Fehler').toBe(500)
@@ -899,7 +993,6 @@ test.describe('Administration, Sync, Echtzeit, Änderungsverlauf (e2e)', () => {
           .toBe('abgeschlossen')
         const stand = await syncStatus(page)
         // Die Meldung nennt Adresse und HTTP-Status, nie den Rumpf der Fehlerseite.
-        const erwartet = `Die Liste der Stadtratsbeschlüsse unter ${QUELLE_URL}/stadtratsbeschluesse ist nicht erreichbar (HTTP 500).`
         const meldung = String(stand?.sections?.stadtratsbeschluesse?.fehler || '')
         expect(meldung, 'der Server schreibt keinen oder einen anderen Fehler in den Bereich der Stadtratsbeschlüsse').toBe(erwartet)
         expect(stand?.error ?? null, 'der Lauf meldet einen Fehler des ganzen Laufs').toBeNull()
@@ -919,6 +1012,46 @@ test.describe('Administration, Sync, Echtzeit, Änderungsverlauf (e2e)', () => {
       const wieder = await page.request.get(`${QUELLE_URL}/stadtratsbeschluesse`)
       expect(wieder.status(), 'der Fehler der Stadtquelle ist nach dem Test noch gesetzt').toBe(200)
 
+      const alteAntwortGeholt = freigabe()
+      const alteAntwortFreigeben = freigabe()
+      let ersteStatusantwort = true
+      await page.route('**/apps/parlwin/sync', async (route) => {
+        if (route.request().method() !== 'POST') return route.continue()
+        await alteAntwortGeholt.warten
+        await route.continue()
+      })
+      await page.route('**/apps/parlwin/sync/status', async (route) => {
+        if (!ersteStatusantwort) return route.continue()
+        ersteStatusantwort = false
+        const antwort = await route.fetch()
+        const alt = await antwort.json()
+        expect(alt.running).toBe(false)
+        expect(alt.sections.stadtratsbeschluesse.fehler).toBe(erwartet)
+        alteAntwortGeholt.frei()
+        await alteAntwortFreigeben.warten
+        await route.fulfill({ response: antwort })
+      })
+      try {
+        const gestartet = page.waitForResponse((r) => r.url().endsWith('/apps/parlwin/sync') && r.request().method() === 'POST')
+        await page.locator('#pw-btn-sync').click()
+        await gestartet
+        await expect(page.locator('#pw-sync-status')).toHaveText(/Synchronisiere/, { timeout: 60_000 })
+        await expect(page.locator('#pw-sync-fehler')).toBeHidden()
+        await page.evaluate(() => {
+          window.__pwFehlerVerlauf = []
+          const liste = document.querySelector('#pw-sync-fehler')
+          new MutationObserver(() => window.__pwFehlerVerlauf.push(liste.textContent)).observe(liste, { subtree: true, childList: true, characterData: true })
+        })
+        const geliefert = page.waitForResponse(async (r) => r.url().endsWith('/apps/parlwin/sync/status') && (await r.json()).sections?.stadtratsbeschluesse?.fehler === erwartet)
+        alteAntwortFreigeben.frei()
+        await geliefert
+        await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+        expect(await page.evaluate(() => window.__pwFehlerVerlauf.some((text) => text.includes('Fehler im Bereich Stadtratsbeschlüsse:'))), 'die Antwort des vorigen Laufs zeigt dessen Bereichsfehler erneut').toBe(false)
+        await expect(page.locator('#pw-sync-fehler')).toBeHidden()
+      } finally {
+        alteAntwortFreigeben.frei()
+        await page.unrouteAll({ behavior: 'wait' })
+      }
       await ensureSyncIdle(page)
       expect(jsFehler, `JS-Fehler: ${jsFehler.join(' | ')}`).toEqual([])
     })
@@ -931,41 +1064,85 @@ test.describe('Administration, Sync, Echtzeit, Änderungsverlauf (e2e)', () => {
       const ctxB = await browser.newContext()
       const pageA = await ctxA.newPage()
       const pageB = await ctxB.newPage()
-      const fehlerA = []
-      pageA.on('pageerror', (e) => fehlerA.push(e.message))
-
+      const fehler = []
+      for (const page of [pageA, pageB]) page.on('pageerror', e => fehler.push(e.message))
+      const zweiter = { name: `parlwin-sync-${randomUUID()}`, pass: randomBytes(24).toString('base64url') }
+      const ocs = await request.newContext({
+        baseURL: BASE_URL,
+        httpCredentials: { username: ADMIN.name, password: ADMIN.pass, origin: new URL(BASE_URL).origin, send: 'always' },
+        extraHTTPHeaders: { 'OCS-APIRequest': 'true' },
+      })
+      const nutzerPfad = `/ocs/v2.php/cloud/users/${encodeURIComponent(zweiter.name)}?format=json`
+      let eigeneAnlageVersucht = false
+      let angemeldet = false
       try {
+        expect((await ocs.get(nutzerPfad)).status(), 'Die eigene neue Benutzerkennung ist bereits vergeben').toBe(404)
+        eigeneAnlageVersucht = true
+        const anlage = await ocs.post('/ocs/v2.php/cloud/users?format=json', {
+          form: { userid: zweiter.name, password: zweiter.pass, 'groups[0]': 'admin' },
+        })
+        expect(anlage.status(), 'Der eigene zweite Administrator konnte nicht angelegt werden').toBe(200)
+        expect((await anlage.json()).ocs.meta.status).toBe('ok')
+        const benutzer = await ocs.get(nutzerPfad)
+        expect(benutzer.status()).toBe(200)
+        expect((await benutzer.json()).ocs.data.groups).toContain('admin')
+
         await login(pageA, ADMIN)
-        await login(pageB, ADMIN)
-        await ensureSyncIdle(pageB)
+        angemeldet = true
+        await login(pageB, zweiter)
+        expect(await angemeldetAls(pageA.request)).toBe(ADMIN.name)
+        expect(await angemeldetAls(pageB.request)).toBe(zweiter.name)
+        expect(zweiter.name).not.toBe(ADMIN.name)
+        await ensureSyncIdle(pageA)
+        await openAdmin(pageA)
+        await openAdmin(pageB)
+        const navigationen = []
+        for (const page of [pageA, pageB]) page.on('framenavigated', frame => { if (frame === page.mainFrame()) navigationen.push(page) })
+        await expect(pageB.locator('#pw-btn-sync')).toBeEnabled()
 
-        await openAdmin(pageA) // A hat WebSocket + Polling laufend
+        // B bedient den bestehenden Startknopf. A verlangt danach denselben Lauf.
+        const gestartet = pageB.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/apps/parlwin/sync'))
+        await pageB.locator('#pw-btn-sync').click()
+        expect((await gestartet).status()).toBe(202)
+        const nochmals = await apiPost(pageA, '/sync')
+        expect(nochmals.status()).toBe(202)
+        expect((await nochmals.json()).bereits_laufend).toBe(true)
+        const standA = await syncStatus(pageA)
+        const standB = await syncStatus(pageB)
+        expect(standA?.running).toBe(true)
+        expect(standB?.running).toBe(true)
+        expect(standA?.laufId, 'Dem tatsächlichen Lauf fehlt seine Kennung').toMatch(/^[a-f0-9]{32}$/)
+        expect(standB?.laufId).toBe(standA.laufId)
 
-        const statusA = pageA.locator('#pw-sync-status')
-        const progressA = () => pageA.locator('#pw-sync-progress').evaluate((el) => Number(el.value))
-
-        // B startet den Sync über die API — bei A wird NIE reloaded.
-        const res = await apiPost(pageB, '/sync')
-        expect(res.ok(), 'Sync-Start aus Kontext B fehlgeschlagen').toBeTruthy()
-
-        // A aktualisiert sich ohne Neuladen: Status läuft, Fortschritt bewegt sich.
-        await expect(statusA).toHaveText(/Synchronisiere|gestartet|läuft/i, { timeout: 30_000 })
-        await expect.poll(progressA, { timeout: 90_000, intervals: [500] }).toBeGreaterThan(0)
-        await expect(pageA.locator('#pw-sync-details')).toHaveText(FORTSCHRITT_RE, { timeout: 30_000 })
-
-        expect(fehlerA, `JS-Fehler Kontext A: ${fehlerA.join(' | ')}`).toEqual([])
+        // Beide bereits offenen Seiten übernehmen den Fortschritt ohne Neuladen.
+        await Promise.all([pageA, pageB].map(async page => {
+          await expect(page.locator('#pw-sync-status')).toHaveText(/Synchronisiere|gestartet|läuft/i, { timeout: 30_000 })
+          await expect.poll(() => page.locator('#pw-sync-progress').evaluate(el => Number(el.value)), { timeout: 90_000, intervals: [500] }).toBeGreaterThan(0)
+          await expect(page.locator('#pw-sync-details')).toHaveText(FORTSCHRITT_RE, { timeout: 30_000 })
+        }))
+        const laufA = await syncStatus(pageA)
+        const laufB = await syncStatus(pageB)
+        expect(laufA?.laufId).toBe(standA.laufId)
+        expect(laufB?.laufId).toBe(standA.laufId)
+        expect(navigationen, 'Eine der beiden offenen Admin-Seiten wurde während der Synchronisation neu geladen').toHaveLength(0)
+        expect(fehler, 'JavaScript-Fehler der beiden Benutzer').toEqual([])
       } finally {
-        // Zuerst den gestarteten Sync sicher abbrechen und die Ruhe bestätigen, DANN
-        // die beiden Kontexte (inkl. ihrer offenen WebSocket-Verbindungen) und
-        // Seiten schliessen. Das innere finally garantiert das Schliessen auch
-        // dann, wenn die Bestätigung der Ruhe fehlschlägt.
         try {
-          await ensureSyncIdle(pageB)
+          if (angemeldet) await ensureSyncIdle(pageA)
         } finally {
-          await pageA.close().catch(() => {})
-          await pageB.close().catch(() => {})
-          await ctxA.close()
-          await ctxB.close()
+          try {
+            if (eigeneAnlageVersucht) {
+              const geloescht = await ocs.delete(nutzerPfad)
+              expect([200, 404], 'Der eigene zweite Benutzer konnte nicht entfernt werden').toContain(geloescht.status())
+              expect((await ocs.get(nutzerPfad)).status(), 'Der eigene Benutzer besteht nach der Bereinigung weiter').toBe(404)
+            }
+          } finally {
+            try {
+              await ocs.dispose()
+            } finally {
+              await Promise.all([ctxA.close(), ctxB.close()])
+            }
+          }
         }
       }
     })

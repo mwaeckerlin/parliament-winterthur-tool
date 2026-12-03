@@ -42,6 +42,7 @@ class BudgetKuenstlicheGruppeTest extends TestCase {
         $this->eingefuegt = [];
         $this->gesamtergebnis = 0;
         $jahre = $this->createStub(BudgetJahrMapper::class);
+        $jahre->method('transaktion')->willReturnCallback(static fn (callable $aktion) => $aktion());
         $jahre->method('findByJahr')->willThrowException(new DoesNotExistException('neu'));
         $jahre->method('insert')->willReturnArgument(0);
         $jahre->method('update')->willReturnCallback(function ($row) {
@@ -85,7 +86,7 @@ class BudgetKuenstlicheGruppeTest extends TestCase {
         $traktanden->method('findByGeschaeft')->willReturn([]);
         $sitzungen = $this->createStub(SitzungMapper::class);
         $drehbuch = new BudgetDrehbuchParser();
-        return new BudgetImportService($jahre, $gruppen, $investitionen, $antraege, $parser, $time, $geschaefte, $clientService, $traktanden, $sitzungen, $drehbuch);
+        return new BudgetImportService($this->createStub(\OCP\IConfig::class), $jahre, $gruppen, $investitionen, $antraege, $parser, $time, $geschaefte, $clientService, $traktanden, $sitzungen, $drehbuch);
     }
 
     private function fixturePfad(int $jahr, string $teil): string {

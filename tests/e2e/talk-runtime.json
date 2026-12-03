@@ -1,0 +1,8 @@
+{
+  "image": "mwaeckerlin/nextcloud:talk-media-test",
+  "imageId": "sha256:04ea0d8b06e9e66bdefe4fa68b93251b0e7678e819fe7f26c3e1a29d7e79b6ad",
+  "sources": {
+    "worker.py": "78afe1dfabd129f355cbe21114a1285ddbf7f449fde32acacc37e3d3c113fc20",
+    "janus_client.js": "b83cdfe6a0c3f76d631e56608a72aa1ca27c719dcc8198600e04f6b4c58d465c"
+  }
+}

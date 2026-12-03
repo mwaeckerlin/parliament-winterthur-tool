@@ -15,9 +15,9 @@ import PwSelect from './PwSelect.vue'
 import { kuerze } from '../utils'
 
 /**
- * Das EINE Kommissions-Auswahlwidget. Zeigt die Kommissionsnamen gekürzt an
- * (gleiche Kürzel-Regeln wie überall sonst), speichert aber den vollen Namen.
- * Höchstens eine Kommission; keine ist ebenfalls gültig (clearable).
+ * Gemeinsame Kommissionsauswahl. Zeigt die konfigurierten Kürzel an und
+ * gibt den vollen Namen zurück. Höchstens eine Kommission ist wählbar;
+ * Leeren gibt eine leere Zeichenkette zurück.
  */
 export default {
   name: 'PwKommissionSelect',

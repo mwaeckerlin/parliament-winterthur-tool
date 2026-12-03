@@ -58,4 +58,19 @@ describe('Auslieferung: Speichergrenze des Containers über der von PHP', () => 
     const r = vertrag(compose, muster)
     expect(r.stdout, '1G und 1200m: 176MiB Reserve sind zu wenig').toMatch(/FAIL {2}nextcloud-php-fpm_mem_limit_ueber_php/)
   })
+
+  it('Docker Compose übernimmt Grenzen und schützt MariaDB bei Speichermangel', () => {
+    const r = spawnSync('docker', ['compose', '--env-file', MUSTER, '--file', COMPOSE, 'config', '--format', 'json'], {
+      cwd: basis, encoding: 'utf8', timeout: 30_000,
+      env: { PATH: process.env.PATH, HOME: process.env.HOME },
+    })
+    expect(r.status, r.stderr).toBe(0)
+    const { services } = JSON.parse(r.stdout)
+    expect(services['nextcloud-php-fpm'].environment.MEMORY_LIMIT).toBe('1024M')
+    expect(services['nextcloud-php-fpm'].environment.PARLWIN_PHP_MEMORY_LIMIT).toBe('1024M')
+    expect(services['nextcloud-php-fpm'].mem_limit).toBe(String(1280 * 1024 * 1024))
+    expect(services['nextcloud-db'].mem_limit).toBe(String(384 * 1024 * 1024))
+    expect(services.collabora.mem_limit).toBe(String(640 * 1024 * 1024))
+    expect(services['nextcloud-db'].oom_score_adj).toBe(-500)
+  })
 })

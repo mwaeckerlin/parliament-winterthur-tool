@@ -1,79 +1,59 @@
 :root {
-  /* ----------------------------------------------------------------------
-     Design-Tokens: Konsistente Skala fuer Abstaende, Schriftgroessen,
-     Linien, Klickflaechen. KEINE magischen Zahlen im Style – immer
-     diese Variablen verwenden.
-     ---------------------------------------------------------------------- */
+  /* Gemeinsame Werte für Abstände, Schriftgrössen, Linien und Klickflächen. */
 
-  /* Abstand-Skala (Padding / Margin / Gap) – 4px-Grid */
+  /* Abstände für padding, margin und gap. */
   --pw-space-2xs: 0.125rem;
-  /* 2px  – Hairline-Abstand */
   --pw-space-xs: 0.25rem;
-  /* 4px  – Mikro-Gap */
   --pw-space-sm: 0.5rem;
-  /* 8px  – Eng */
   --pw-space-md: 0.75rem;
-  /* 12px – Standard */
   --pw-space-xs-plus: 0.375rem;
-  /* 6px  – halber Schritt */
   --pw-space-sm-plus: 0.625rem;
-  /* 10px – Input-Padding */
   --pw-space-md-plus: 0.875rem;
-  /* 14px – Card-Innen */
   --pw-space-lg: 1rem;
-  /* 16px – Gross */
   --pw-space-xl: 1.5rem;
-  /* 24px */
   --pw-space-2xl: 2rem;
-  /* 32px */
 
-  /* Aliase auf die alte gap-API (Rueckwaerts-Kompat.) */
+  /* Bestehende gap-Namen verwenden dieselbe Abstandsskala. */
   --pw-gap-1: var(--pw-space-sm);
   --pw-gap-2: var(--pw-space-lg);
   --pw-gap-3: var(--pw-space-xl);
   --pw-gap-4: var(--pw-space-2xl);
 
-  /* Schriftgroessen */
+  /* Schriftgrössen */
   --pw-font-xs: 0.75rem;
-  /* 12px */
   --pw-font-sm: 0.8125rem;
-  /* 13px */
   --pw-font-md: 0.875rem;
-  /* 14px – Default */
   --pw-font-base: 0.9375rem;
-  /* 15px – Inputs */
   --pw-font-lg: 1.125rem;
   --pw-font-xl: 1.25rem;
   --pw-font-2xl: 1.75rem;
-  /* Heading-Minimum (clamp) */
+  /* Untergrenze für Überschriften mit clamp(). */
 
-  /* Relative Schriftgroessen (em – fuer geschachtelten Kontext) */
+  /* Schriftgrössen relativ zum umgebenden Text. */
   --pw-font-rel-xs: 0.75em;
   --pw-font-rel-sm: 0.8em;
   --pw-font-rel-md: 0.85em;
   --pw-font-rel-lg: 0.9em;
 
-  /* Zeilenhoehen */
+  /* Zeilenhöhen */
   --pw-lh-tight: 1.2;
   --pw-lh-snug: 1.25;
   --pw-lh-heading: 1.15;
   --pw-lh-normal: 1.45;
 
-  /* Linien / Borders */
+  /* Linienbreiten */
   --pw-border-thin: 0.0625rem;
-  /* 1px – Standard-Linie */
   --pw-border-accent: 0.25rem;
-  /* 4px – linker Akzent-Strich */
 
-  /* Interaktive Klickflaechen */
+  /* Klickflächen */
   --pw-click-sm: 2.25rem;
   --pw-click-lg: 2.75rem;
 
-  /* Letter-Spacing */
+  /* Zeichenabstände */
   --pw-track-wide: 0.04em;
   --pw-track-tight: -0.02em;
 
-  /* Chip-spezifische em-Werte */
+  /* Innenabstände gewählter Auswahleinträge. */
   --pw-chip-pad-start: 0.4em;
   --pw-chip-pad-end: 0.2em;
   /* Derselbe Wert zweimal: einmal als Schriftgrösse, einmal als Faktor für
@@ -82,17 +62,17 @@
   --pw-chip-font: 0.75em;
   --pw-chip-font-faktor: 0.75;
 
-  /* Pill-Radius */
+  /* Radius für abgerundete Kennzeichen. */
   --pw-radius-pill: 999rem;
 
-  /* Tabellen-Spalten – Mindestbreiten in em (skalieren mit Schrift) */
+  /* Spaltenbreiten relativ zur Schriftgrösse. */
   --pw-col-nr: 4em;
   --pw-col-typ: 10em;
   /* Das längste Status-Wort «Aufsichtskommission» hat 19 Zeichen und steht in
      der Chip-Schrift; dazu die beiden Innenabstände des Chips. */
   --pw-col-status: calc(19ch * var(--pw-chip-font-faktor) + var(--pw-chip-pad-start) + var(--pw-chip-pad-end));
   --pw-col-datum: 5em;
-  /* Der längste Nachname im Bestand hat 13 Zeichen («Kramer-Schwob»). */
+  /* Zuständigkeiten erhalten eine eigene Mindestbreite. */
   --pw-col-zustaendig: 9em;
   --pw-col-beschluss: 14em;
   --pw-col-titel: 15em;
@@ -101,15 +81,13 @@
   /* Seitenleiste: Nextcloud-Standardbreite und -Layout 1:1 übernehmen (wie die
      Files-App). Keine Überschreibung von --app-navigation-width o.ä. */
 
-  /* Breakpoints fuer Container-/Media-Queries (em / rem) */
+  /* Breiten für Container- und Media-Queries. */
   --pw-bp-card-em: 60em;
   --pw-bp-card-rem: 60rem;
   --pw-bp-shell-rem: 54rem;
   --pw-bp-wide-rem: 80rem;
 
-  /* ----------------------------------------------------------------------
-     Farben / Oberflaechen (unveraendert)
-     ---------------------------------------------------------------------- */
+  /* Farben und Flächen aus den Nextcloud-Variablen. */
   --pw-radius: var(--border-radius-large, 0.875rem);
   --pw-radius-small: var(--border-radius-small, 0.625rem);
   --pw-surface: var(--color-main-background);
@@ -123,9 +101,8 @@
   --pw-shadow: 0 var(--pw-space-md-plus) 2.25rem color-mix(in srgb, var(--color-box-shadow, #000) 10%, transparent);
   --pw-focus-ring: 0 0 0 var(--pw-space-2xs) color-mix(in srgb, var(--color-primary-element) 24%, transparent);
 
-  /* Positive/negative Kennzahlen (Differenzen, Beträge): der NC-Standard-Grün/Rot,
-     zur besseren Lesbarkeit zum Text hin abgedunkelt — theme-fähig, EIN Wert für die
-     ganze App (Utility-Klassen .pw-positiv/.pw-negativ unten). */
+  /* Differenzen verwenden die Nextcloud-Statusfarben, mit der Textfarbe
+     gemischt. Die gemeinsamen Klassen stehen unterhalb der Variablen. */
   --pw-positiv: color-mix(in srgb, var(--color-success) 68%, var(--color-main-text));
   --pw-negativ: color-mix(in srgb, var(--color-error) 74%, var(--color-main-text));
 
@@ -134,9 +111,7 @@
   --pw-prio-tief-opacity: 0.62;
 }
 
-/* Einheitliche Grün/Rot-Auszeichnung für positive/negative Werte (Differenzen,
-   Beträge) — EINE globale Definition für die ganze App (Budget-Summen, Antrags-
-   beträge, Sitzungsanträge …), damit die Farbe überall identisch ist. */
+/* Gemeinsame Farben für positive und negative Beträge und Differenzen. */
 .pw-positiv, .pw-diff-plus { color: var(--pw-positiv); }
 .pw-negativ, .pw-diff-minus { color: var(--pw-negativ); }
 
@@ -166,35 +141,12 @@
   /* keine Trennlinie – passt zu Standard-Nextcloud-Apps */
 }
 
-/* F131: Der Vollbild-Knopf hat KEINE eigene Gestalt und keine eigene Lage. Er
-   ist das Geschwister des Griffs, der die Seitenleiste einklappt: dieselbe
-   Komponente (NcButton, «tertiary»), derselbe Behälter
-   («app-navigation-toggle-wrapper»), dieselbe Ebene, dasselbe CSS: eine
-   Definition für beide, keine Kopie, kein nachgebautes Gegenstück.
-
-   Die erste Zeile gilt beiden: Der Behälter ist ein Block, und zwei Knöpfe
-   darin stünden untereinander. Nebeneinander stehen sie als Reihe.
-
-   Die Lage des Paares: Offen steht es rechtsbündig am Rand der Leiste.
-   Zugeklappt rückt es nach links, bis der linke Knopf am linken Rand des
-   Inhalts steht; die Breite beider Knöpfe zählt also mit.
-
-   Gemessen am 26.10.2026: Der Behälter liegt absolut IN der Leiste, mit
-   «inset-inline-start: 274px» bei 300px Leistenbreite — also weder am
-   einen noch am anderen Rand, sondern 26px über die Leiste hinaus im
-   Inhaltsbereich. Zugeklappt trägt die Leiste «app-navigation--closed» und
-   steht um ihre volle Breite links ausserhalb des Bildes.
-
-   Daraus die beiden Regeln, ohne eine einzige feste Zahl: Der Behälter beginnt
-   am rechten Rand der Leiste. Offen zieht ihn seine eigene Breite nach links,
-   sodass seine rechte Kante auf dem Rand der Leiste liegt. Zugeklappt fällt
-   dieser Zug weg; der rechte Rand der Leiste liegt dann auf dem linken
-   Bildrand, und dort beginnt der linke der beiden Knöpfe. */
+/* F131: Navigation und Vollbild verwenden denselben Knopfbehälter. Offen
+   endet das Paar am rechten Rand der Seitenleiste. Bei geschlossener Leiste
+   beginnt es am linken Inhaltsrand. Die Verschiebung folgt seiner eigenen Breite. */
 .app-navigation-toggle-wrapper {
   display: flex;
-  /* Nextcloud gibt dem Behälter die Breite EINES Knopfes; der zweite ragte
-     damit über seinen Rand hinaus, und die Verschiebung unten rechnete mit der
-     falschen Breite (gemessen am 26.10.2026: Behälter 42px, Paar 68px). */
+  /* Die Breite umfasst beide Knöpfe und bestimmt translateX(-100%). */
   inline-size: max-content;
   inset-inline-start: 100%;
   transform: translateX(-100%);
@@ -203,22 +155,13 @@
   transform: none;
 }
 
-/* Das Paar liegt am oberen rechten Rand der Leiste, und darunter beginnt deren
-   Inhalt mit dem Suchfeld. Ohne diesen Platz deckt der Griff das ✕ des
-   Suchfeldes zu und fängt seine Klicks ab (gemessen am 26.10.2026: Griff bei
-   266 bis 300, das ✕ am rechten Ende des Feldes bei 293). Reserviert wird die
-   Breite der beiden Knöpfe, aus derselben Grösse, die Nextcloud ihnen gibt. */
+/* Das Suchfeld hält die Breite beider Navigationsknöpfe frei. */
 .pw-nav-search {
   padding-inline-end: calc(2 * var(--default-clickable-area, 34px));
 }
 
-/* Die Navigationsleiste scrollt, sobald ihr Inhalt nicht mehr auf den Schirm
-   passt. Die Menüeinträge und die Filter darunter sind auf einem flachen Schirm
-   zusammen höher als die Leiste; ohne diese Regel standen die Filter ab
-   «Budgetjahr» unerreichbar unter dem unteren Rand (Bild von Marc vom
-   24.10.2026, Tablet quer). Eine Flex-Kette gibt eine Höhe nur frei, wenn jedes
-   Glied darin schrumpfen darf — darum die Mindesthöhe null bis hinauf zur
-   Leiste selbst. */
+/* Die übergeordneten Flex-Elemente dürfen schrumpfen, damit die Navigation
+   mitsamt den Filtern innerhalb der verfügbaren Höhe scrollen kann. */
 #app-navigation,
 .app-navigation,
 #app-navigation .app-navigation__content,
@@ -251,11 +194,8 @@
 .pw-nav-filter {
   display: flex;
   flex-direction: column;
-  /* KEIN justify-content: flex-end – das klemmt bei Überlauf den oberen Rand
-     unerreichbar über den scrollbaren Bereich (Flexbox-Overflow-Bug) und lässt
-     die obersten Filter die Navi-Einträge überdecken. Das Bottom-Anchoring
-     übernimmt margin-block-start: auto am Body (kollabiert bei Überlauf → oben
-     erreichbar, scrollt sauber). */
+  /* Der obere Rand bleibt bei Überlauf erreichbar. Freien Platz oberhalb
+     der Filter übernimmt das automatische margin am pw-filter-body. */
   gap: var(--pw-gap-1);
   padding: var(--pw-gap-1);
   inline-size: 100%;
@@ -271,10 +211,8 @@
   gap: var(--pw-gap-1);
 }
 
-/* Kompakter NcSelect im Nav-Filter:
-   NcSelect bringt `.v-select.select { min-width: 260px }` mit – das
-   sprengt den schmalen Sidebar. Mit (0,3,0) > (0,2,0) ueberschreiben
-   und zusaetzlich eine kleinere effektive Maximalbreite setzen. */
+/* Die Selektoren übersteuern die Mindestbreite von NcSelect, damit die
+   Auswahlfelder in die Seitenleiste passen. */
 .pw-nav-filter .v-select.select,
 .pw-nav-filter .v-select.select .vs__dropdown-toggle,
 .pw-nav-filter .v-select.select .vs__selected-options,
@@ -451,7 +389,6 @@
 .pw-admin-sidecard,
 .pw-admin-card,
 .pw-sitzung-details,
-.pw-kommission-details,
 .pw-geschaeft-detail,
 .pw-data-card,
 .pw-members-table-wrap,
@@ -619,16 +556,11 @@
   gap: var(--pw-gap-1);
   align-items: flex-start;
   justify-content: space-between;
-  /* Titel und Betrag stehen nebeneinander, solange beide Platz haben, und
-     untereinander, sobald nicht. Ohne das war der Kopf einer Investitionskarte
-     406 Pixel breit in einer Karte von 380, und der Titel lief unter den
-     Betrag (gemessen am 20.10.2026). */
+  /* Titel und Betrag wechseln bei Platzmangel in getrennte Zeilen. */
   flex-wrap: wrap;
 }
 
-/* Jeder Teil des Kopfes darf schmaler werden als sein Inhalt — die Vorgabe von
-   Flex ist `min-width: auto`, und damit hält ein langer Titel die ganze Zeile
-   auseinander. */
+/* Kopfelemente dürfen unter ihre Inhaltsbreite schrumpfen. */
 .pw-data-card-header > *,
 .pw-timeline-kopf > *,
 .pw-mitglied-kopf > *,
@@ -710,12 +642,8 @@
   align-items: start;
 }
 
-/* Eine Karte bleibt in ihrer Spalte. Ein Rasterelement ist von sich aus so
-   breit wie sein Inhalt mindestens braucht und ragt sonst nach rechts darüber
-   hinaus: In der linken Spalte bleibt das im Bild, in der rechten steht es
-   ausserhalb. Marcs Bild vom 24.10.2026 zeigt es am offenen Antragsformular der
-   letzten Spalte, wo «Betrag CHF», «Betrag %» und jedes Feld «neuer Soll» am
-   Fensterrand abgeschnitten sind. */
+/* Rasterelemente dürfen unter ihre Inhaltsbreite schrumpfen. So bestimmen
+   lange Eingabefelder nicht die Mindestbreite einer ganzen Kartenspalte. */
 .pw-admin-grid > *,
 .pw-data-card-grid > *,
 .pw-mitglieder-grid > *,
@@ -729,12 +657,35 @@
 
 .pw-card-grid,
 .pw-mitglieder-grid {
-  grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(var(--pw-card-min-width, 22rem), 100%), 1fr));
+}
+
+.pw-card-grid {
+  --pw-card-min-width: 22rem;
+  position: relative;
+}
+
+.pw-card-grid::before {
+  content: '';
+  position: absolute;
+  inline-size: min(var(--pw-card-min-width), 100%);
+  block-size: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.pw-card-grid-masonry {
+  display: block;
+}
+
+.pw-card-grid-masonry > * {
+  inline-size: calc((100% + var(--pw-gap-2)) / var(--pw-card-columns) - var(--pw-gap-2));
+  margin-block-end: var(--pw-gap-2);
 }
 
 // Changelog: aufklappbare Karten mindestens 40rem breit.
 .pw-changelog .pw-card-grid {
-  grid-template-columns: repeat(auto-fit, minmax(min(40rem, 100%), 1fr));
+  --pw-card-min-width: 40rem;
 }
 
 // Changelog-Eintraege: gerendertes Markdown sichtbar machen (Nextcloud setzt
@@ -814,13 +765,8 @@
   margin-block-end: var(--pw-gap-1);
 }
 
-// ---- Protokoll (F105): chronologische Historie ----
-// Ein Protokoll liest sich als EINE Spalte oben nach unten (neueste zuerst),
-// nie als Kachelwand — darum kein pw-card-grid, sondern eine einspaltige Liste
-// mit begrenzter Lesebreite. Der Abstand zwischen den Einträgen kommt allein
-// aus dem gap der Liste (eine Quelle), der Innenabstand aus dem pw-data-card-
-// Padding. Der Status hängt am linken Akzent-Strich (grün/rot) UND am Zeichen
-// (✓/✕) — nie an der Farbe allein.
+// F108: Das Protokoll verwendet eine einspaltige Liste mit begrenzter Breite.
+// Farbe und Zeichen unterscheiden erfolgreiche und fehlgeschlagene Ereignisse.
 .pw-protokoll-liste {
   list-style: none;
   margin: 0;
@@ -889,7 +835,7 @@
 /* Nur die Beschriftung selbst, nicht jede Zeile im Inhalt daneben: Mit dem
    Nachfahren-Selektor standen die sechs Kommissionen einer Mitgliederkarte in
    Grossbuchstaben und Beschriftungsgrösse (beschriftung.test.js). */
-.pw-data-pair > span {
+.pw-data-pair > span, .pw-srb-dokumente > span, .pw-srb-notizen-kopf > span:first-child {
   color: var(--pw-muted);
   font-size: var(--pw-space-md);
   text-transform: uppercase;
@@ -975,8 +921,6 @@
   font-size: var(--pw-font-sm);
 }
 
-/* Löschen-Knopf trägt ein Mülleimer-Icon (statt eines Textzeichens) und hebt sich
-   damit klar vom Schliessen-Knopf (✕) ab; Icon mittig ausrichten. */
 .pw-btn-loeschen.button {
   display: inline-flex;
   align-items: center;
@@ -1050,9 +994,7 @@
   display: none;
 }
 
-/* Geschäfte-Ansicht ist Container für ein Inline-Size-Query: Wenn die Spalte
-   schmäler wird als Summe der Spalten-Mindestbreiten + 15em für den Titel
-   (≈ 47em), wird automatisch von Tabellen- auf Karten-Darstellung gewechselt. */
+/* Die Geschäftsansicht wechselt bei höchstens 60em Containerbreite auf Karten. */
 .pw-geschaefte {
   container-type: inline-size;
   container-name: pw-geschaefte;
@@ -1068,8 +1010,7 @@
   }
 }
 
-/* Vorstösse-Ansicht: dieselbe Tabelle und derselbe Umschaltpunkt wie bei den
-   Geschäften (F119) — dieselben Spalten brauchen dieselbe Breite. */
+/* F119: Die Vorstossansicht verwendet denselben Umschaltpunkt wie Geschäfte. */
 .pw-vorstoesse {
   container-type: inline-size;
   container-name: pw-vorstoesse;
@@ -1091,10 +1032,8 @@
   container-name: pw-sitzungen;
 }
 
-/* Traktanden-Tabelle: Bei Breite < Summe aller Spalten-Mindestbreiten
-   (4+4+15+10+6+5+4+4 = 52em) wird die Tabelle auf Karten-Darstellung
-   umgeschaltet. Keine Spalten werden ausgeblendet – alle Daten bleiben
-   sichtbar, nur das Layout ändert sich. */
+/* Bei höchstens 52em Containerbreite ersetzt die Kartendarstellung die
+   Traktandentabelle. Die Daten stehen in der jeweiligen Darstellung. */
 @container pw-sitzungen (max-inline-size: 52em) {
   .pw-sitzungen .pw-table-desktop {
     display: none !important;
@@ -1298,13 +1237,8 @@
 .pw-modal-overlay {
   position: fixed;
   inset: 0;
-  // Wichtig: Das Overlay wird in den Komponenten per <Teleport to="body">
-  // aus dem NcAppContent-Stacking-Context (position:relative + z-index:1000)
-  // herausgezogen. Andernfalls bliebe `position: fixed` an diesen Stacking-
-  // Context gebunden und NcAppNavigation (z-index:1800, Geschwister von
-  // NcAppContent) wuerde das Overlay ueberdecken.
-  // Im Body-Context reicht ein moderater z-index ueber NcAppNavigation (1800)
-  // und NcAppSidebar (1500).
+  // Die Komponenten hängen den Dialog per Teleport an body. Dadurch liegt
+  // seine gemeinsame Ebene ausserhalb des Stacking Context von NcAppContent.
   z-index: 2000;
   display: flex;
   justify-content: center;
@@ -1313,8 +1247,7 @@
   background: color-mix(in srgb, var(--pw-surface) 35%, black);
 }
 
-// vue-select dropdown wird via appendToBody an <body> geteleportiert
-// und nutzt --vs-dropdown-z-index (default 9999) — muss ueber dem Modal liegen.
+// An body angehängte Auswahllisten erhalten eine Ebene über dem Dialog.
 .vs__dropdown-menu,
 .vs__dropdown-menu--floating {
   z-index: 2010 !important;
@@ -1331,8 +1264,7 @@
 .pw-modal {
   inline-size: min(72rem, 100%);
   max-block-size: calc(100dvb - var(--pw-space-2xl));
-  /* Ein Popup wird höher als der Bildschirm und scrollt dann nach unten; zur
-     Seite geht es nie (Marc, 20.10.2026). */
+  /* Der Dialog scrollt vertikal und unterdrückt horizontalen Überlauf. */
   overflow-y: auto;
   overflow-x: hidden;
 }
@@ -1340,10 +1272,7 @@
 .pw-modal-kopf {
   position: sticky;
   inset-block-start: 0;
-  // Über allem, was im Dialog scrollt: Die Werkzeugleiste des Texteditors klebt
-  // ebenfalls am oberen Rand desselben Dialogs, und bei gleicher Ebene gewinnt
-  // das Element, das später im Dokument steht — sie deckte den Schliessknopf ✕
-  // zur Hälfte zu.
+  // Der Kopf erhält eine höhere Ebene als die haftende Editorwerkzeugleiste.
   z-index: 2;
   padding: var(--pw-gap-2);
   background: var(--pw-surface);
@@ -1360,10 +1289,8 @@
   background: var(--pw-surface);
 }
 
-/* Vollbild-Popup einer Produktegruppe (F110): nutzt bis zum ganzen Bildschirm,
-   so viel wie sein Inhalt braucht. Bei fester Höhe stand das Detail eines
-   Investitionsvorhabens mit vier Zeilen Inhalt in einem leeren Blatt über die
-   ganze Höhe (Bild vom 20.10.2026). */
+/* F110: Die Detailansicht begrenzt ihre Höhe auf den Bildschirm und wächst
+   innerhalb dieser Grenze mit ihrem Inhalt. */
 .pw-modal-vollbild {
   inline-size: min(96rem, 100%);
   max-block-size: calc(100dvb - var(--pw-space-xl));
@@ -1405,13 +1332,7 @@
 
 .pw-zielvorgabe > h4 { margin: 0; }
 
-/* Eigener Scrollcontainer für die breite Zielvorgaben-Tabelle (Design-Regel:
-   breite Inhalte scrollen in sich, nie die Seite). */
-/* Nichts geht über den Bildschirm hinaus (Marc, 20.10.2026): Was nicht
-   nebeneinander passt, bricht um und macht die Seite höher. Ein Balken unter
-   der Tabelle ist keine Lösung — der Inhalt steht dann weiterhin ausserhalb
-   des Bildes, und am Telefon war die Jahresreihe nach «Plan 2027»
-   abgeschnitten. */
+/* Der gemeinsame Tabellencontainer unterdrückt horizontalen Überlauf. */
 .pw-zv-scroll { overflow-x: hidden; }
 
 .pw-zielvorgabe-tabelle {
@@ -1447,7 +1368,7 @@
   font-weight: normal;
 }
 
-/* «Soll aktuell» ist die vom Parlament entscheidbare Spalte — hervorgehoben. */
+/* Die hervorgehobene Spalte enthält das aktuelle Budgetjahr. */
 .pw-zv-soll { background: var(--pw-surface-strong); font-weight: 600; }
 
 .pw-erlaeuterung-liste,
@@ -1467,9 +1388,8 @@
 
 .pw-produkt-leistungen li { margin-block: 0.1em; }
 
-/* Kostentabelle je Produkt (Budgetzahlen): Kosten, Erlös, Nettokosten,
-   Kostendeckungsgrad über Ist / Soll Vorjahr / Soll aktuell. Scrollt bei Bedarf im
-   eigenen Container (.pw-zv-scroll), «Soll aktuell» hervorgehoben. */
+/* Die Kostentabelle zeigt Ist, Vorjahressoll und aktuelles Soll je Produkt.
+   Die Beschriftungsspalte bricht um; das aktuelle Budgetjahr ist hervorgehoben. */
 .pw-produkt-kosten {
   inline-size: 100%;
   min-inline-size: 18rem;
@@ -1483,11 +1403,7 @@
 
 .pw-produkt-kosten th,
 .pw-produkt-kosten td {
-  /* Nextcloud legt den Zeilen einer Tabelle eine eigene Fläche unter. Die war
-     dunkler als die Hervorhebung des Budgetjahres, und damit stand die Spalte,
-     über die entschieden wird, als einzige HELL in einem grauen Band (Bild vom
-     20.10.2026). Die Fläche der Zeile kommt von hier, die Hervorhebung bleibt
-     die einzige Abweichung davon. */
+  /* Ein gemeinsamer Zellhintergrund erhält den Unterschied zur Soll-Hervorhebung. */
   background: var(--color-main-background);
   padding: var(--pw-space-xs);
   text-align: end;
@@ -1504,9 +1420,8 @@
   inline-size: 40%;
 }
 
-/* Die Jahresreihe eines Investitionsvorhabens führt in jeder Spalte eine Zahl,
-   auch in der ersten. Die 40% der Label-Spalte rissen dort eine leere Fläche
-   zwischen «bis 2025» und dem Budgetjahr auf (Bild vom 20.10.2026). */
+/* Die Jahresreihe enthält auch in der ersten Spalte Zahlen. Dort entfällt
+   die feste Breite der Beschriftungsspalte. */
 .pw-inv-jahre th:first-child,
 .pw-inv-jahre td:first-child {
   text-align: end;
@@ -1514,10 +1429,7 @@
   inline-size: auto;
 }
 
-/* Der Spaltentitel bricht an seinen Leerzeichen um, damit die Tabelle auf das
-   Telefon passt; die Silbentrennung erlaubt den Bruch im Wort nur dort, wo er
-   hingehört. Mit `overflow-wrap: break-word` stand «Summ e der Jahre» da (Bild
-   vom 20.10.2026). */
+/* Spaltentitel verwenden normalen Umbruch und Silbentrennung. */
 .pw-produkt-kosten th {
   color: var(--pw-muted);
   font-weight: normal;
@@ -1526,8 +1438,7 @@
   -webkit-hyphens: auto;
 }
 
-/* Eine Zahl bleibt zusammen: Ohne das brach «400'000» als «400'00 0» um (Bild
-   vom 20.10.2026). */
+/* Zahlen werden innerhalb ihrer Zelle nicht umgebrochen. */
 .pw-produkt-kosten td { white-space: nowrap; }
 
 .pw-produkt-kosten .pw-kosten-soll { background: var(--pw-surface-strong); font-weight: 600; }
@@ -1566,11 +1477,7 @@
   margin-block-start: var(--pw-gap-1);
 }
 
-/* ----------------------------------------------------------------------
-   Einheitliches Modal-Layout (Header / Body / Footer / Grid / Felder)
-   – ALLE Spacings über --pw-space-* / --pw-gap-* Variablen,
-     KEINE Magic-Numbers in den Komponenten.
-   ---------------------------------------------------------------------- */
+/* Gemeinsame Gestaltung der Dialogköpfe, Inhalte, Fusszeilen und Felder. */
 .pw-modal-header {
   position: sticky;
   inset-block-start: 0;
@@ -1662,10 +1569,8 @@
     grid-template-columns: 1fr;
   }
 
-  /* Der Kompromiss fürs Telefon (Marc, 20.10.2026): Sechs Zahlenspalten auf
-     360 Pixeln gehen nur kleiner. Gemessen am 20.10.2026 war «Budget 2026» als
-     Spaltentitel 52 Pixel breit in einer Spalte von 47; ein einzelnes Wort
-     bricht nicht, also wird die Schrift kleiner. */
+  /* Auf schmalen Bildschirmen verwenden die Zahlentabellen kleinere Schrift
+     und geringere Innenabstände. */
   .pw-produkt-kosten {
     font-size: var(--pw-font-xs);
   }
@@ -2052,10 +1957,8 @@
   .pw-notiz-datum {
     color: var(--pw-muted);
     font-size: var(--pw-font-sm, 0.85em);
-    // Füllt den Raum bis zum rechten Rand — das Lösch-X sitzt dadurch ganz
-    // rechts, bündig zum Restore-Knopf in der Aktionszeitleiste. Das Auto-Margin
-    // liegt bewusst auf dem Datum (nicht auf dem Knopf), da die Nextcloud-Klasse
-    // «.button» das Knopf-Margin überschreibt.
+    // Das automatische margin am Datum rückt den Löschknopf nach rechts,
+    // ohne mit den margin-Regeln der Nextcloud-Knopfklasse zu konkurrieren.
     margin-inline-end: auto;
   }
 }
@@ -2074,8 +1977,8 @@
   padding: 0.85rem 1rem;
   outline: none;
   cursor: text;
-  // Fliesstext ist normal — sonst erbt der Editor die fette Schrift des
-  // umschliessenden Formular-Labels (PwField <label>). Fett bleibt strong/h*.
+  // Der Editor übernimmt keine Fettschrift eines umschliessenden Labels.
+  // Formatierungen mit strong und Überschriften behalten ihre eigenen Regeln.
   font-weight: normal;
 }
 
@@ -2180,27 +2083,23 @@ tr.pw-prio-hoch > td {
   opacity: var(--pw-prio-tief-opacity);
 }
 
-.pw-sitzung-kopf,
-.pw-kommission-kopf {
+.pw-sitzung-kopf {
   padding: var(--pw-gap-2);
   background: var(--pw-surface-soft);
   border-radius: var(--pw-radius) var(--pw-radius) 0 0;
 }
 
-/* F141: Im Kopf stehen der Name und der Knopf «Neues Geschäft» in einer Reihe,
-   der Knopf oben rechts, bei jeder Breite. Der Knopf behält seine Grösse, der
-   Name nimmt den Rest der Reihe. Reicht der Platz für ein langes Wort wie
-   «Aufsichtskommission» nicht, trennt der Browser es an seinen deutschen
-   Trennstellen (die Überschrift trägt `lang="de"`); nur ein Teil, der auch
-   so nicht in die Zeile passt, bricht noch an der Kante (wortumbruch.test.js).
-   So bleibt der Name links vom Knopf und läuft nie unter ihn. */
+// Kartenkopf und Inhalt verwenden denselben Innenabstand der Karte.
 .pw-kommission-kopf > :first-child {
   flex: 1 1 0;
 }
-.pw-kommission-kopf h3 {
+.pw-kommission-kopf h3,
+.pw-kommission-mitglied-kopf strong,
+.pw-mitglied-kopftext > strong,
+.pw-mitglied-kommission-name {
   overflow-wrap: break-word;
-  hyphens: auto;
-  -webkit-hyphens: auto;
+  hyphens: none;
+  -webkit-hyphens: none;
 }
 .pw-kommission-neues-geschaeft {
   flex: 0 0 auto;
@@ -2212,12 +2111,26 @@ tr.pw-prio-hoch > td {
   cursor: pointer;
 }
 
-// Kopf und Inhalt der Kommissionskarte bringen je ihr eigenes Polster; unter
-// dem Kopf stünden sie sonst übereinander und rissen ein Loch zwischen Titel
-// und Geschäften. Ein Abstand hat genau eine Quelle: der Kopf gibt seinen
-// unteren ab, der Inhalt behält seinen.
+.pw-kommission-karte {
+  display: grid;
+  gap: var(--pw-gap-2);
+}
+
 .pw-kommission-kopf {
-  padding-block-end: 0;
+  gap: var(--pw-gap-2);
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+
+.pw-kommission-karte .pw-kommission-kopf .pw-kommission-neues-geschaeft {
+  inline-size: min-content;
+  align-self: flex-start;
+}
+
+.pw-kommission-kopf .pw-kommission-neues-geschaeft .button-vue__text {
+  white-space: normal;
+  text-overflow: clip;
+  overflow: visible;
 }
 
 .pw-sitzung-kopf {
@@ -2795,35 +2708,22 @@ tr.pw-prio-hoch > td {
   overflow: hidden;
 }
 
-/* --------------------------------------------------------------------------
-   NcSelect in Tabellen-Zellen.
+/* NcSelect in Tabellenzellen: Die höhere Spezifität übersteuert auch später
+   geladene Komponentenregeln für Mindestbreite, Umbruch und Innenabstände. */
 
-   NcSelect liefert eigene Regeln mit, die das Schrumpfen blockieren:
-     .v-select.select                              { min-width: 260px; margin: …; }
-     .v-select.select.vs--single .vs__selected-options { flex-wrap: nowrap; }
-     .v-select.select .vs__selected                 { height: …; padding-inline: 12px 8px; }
-     .v-select.select .vs__search                   { height: …; }
-
-   Da diese aus einem dynamisch geladenen Chunk kommen, gewinnen sie bei
-   gleicher Spezifität gegen unsere statische CSS. Daher hier durchgehend
-   hoehere Spezifitaet (`.pw-tabelle-geschaefte` zusaetzlich vor jedem
-   NcSelect-Selektor) – kein `!important`.
-   -------------------------------------------------------------------------- */
-
-/* 1) Wrapper: Mindestbreite des NcSelect aufheben, damit die Zelle wirklich
-      schrumpfen kann. Spezifitaet (0,4,0) schlaegt `.v-select.select` (0,2,0). */
+/* Die Auswahl darf mit ihrer Tabellenzelle schrumpfen. */
 .pw-tabelle-geschaefte .pw-inline-select.v-select.select {
   min-width: 0;
   min-inline-size: 0;
   margin: 0;
 }
 
-/* 2) Single-Select darf seine Chips umbrechen. */
+/* Auch eine einzelne Auswahl darf umbrechen. */
 .pw-tabelle-geschaefte .pw-inline-select.v-select.vs--single .vs__selected-options {
   flex-wrap: wrap;
 }
 
-/* 3) Alle inneren Flex-Boxen ohne Mindestbreite und auf Zellbreite beschränkt. */
+/* Die inneren Flex-Elemente bleiben auf die Zellbreite beschränkt. */
 .pw-tabelle-geschaefte .pw-inline-select.v-select,
 .pw-tabelle-geschaefte .pw-inline-select.v-select .vs__dropdown-toggle,
 .pw-tabelle-geschaefte .pw-inline-select.v-select .vs__selected-options,
@@ -2839,7 +2739,7 @@ tr.pw-prio-hoch > td {
   inline-size: 100%;
 }
 
-/* 4) Chevron rechts aussen, Chips dürfen umbrechen. */
+/* Gewählte Einträge füllen den verfügbaren Platz und dürfen umbrechen. */
 .pw-tabelle-geschaefte .pw-inline-select.v-select .vs__selected-options {
   flex: 1 1 auto;
   inline-size: 100%;
@@ -2847,11 +2747,8 @@ tr.pw-prio-hoch > td {
   row-gap: var(--pw-space-xs);
 }
 
-/* 5) Chip-Breite richtet sich am Inhalt aus, max = Zellbreite. Im Chip steht
-      ein Name oder ein Gremium, darum bricht er an Leerzeichen und
-      Bindestrich und bekommt keinen errechneten Trennstrich
-      (spaltenbreite.test.js). Spezifitaet (0,4,1) schlaegt
-      `.v-select.select .vs__selected` (0,3,0). */
+/* Namen und Gremien bleiben auf die Zellbreite beschränkt. Automatische
+   Silbentrennung bleibt für diese Auswahleinträge ausgeschaltet. */
 .pw-tabelle-geschaefte .pw-inline-select.v-select .vs__selected {
   display: inline-flex;
   align-items: center;
@@ -2885,14 +2782,14 @@ tr.pw-prio-hoch > td {
   flex: 0 0 auto;
 }
 
-/* 6) Suchfeld darf auf 0 schrumpfen, damit es die Zelle nicht aufbläht. */
+/* Das Suchfeld erhält freien Platz und darf bis auf null schrumpfen. */
 .pw-tabelle-geschaefte .pw-inline-select.v-select .vs__search {
   inline-size: 0;
   min-inline-size: 0;
   flex: 1 1 0;
 }
 
-/* 7) Aussen-Wrapper bleibt simpel – nur Block-Layout in der Zelle. */
+/* Die Auswahl verwendet die gesamte Zellbreite. */
 .pw-tabelle .pw-inline-select {
   display: block;
   inline-size: 100%;
@@ -2916,34 +2813,26 @@ tr.pw-prio-hoch > td {
 .pw-view-header {
   display: flex;
   align-items: baseline;
-  /* Die Zeile bricht um, statt ihre Knöpfe zu quetschen: Am Telefon standen
-     «Budget neu einlesen» und «+ Neu» als «B·» und «-» da (Befund vom
-     19.10.2026, kopfzeile-telefon.test.js). */
+  /* Bei Platzmangel wechseln die Kopfelemente in weitere Zeilen. */
   flex-wrap: wrap;
   gap: var(--pw-space-sm);
-  /* Platz für Nextcloud Nav-Toggle ("Hamburger") oben links */
+  /* Platz für den Nextcloud-Navigationsknopf oben links. */
   padding-inline-start: var(--pw-click-lg);
   padding-block-end: var(--pw-gap-1);
 }
 
-/* F131: Steht der Vollbild-Knopf neben dem Griff, rückt bei zugeklappter
-   Leiste das Paar an den linken Rand, und der Titel braucht den Platz beider
-   Knöpfe; sonst lag der zweite über dem ersten Buchstaben des Titels. Bei
-   offener Leiste steht das Paar in der Leiste, und der Kopf bleibt, wie er ist. */
+/* F131: Bei geschlossener Navigation hält der Titel Platz für beide Knöpfe frei. */
 body:has(.app-navigation--closed > .app-navigation-toggle-wrapper > .pw-vollbild-knopf) .pw-view-header {
   padding-inline-start: calc(2 * var(--pw-click-lg));
 }
 
-/* Ein Knopf trägt seine Beschriftung ganz; schrumpfen tut die Zeile um ihn
-   herum, nie er selbst. */
+/* Knöpfe behalten ihre Breite und ihre einzeilige Beschriftung. */
 .pw-view-header button {
   flex-shrink: 0;
   white-space: nowrap;
 }
 
-// Primär-Aktionsknopf in Listen-Headern (z.B. „+ Neue Sitzung“) — nach
-// rechts schieben, damit er klar als Aktion erkennbar ist und nicht zwischen
-// Titel und Zähler verschwindet.
+// Die Hauptaktion steht am rechten Rand des Listenkopfs.
 .pw-view-header .pw-neue-sitzung {
   margin-inline-start: auto;
 }
@@ -2959,7 +2848,7 @@ body:has(.app-navigation--closed > .app-navigation-toggle-wrapper > .pw-vollbild
   font-size: var(--pw-space-md-plus);
 }
 
-/* Multiselect (vue-select / NcSelect) – Tokens als kompakte Chips */
+/* Gewählte Einträge in der Mehrfachauswahl der Navigation. */
 .pw-nav-filter .v-select.vs--multiple .vs__selected {
   background: color-mix(in srgb, var(--color-primary-element) 18%, transparent);
   color: var(--color-main-text);
@@ -2991,7 +2880,7 @@ body:has(.app-navigation--closed > .app-navigation-toggle-wrapper > .pw-vollbild
 .pw-nav-filter .v-select .vs__dropdown-toggle {
   padding: var(--pw-space-2xs) var(--pw-space-xs);
   border-radius: var(--border-radius-large, var(--pw-space-sm));
-  /* Höhe wächst mit Inhalt – kein Drei-Zeilen-Limit */
+  /* Die Höhe wächst mit dem Inhalt. */
   max-block-size: none;
   block-size: auto;
   min-block-size: var(--pw-click-sm);
@@ -3100,9 +2989,7 @@ body:has(.app-navigation--closed > .app-navigation-toggle-wrapper > .pw-vollbild
   .pw-admin-sidecard,
   .pw-admin-card,
   .pw-sitzung-details,
-  .pw-kommission-details,
   .pw-geschaeft-detail,
-  .pw-data-card,
   .pw-members-table-wrap,
   .pw-table-wrap,
   .pw-modal-kopf {
@@ -3127,6 +3014,7 @@ body:has(.app-navigation--closed > .app-navigation-toggle-wrapper > .pw-vollbild
 
   .pw-mitglieder-grid,
   .pw-card-grid {
+    --pw-card-min-width: 100%;
     grid-template-columns: 1fr;
   }
 
@@ -3145,40 +3033,14 @@ body:has(.app-navigation--closed > .app-navigation-toggle-wrapper > .pw-vollbild
   }
 }
 
-/* ==========================================================================
-   Drucken.
-
-   Befund aus dem Design-Test vom 11.09.2026: Die Anwendung hatte kein
-   Drucklayout. Auf A4 druckte die Kopfleiste von Nextcloud übereinander, ein
-   Titel wie «Weisung 2025.110» wurde abgeschnitten, der blaue Hintergrund kam
-   als Vollton, und nach dem ersten Pauschalantrag brach die Seite ab.
-
-   Grundsatz: Auf Papier steht der Inhalt. Was man am Papier nicht bedienen
-   kann, steht nicht darauf; was man lesen soll, wird nicht abgeschnitten und
-   nicht mitten im Eintrag umgebrochen. Die Werte kommen aus denselben Tokens
-   wie am Schirm.
-   ========================================================================== */
-
-/* Flacher Schirm (Tablet quer, Telefon quer): Nextcloud legt um den Inhalt
-   einen Rand auf dem Hintergrund der Theme. Oben nimmt die Adressleiste des
-   Browsers Platz, unten die Navigationsleiste des Geräts, und was vom
-   scrollbaren Bereich übrig bleibt, trägt bei 800 Pixel Bildhöhe noch zwei
-   Zeilen (Bild von Marc vom 24.10.2026, Tablet quer). Der Inhalt läuft darum
-   bis an den unteren Bildrand. */
+/* Bei geringer Bildschirmhöhe entfallen die äusseren Inhaltsränder. */
 @media (max-height: 56rem) {
   body {
-    /* Mit EINHEIT. Nextcloud rechnet mit diesem Wert die Breite und die Höhe
-       seiner Behälter aus («calc(100% - var(--body-container-margin) * 2)»),
-       und eine einheitenlose Null ist in einer solchen Rechnung keine Länge:
-       Die ganze Rechnung wird ungültig, die Angabe fällt weg, und der Behälter
-       schrumpft auf seinen Inhalt. Gemessen am 24.10.2026: Bei 1024×768 war
-       der Inhaltsbereich 24 Pixel breit, die Navigationsleiste lag darüber,
-       und von der Anwendung war nichts zu sehen. */
+    /* Die Längeneinheit bleibt für die Nextcloud-Berechnungen mit calc() erhalten. */
     --body-container-margin: 0px;
   }
 
-  /* Eine Stufe dichter, aus derselben Quelle wie sonst: jede Abstufung bleibt
-     erhalten, der ganze Satz rückt zusammen. */
+  /* Kleinere Abstände verwenden dieselbe gemeinsame Skala. */
   :root {
     --pw-gap-1: var(--pw-space-xs);
     --pw-gap-2: var(--pw-space-md);
@@ -3186,8 +3048,8 @@ body:has(.app-navigation--closed > .app-navigation-toggle-wrapper > .pw-vollbild
     --pw-gap-4: var(--pw-space-xl);
   }
 
-  /* Der Kopf des Budgets zeigt nur die Differenz — die Zeile, wegen der man
-     hinsieht. Der Griff darüber klappt Stadtrat und Fraktion dazu. */
+  /* Der geschlossene Budgetkopf zeigt die Differenz; der Schalter öffnet
+     zusätzlich die Zeilen von Stadtrat und Fraktion. */
   .pw-budget-summen:not(.pw-budget-summen-offen) .pw-budget-vergleich thead,
   .pw-budget-summen:not(.pw-budget-summen-offen) .pw-budget-vergleich tbody tr:not(.pw-vergleich-differenz) {
     display: none;
@@ -3235,16 +3097,33 @@ body:has(.app-navigation--closed > .app-navigation-toggle-wrapper > .pw-vollbild
   font-size: var(--pw-font-sm);
 }
 
-/* Rand des Papiers: ein ruhiger Rahmen, in der Einheit der Schrift, damit er
-   mit einer grösseren Grundschrift mitwächst. Ohne Angabe druckt jeder
-   Browser seinen eigenen Standard. */
+/* Der Druckrand richtet sich nach der Grundschriftgrösse. */
 @page {
   margin: 1.5rem;
 }
 
+.pw-select-print-empty {
+  display: none;
+}
+
 @media print {
-  /* Die Oberfläche von Nextcloud: Kopfleiste, Navigation und Seitenleiste
-     gehören nicht auf das Papier. Sie lagen vorher über dem Inhalt. */
+  .pw-select-print-empty {
+    display: inline;
+  }
+
+  /* Der geschlossene Notizenbereich enthält nach dem ausgeblendeten Schalter
+     keinen Druckinhalt und belegt deshalb auch keinen Abstand. */
+  .pw-srb-karte > .pw-srb-notizen:has(> .pw-srb-notizen-kopf[aria-expanded="false"]) {
+    display: none !important;
+  }
+
+  /* Die vorhandene Beschriftung bleibt sichtbar, der Schalter hat keinen
+     eigenen Kasten. Der Druck blendet seinen Pfeil weiterhin aus. */
+  .pw-srb-karte .pw-srb-notizen-kopf {
+    display: contents !important;
+  }
+
+  /* Der Ausdruck blendet Kopf- und Navigationsleisten aus. */
   #header,
   #app-navigation,
   #app-sidebar,
@@ -3253,8 +3132,7 @@ body:has(.app-navigation--closed > .app-navigation-toggle-wrapper > .pw-vollbild
     display: none !important;
   }
 
-  /* Die Bedienelemente der Anwendung: Filter, Werkzeugleisten, Knöpfe und
-     Schalter. Sie kosten auf Papier den Platz des Inhalts. */
+  /* Bedienelemente werden im Ausdruck ausgeblendet. */
   .pw-filter-panel,
   .pw-filter-stack,
   .pw-filter-fix,
@@ -3264,8 +3142,7 @@ body:has(.app-navigation--closed > .app-navigation-toggle-wrapper > .pw-vollbild
   .pw-toolbar-hint,
   .pw-aktionen,
   .pw-dokumente-schalter,
-  /* Der Pfeil zum Auf- und Zuklappen: Auf Papier steht alles offen, also
-     zeigt er nichts an (Befund vom 16.10.2026 am A3 der Kommissionen). */
+  /* Auch die Schalter zum Auf- und Zuklappen werden ausgeblendet. */
   .pw-toggle,
   button,
   .button {
@@ -3279,10 +3156,7 @@ body:has(.app-navigation--closed > .app-navigation-toggle-wrapper > .pw-vollbild
   #app-content-vue,
   .pw-app-main,
   .pw-view {
-    /* Mit Nachdruck, weil die Regeln von Nextcloud für dieselben Behälter
-       nach unseren geladen werden und selbst `!important` tragen: Ohne das
-       blieb der Behälter ein Flex-Element, und die dritte Karte brach beim
-       Seitenumbruch mitten durch (Befund vom 16.10.2026). */
+    /* Die Druckregeln übersteuern die Nextcloud-Regeln für diese Behälter. */
     display: block !important;
     inline-size: 100%;
     max-inline-size: 100%;
@@ -3291,19 +3165,12 @@ body:has(.app-navigation--closed > .app-navigation-toggle-wrapper > .pw-vollbild
     overflow: visible !important;
   }
 
-  /* Zurück in den Fluss der Seite: Gemessen am 16.10.2026 standen über den
-     Karten `div.content` als `position: fixed` mit `overflow: hidden` und
-     `body` ebenso fest. Was fest positioniert ist, nimmt am Seitenumbruch
-     nicht teil — keine Karte konnte auf die nächste Seite rücken, und jede
-     Umbruchregel blieb wirkungslos. */
+  /* Statische Positionierung und sichtbarer Überlauf erlauben Seitenumbrüche. */
   body,
   .app-parlwin,
   .content,
   .content > div {
-    /* Ohne `display`: Die Navigation ist ein direktes Kind von `.content`,
-       und eine Anzeigeangabe hier hob ihr `display: none` von weiter oben
-       auf — die Seitenleiste druckte als erste Seite mit (gemessen am
-       16.10.2026). */
+    /* display bleibt hier unverändert, damit ausgeblendete Kinder verborgen bleiben. */
     position: static !important;
     overflow: visible !important;
     block-size: auto !important;
@@ -3315,20 +3182,37 @@ body:has(.app-navigation--closed > .app-navigation-toggle-wrapper > .pw-vollbild
     display: block !important;
   }
 
-  /* Blockfluss von oben bis zur Karte: In einem Flex- oder Rasterbehälter
-     übergeht der Browser beim Seitenumbruch `break-inside: avoid`, und die
-     Karte «Budget 2018» brach mitten durch (Befund vom 16.10.2026,
-     drucklayout.test.js). */
+  /* Listen verwenden im Ausdruck Blocklayout für den Seitenumbruch. */
   .pw-view-content,
-  .pw-card-grid,
+  .pw-card-grid:not(.pw-card-mobile),
   .pw-mitglieder-grid {
     display: block !important;
     gap: 0;
   }
 
-  /* Eine Karte, die ihren Inhalt abschneidet, lässt sich nicht zusammenhalten:
-     «Budget 2018» brach trotz `break-inside: avoid` mitten durch (Befund vom
-     16.10.2026). */
+  .pw-card-mobile {
+    display: none !important;
+  }
+
+  @container pw-geschaefte (max-width: 60em) {
+    .pw-geschaefte .pw-card-mobile {
+      display: block !important;
+    }
+  }
+
+  @container pw-vorstoesse (max-width: 60em) {
+    .pw-vorstoesse .pw-card-mobile {
+      display: block !important;
+    }
+  }
+
+  @container pw-sitzungen (max-inline-size: 52em) {
+    .pw-sitzungen .pw-card-mobile {
+      display: block !important;
+    }
+  }
+
+  /* Karten geben ihren gesamten Inhalt für den Druck frei. */
   .pw-data-card,
   .pw-card,
   .pw-mitglied-karte,
@@ -3337,8 +3221,7 @@ body:has(.app-navigation--closed > .app-navigation-toggle-wrapper > .pw-vollbild
     margin-block-end: var(--pw-space-md);
   }
 
-  /* Ein Eingabefeld ist Bedienung; auf Papier zählt nur sein Wert. Unter
-     «Priorität» stand ein leerer Kasten (Befund vom 16.10.2026). */
+  /* Eingabefelder behalten ihren Wert ohne Rahmen und Hintergrund. */
   input,
   select,
   textarea {
@@ -3349,10 +3232,7 @@ body:has(.app-navigation--closed > .app-navigation-toggle-wrapper > .pw-vollbild
     appearance: none;
   }
 
-  /* Das Blatt ist weiss. Nextcloud legt seine Farbe auf die eigenen Behälter,
-     und sie lief rechts und unten über die Seite; auf durchsichtig gesetzt
-     wurde das ganze Blatt blau, weil die weisse Fläche des Inhalts sie vorher
-     verdeckt hatte (Befund vom 16.10.2026, drucklayout.test.js). */
+  /* Die Grundflächen verwenden den gemeinsamen Hintergrund ohne Bild und Rahmen. */
   html,
   body,
   #body-user,
@@ -3361,13 +3241,8 @@ body:has(.app-navigation--closed > .app-navigation-toggle-wrapper > .pw-vollbild
   #app-content,
   #app-content-vue,
   .app-content {
-    /* Das Blau sitzt auf `html`: gemessen am 16.10.2026 als
-       `rgb(0, 103, 158)`. Dort, wo der Körper das Blatt nicht ausfüllt, kam
-       es als Strich am rechten Blattrand durch. */
     background: var(--color-main-background, #fff) !important;
     background-image: none !important;
-    /* Vom Rahmen des Behälters blieb sonst ein blauer Strich am rechten
-       Blattrand stehen (Befund vom 16.10.2026). */
     border: 0 !important;
     box-shadow: none !important;
   }
@@ -3393,17 +3268,20 @@ body:has(.app-navigation--closed > .app-navigation-toggle-wrapper > .pw-vollbild
   /* Nichts wird abgeschnitten: Ein Titel, der am Schirm in seine Spalte
      passen muss, hat auf Papier den Platz zu brechen. */
   .pw-cell-ellipsis,
-  .pw-titel,
   .pw-status-text {
     display: block;
+  }
+
+  .pw-cell-ellipsis,
+  .pw-titel,
+  .pw-status-text {
     overflow: visible;
     text-overflow: clip;
     white-space: normal;
     max-inline-size: none;
   }
 
-  /* Ein Eintrag bleibt zusammen: eine Tabellenzeile, eine Karte, ein Antrag.
-     Vorher brach die Seite nach dem ersten Pauschalantrag mitten hinein. */
+  /* Zusammengehörige Einträge sollen auf derselben Druckseite bleiben. */
   tr,
   .pw-data-card,
   .pw-card,
@@ -3411,19 +3289,12 @@ body:has(.app-navigation--closed > .app-navigation-toggle-wrapper > .pw-vollbild
   .pw-pg-karte,
   .pw-mitglied-karte,
   .pw-kommission-karte {
-    /* `avoid-page` nennt die Seite als das, was nicht durchbrochen werden
-       darf; mit dem allgemeinen `avoid` brach die dritte Karte weiter, obwohl
-       die ganze Kette von body bis Karte im Blockfluss steht und überläuft
-       (gemessen am 16.10.2026). */
+    /* Beide Angaben decken die aktuelle und die ältere Druckeigenschaft ab. */
     break-inside: avoid-page;
     page-break-inside: avoid;
   }
 
-  /* Ein offenes Popup ist auf Papier der Inhalt: Seine Abdeckung deckt nichts
-     ab, das Fenster nimmt die Breite des Blattes. Fest positioniert stand die
-     Abdeckung als dunkelgraues Blatt auf jeder Seite, dreimal dasselbe Bild,
-     mit dem Fenster in der Mitte (Bild vom 20.10.2026, A4 des Detail eines
-     Investitionsvorhabens). */
+  /* Offene Dialoge werden ohne Abdeckung im normalen Seitenfluss gedruckt. */
   .pw-modal-overlay {
     position: static !important;
     display: block !important;
@@ -3432,19 +3303,14 @@ body:has(.app-navigation--closed > .app-navigation-toggle-wrapper > .pw-vollbild
     z-index: auto !important;
   }
 
-  /* Steht ein Popup offen, ist es das Dokument: Die Seite dahinter bleibt auf
-     dem Papier weg. Das A4 des geöffneten Details trug 190 Seiten, die ganze
-     Liste der Investitionsvorhaben, und das Detail darin (Bild vom
-     20.10.2026). */
+  /* Bei offenem Dialog wird der dahinterliegende App-Inhalt ausgeblendet. */
   body:has(.pw-modal-overlay) #content,
   body:has(.pw-modal-overlay) #content-vue,
   body:has(.pw-modal-overlay) .app-parlwin {
     display: none !important;
   }
 
-  /* Das Blatt ist der Rahmen: Mit einer festen Breite von 100% stand der Kasten
-     des Fensters über den rechten Blattrand hinaus (Bild vom 20.10.2026). Im
-     Blockfluss nimmt er die Breite des Satzspiegels von selbst. */
+  /* Dialoge passen sich der Druckbreite an und geben ihre gesamte Höhe frei. */
   .pw-modal,
   .pw-modal-vollbild {
     inline-size: auto !important;
@@ -3456,10 +3322,7 @@ body:has(.app-navigation--closed > .app-navigation-toggle-wrapper > .pw-vollbild
     box-shadow: none !important;
   }
 
-  /* Am Schirm scrollt eine breite Tabelle in ihrem Behälter, und die
-     Mindestbreite hält die Spalten auseinander. Auf Papier scrollt nichts: Auf
-     A5 lief die Jahresreihe eines Investitionsvorhabens rechts aus dem Blatt
-     und «Summe der Jahre» war abgeschnitten (Bild vom 20.10.2026). */
+  /* Zahlentabellen geben ihren Überlauf frei und dürfen unter ihre Bildschirmbreite schrumpfen. */
   .pw-zv-scroll {
     overflow: visible !important;
   }
@@ -3488,13 +3351,7 @@ body:has(.app-navigation--closed > .app-navigation-toggle-wrapper > .pw-vollbild
     display: none !important;
   }
 
-  /* Auch das Auswahlfeld selbst: Am Schirm ist der Rahmen die Einladung zum
-     Klicken, auf Papier blieb davon ein leerer weisser Kasten unter
-     «Priorität» stehen (Befund vom 16.10.2026). Die eigene Regel von
-     vue-select ist genauer, darum `!important`. */
-  /* Mit einer Kennung davor, weil NcSelect seinen Rahmen aus dem Stylesheet
-     von Nextcloud holt und ihn selbst mit `!important` setzt: Ohne das blieb
-     unter «Priorität» ein leerer Kasten auf dem Blatt stehen. */
+  /* Die spezifischeren Regeln entfernen auch den Nextcloud-Rahmen der Auswahl. */
   #content .pw-inline-select .vs__dropdown-toggle,
   #content .pw-card-prio .vs__dropdown-toggle,
   #content .pw-card-beschluss .vs__dropdown-toggle,
@@ -3505,10 +3362,7 @@ body:has(.app-navigation--closed > .app-navigation-toggle-wrapper > .pw-vollbild
   .pw-card-beschluss .vs__dropdown-toggle,
   .pw-card-prio .v-select,
   .pw-card-beschluss .v-select {
-    /* Den Kasten zeichnet NcSelect als Schatten, nicht als Rahmen: gemessen
-       am 16.10.2026 im Druck, `box-shadow: 0 -1px 0 #7d7d7d, 0 0 0 1px
-       rgba(125,125,125,.35)`, während Rahmen und Hintergrund schon weg
-       waren. */
+    /* Auch ein über box-shadow gezeichneter Rahmen entfällt. */
     border: 0 !important;
     box-shadow: none !important;
     background: transparent !important;
@@ -3521,16 +3375,13 @@ body:has(.app-navigation--closed > .app-navigation-toggle-wrapper > .pw-vollbild
     padding: 0;
   }
 
-  /* Ein leeres Auswahlfeld nimmt auf Papier keinen Platz: Die Zeile hielt
-     sich über `min-height: 32px` offen, und unter «PRIORITÄT» blieb eine
-     Lücke von 51 Punkten (gemessen am 16.10.2026). */
+  /* Leere Auswahlelemente benötigen im Ausdruck keine Mindesthöhe. */
   .vs__selected-options,
   .vs__dropdown-toggle {
     min-block-size: 0 !important;
   }
 
-  /* Was am Schirm einklappt, steht auf Papier offen: Der Druck ist das ganze
-     Dokument, nicht die halbe Ansicht. */
+  /* Dokumentzeilen und Inhalte von details werden für den Druck eingeblendet. */
   .pw-dokumente-zeile,
   details[open] > *,
   details > * {

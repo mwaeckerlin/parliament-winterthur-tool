@@ -45,8 +45,8 @@
       />
     </div>
 
-    <!-- Gelöschte Notizen erscheinen NICHT hier, sondern als Lösch-Vermerk mit
-         Wiederherstellen in der Aktionszeitleiste (des Geschäfts/Vorstosses). -->
+    <!-- Gelöschte Notizen werden hier ausgeblendet. Die Aktionszeitleiste
+         eines Geschäfts oder Vorstosses bietet ihre Wiederherstellung an. -->
 
     <div v-if="editorOffen && editorModus === 'neu'" class="pw-notiz-bearbeiten-zeile">
       <PwWysiwyg
@@ -73,23 +73,18 @@
 <script>
 import { generateUrl } from '@nextcloud/router'
 import { showSuccess, showError } from '@nextcloud/dialogs'
-import { markdownZuHtml } from '../utils'
+import { markdownZuHtml, formatiereDatum, formatiereUhrzeit } from '../utils'
 import axios from '@nextcloud/axios'
 import PwWysiwyg from './PwWysiwyg.vue'
 import PwLoeschen from './PwLoeschen.vue'
 
 /**
- * Geteilte Notizen-Liste für Geschäfte UND Vorstösse — 100 % derselbe Code und
- * dieselbe Funktionalität an beiden Orten (eine einzige Implementierung).
- *
- * Sie kapselt die komplette Notiz-Behandlung: die Liste der Notizen, den
- * Inline-Editor mit Versions-Blättern (PwWysiwyg mit :revisionen), den
- * «+ Neue Notiz»-Knopf und das Speichern ausschliesslich über ✓ (Häkchen, legt
- * bei einer Änderung eine Revision an) bzw. ✕ (verwirft) — kein Autosave, kein
- * Speichern beim Fokus-Verlust; bei ungespeicherten Änderungen wird beim
- * Verlassen gewarnt. Löschen ist ein Soft-Delete; gelöschte Notizen erscheinen
- * NICHT hier, sondern als «… hat seine Notiz gelöscht» mit Wiederherstellen
- * (nur der Autor) in der Aktionszeitleiste.
+ * Gemeinsame Notizkomponente für die verschiedenen Objektarten. Sie verwaltet
+ * Liste, Editor und Versionsverlauf. Das Häkchen speichert oder stellt eine
+ * angezeigte ältere Fassung wieder her; das Kreuz verwirft die Bearbeitung.
+ * Der Fokusverlust speichert nichts. Ungespeicherte Änderungen werden der
+ * Elternansicht und beim Verlassen der Seite dem Browser gemeldet.
+ * Gelöschte Notizen bleiben als Daten erhalten und werden hier ausgeblendet.
  *
  * Persistiert wird über REST unter `basisUrl` (z.B. `geschaefte/123` oder
  * `vorstoesse/45`). Die Komponente hält eine lokale Arbeitskopie der Notizen
@@ -99,16 +94,17 @@ import PwLoeschen from './PwLoeschen.vue'
 export default {
   name: 'NotizenListe',
   components: { PwWysiwyg, PwLoeschen },
+  inject: { maske: { from: 'parlwinGeschaeftMaske', default: null } },
   props: {
-    /** API-Basis OHNE führenden Slash, z.B. `geschaefte/123` oder `vorstoesse/45`. */
+    /** API-Basis ohne führenden Schrägstrich, etwa geschaefte/123 oder vorstoesse/45. */
     basisUrl: { type: String, required: true },
-    /** Alle Notiz-Objekte (AKTIVE und GELÖSCHTE). */
+    /** Notizobjekte einschliesslich der als gelöscht gekennzeichneten. */
     notizen: { type: Array, required: true },
     /** UID des angemeldeten Nutzers (für «nur der Autor darf»). */
     aktuelleUid: { type: String, default: '' },
     /**
      * Notiz-Kategorie: `notiz` (Standard) oder `sitzungsnotiz`. Wird bei jeder
-     * Anfrage mitgeschickt, sodass dieselbe Komponente reguläre Notizen ODER
+     * Anfrage mitgeschickt, sodass dieselbe Komponente reguläre Notizen und
      * Sitzungsnotizen desselben Objekts getrennt verwaltet.
      */
     kategorie: { type: String, default: 'notiz' },
@@ -129,23 +125,32 @@ export default {
     return {
       // Lokale Arbeitskopie der Notizen (aus der prop synchronisiert via watch).
       arbeitsNotizen: [],
-      // Ein einziger Notiz-Editor-Zustand — neue Notiz und Bearbeiten teilen ihn:
-      // aktiveNotizId === null ⇒ neue, noch nicht persistierte Notiz. editorModus
-      // ('neu' | 'edit') hält die Editor-Position stabil, damit die Editor-Instanz
-      // beim ersten Speichern einer neuen Notiz nicht umzieht (Fokus-/Datenverlust).
+      // Neue und bestehende Notizen verwenden denselben Editorzustand.
+      // Eine neue Notiz beginnt mit ID null; editorModus hält ihren Editor
+      // auch nach der ersten Speicherung an derselben Stelle.
       editorOffen: false,
       editorModus: null,
       aktiveNotizId: null,
       aktiveNotizText: '',
-      // Der Text beim Öffnen des Editors — zum Erkennen ungespeicherter Änderungen.
+      // Der Text beim Öffnen dient zum Erkennen ungespeicherter Änderungen.
       aktiveNotizOriginal: '',
       aktiveNotizRevisionen: [],
-      // Text der aktuell im Verlauf angezeigten älteren Fassung (null = neueste/
-      // Arbeitsstand). Nur relevant fürs explizite Ok (Restore) beim Blättern.
+      // Die angezeigte ältere Fassung wird beim Häkchen wiederhergestellt.
+      // null bezeichnet den aktuellen Arbeitsstand.
       angezeigteVersion: null,
+      notizEditorStand: null,
+      notizEntwuerfe: {},
+      notizAbgehaengt: false,
     }
   },
   watch: {
+    _zielKennung(neu, alt) {
+      if (this.editorOffen) {
+        this.notizEntwuerfe[alt] = { ...this._editorDaten(),
+          notizEditorStand: this.notizEditorStand || { ...JSON.parse(alt), id: this.aktiveNotizId } }
+      }
+      this._editorAnzeigen(this.notizEntwuerfe[neu])
+    },
     notizen: {
       immediate: true,
       handler(neu) {
@@ -160,9 +165,13 @@ export default {
     window.addEventListener('beforeunload', this.beforeUnloadWarnung)
   },
   beforeUnmount() {
+    this.notizAbgehaengt = true
     window.removeEventListener('beforeunload', this.beforeUnloadWarnung)
   },
   computed: {
+    _zielKennung() {
+      return JSON.stringify({ basisUrl: this.basisUrl, kategorie: this.kategorie, schluessel: this.schluessel })
+    },
     /** Aktive (nicht gelöschte) Notizen. */
     aktiveNotizen() {
       return this.arbeitsNotizen.filter(n => !n.geloescht)
@@ -177,7 +186,7 @@ export default {
     /**
      * Notizen für die statische Liste. Eine gerade neu erfasste Notiz (Editor unten,
      * aktiveNotizId zunächst null, nach dem ersten Speichern gesetzt) wird hier
-     * ausgeblendet, solange ihr Editor unten offen ist — sonst erschiene sie doppelt
+     * ausgeblendet, solange ihr Editor unten offen ist, damit sie nicht doppelt erscheint
      * (einmal als Editor, einmal als fertiger Eintrag). Beim Bearbeiten einer
      * bestehenden Notiz bleibt sie sichtbar; ihr Editor ersetzt dort den Text inline.
      */
@@ -188,17 +197,42 @@ export default {
   },
   methods: {
     markdownZuHtml,
+    _editorDaten() {
+      return Object.fromEntries(['editorOffen', 'editorModus', 'aktiveNotizId', 'aktiveNotizText',
+        'aktiveNotizOriginal', 'aktiveNotizRevisionen', 'angezeigteVersion', 'notizEditorStand'].map(name => [name, this[name]]))
+    },
+    _editorAnzeigen(stand) {
+      Object.assign(this, stand || { editorOffen: false, editorModus: null, aktiveNotizId: null,
+        aktiveNotizText: '', aktiveNotizOriginal: '', aktiveNotizRevisionen: [], angezeigteVersion: null, notizEditorStand: null })
+    },
+    _notizAuftrag() {
+      if (!this.notizEditorStand) this.notizEditorStand = { ...JSON.parse(this._zielKennung), id: this.aktiveNotizId }
+      return { editor: this.notizEditorStand, text: (this.aktiveNotizText || '').trim(),
+        eingabe: this.aktiveNotizText, version: this.angezeigteVersion, ziel: this._zielKennung }
+    },
+    _istNotizZiel(ziel) {
+      return !this.notizAbgehaengt && this._zielKennung === ziel
+    },
+    _editorUngespeichert(stand = this) {
+      return stand.editorOffen && ((stand.aktiveNotizText || '').trim() !== (stand.aktiveNotizOriginal || '').trim()
+        || stand.angezeigteVersion !== null && stand.angezeigteVersion !== stand.aktiveNotizOriginal)
+    },
+    _meldeGeschaeft(basisUrl) {
+      const id = /^geschaefte\/(\d+)$/.exec(basisUrl)?.[1]
+      if (id) this.maske?.melden('gespeichert', Number(id))
+    },
     istEigeneAktion(a) {
       const uid = (this.aktuelleUid || '').toLowerCase()
       return !!uid && (a.autorUid || '').toLowerCase() === uid
     },
-    /** Der Nutzer darf eine eigene Notiz bearbeiten — ausser im Nur-Lese-Modus. */
+    /** Die Oberfläche erlaubt dem Autor das Bearbeiten bei ausgeschaltetem readonly. */
     darfBearbeiten(a) {
       return !this.readonly && this.istEigeneAktion(a)
     },
     // Fügt eine Notiz zur lokalen Arbeitskopie hinzu und meldet die neue Liste.
     _lokalHinzufuegen(aktion) {
       if (!aktion) return
+      if (this.arbeitsNotizen.some(n => n.id === aktion.id)) return
       this.arbeitsNotizen = [...this.arbeitsNotizen, aktion]
       this._melde()
     },
@@ -229,15 +263,14 @@ export default {
      * des Dialogs (X / Klick daneben) ab, um zu warnen.
      */
     hatUngespeicherteAenderungen() {
-      if (!this.editorOffen) return false
-      return (this.aktiveNotizText || '').trim() !== (this.aktiveNotizOriginal || '').trim()
+      return this._editorUngespeichert() || Object.entries(this.notizEntwuerfe).some(([ziel, stand]) => ziel !== this._zielKennung && this._editorUngespeichert(stand))
     },
     /**
      * Fragt bei ungespeicherten Änderungen nach, bevor der offene Editor
      * verworfen wird. Gibt true zurück, wenn fortgefahren werden darf.
      */
-    darfEditorSchliessen() {
-      if (!this.hatUngespeicherteAenderungen()) return true
+    darfEditorSchliessen(alle = false) {
+      if (!(alle ? this.hatUngespeicherteAenderungen() : this._editorUngespeichert())) return true
       // eslint-disable-next-line no-alert
       return window.confirm('Die Notiz ist noch nicht gespeichert. Änderungen verwerfen?')
     },
@@ -248,12 +281,14 @@ export default {
      */
     notizNeuOeffnen() {
       if (this.editorOffen && !this.darfEditorSchliessen()) return
+      this.notizEditorSchliessen()
       this.editorModus = 'neu'
       this.aktiveNotizId = null
       this.aktiveNotizText = ''
       this.aktiveNotizOriginal = ''
       this.aktiveNotizRevisionen = []
       this.editorOffen = true
+      this._notizAuftrag()
     },
     /** Übernimmt Editor-Eingaben in den Arbeitsstand (kein Autosave). */
     notizEingabe(val) {
@@ -262,27 +297,33 @@ export default {
     /** Öffnet denselben Editor für eine bestehende Notiz (inline an ihrer Stelle). */
     async notizBearbeitenStarten(a) {
       if (this.editorOffen && this.aktiveNotizId !== a.id && !this.darfEditorSchliessen()) return
+      this.notizEditorSchliessen()
       this.editorModus = 'edit'
       this.aktiveNotizId = a.id
       this.aktiveNotizText = a.text || ''
       this.aktiveNotizOriginal = a.text || ''
       this.aktiveNotizRevisionen = []
       this.editorOffen = true
-      // Versions-History nachladen, damit im Editor geblättert werden kann.
+      const auftrag = this._notizAuftrag()
+      // Archivierte Fassungen für den Versionsverlauf nachladen.
       try {
         const { data } = await axios.get(
-          generateUrl(`/apps/parlwin/${this.basisUrl}/notizen/${a.id}/revisionen`) + this._katParam
+          generateUrl(`/apps/parlwin/${auftrag.editor.basisUrl}/notizen/${a.id}/revisionen`) + this._katParam
         )
-        this.aktiveNotizRevisionen = Array.isArray(data) ? data : []
+        if (this._istNotizZiel(auftrag.ziel) && this.notizEditorStand === auftrag.editor) this.aktiveNotizRevisionen = Array.isArray(data) ? data : []
       } catch (e) {
-        this.aktiveNotizRevisionen = []
+        if (this._istNotizZiel(auftrag.ziel) && this.notizEditorStand === auftrag.editor) this.aktiveNotizRevisionen = []
       }
     },
     async notizLoeschen(a) {
+      const ziel = this._zielKennung
+      const basisUrl = this.basisUrl
       try {
-        await axios.delete(generateUrl(`/apps/parlwin/${this.basisUrl}/notizen/${a.id}`) + this._katParam)
-        // Soft-Delete: die Notiz bleibt in der Liste, aber als gelöscht markiert —
-        // so erscheint sie als Lösch-Vermerk mit Wiederherstellen (für den Autor).
+        await axios.delete(generateUrl(`/apps/parlwin/${basisUrl}/notizen/${a.id}`) + this._katParam)
+        this._meldeGeschaeft(basisUrl)
+        if (!this._istNotizZiel(ziel)) return
+        // Die Notiz bleibt als gelöscht gekennzeichnet in der vollständigen
+        // Liste, damit die Elternansicht ihren Löschvermerk anzeigen kann.
         const idx = this.arbeitsNotizen.findIndex(n => n.id === a.id)
         if (idx >= 0) {
           const kopie = [...this.arbeitsNotizen]
@@ -291,43 +332,38 @@ export default {
           this._melde()
         }
       } catch (e) {
-        showError('Fehler beim Löschen der Notiz')
+        showError('Die Notiz konnte nicht gelöscht werden')
       }
     },
     /**
-     * Explizites Speichern (Häkchen). Legt bei einer Änderung eine Revision an
-     * (History). Wird gerade eine ältere Fassung angezeigt (Blättern), gilt das
-     * Häkchen als «Restore»: die angezeigte alte Fassung wird als neue aktuelle
+     * Speichert über das Häkchen und archiviert bei Änderungen eine Revision.
+     * Wird eine ältere Fassung angezeigt, wird sie als neue aktuelle
      * Version übernommen. Danach schliesst der Editor.
      */
     async notizBestaetigen() {
       if (!this.editorOffen) return
-      if (this.angezeigteVersion !== null) {
-        // Restore beim Blättern: zuerst den bearbeiteten Arbeitsstand sichern
+      const auftrag = this._notizAuftrag()
+      if (auftrag.version !== null) {
+        // Beim Wiederherstellen zuerst den bearbeiteten Arbeitsstand sichern
         // (er wird zur Revision, geht also nicht verloren), dann die angezeigte
         // alte Fassung als neue aktuelle Version übernehmen.
-        const alteFassung = this.angezeigteVersion
-        await this.notizSpeichern()
-        this.aktiveNotizText = alteFassung
-        await this.notizSpeichern()
-        this.notizEditorSchliessen()
-        return
+        if (!await this.notizSpeichern(auftrag)) return
+        if (!await this.notizSpeichern({ ...auftrag, text: (auftrag.version || '').trim() })) return
+      } else {
+        if (!await this.notizSpeichern(auftrag)) return
       }
-      await this.notizSpeichern()
-      this.notizEditorSchliessen()
+      const unveraendert = stand => stand?.notizEditorStand === auftrag.editor
+        && stand.aktiveNotizText === auftrag.eingabe && stand.angezeigteVersion === auftrag.version
+      if (this._istNotizZiel(auftrag.ziel) && unveraendert(this)) this.notizEditorSchliessen()
+      if (unveraendert(this.notizEntwuerfe[auftrag.ziel])) delete this.notizEntwuerfe[auftrag.ziel]
     },
-    /** Bricht die Bearbeitung ab und räumt den Editor weg — ohne zu speichern. */
+    /** Verwirft die Bearbeitung und schliesst den Editor. */
     notizVerwerfen() {
       this.notizEditorSchliessen()
     },
     notizEditorSchliessen() {
-      this.editorOffen = false
-      this.editorModus = null
-      this.aktiveNotizId = null
-      this.aktiveNotizText = ''
-      this.aktiveNotizOriginal = ''
-      this.aktiveNotizRevisionen = []
-      this.angezeigteVersion = null
+      delete this.notizEntwuerfe[this._zielKennung]
+      this._editorAnzeigen(null)
     },
     /**
      * Persistiert den Arbeitsstand: eine neue Notiz wird angelegt (POST), eine
@@ -335,62 +371,53 @@ export default {
      * leerer Text erzeugt/ändert nichts. Serialisiert, damit zwei schnelle
      * Aufrufe nicht zwei Notizen anlegen.
      */
-    notizSpeichern() {
-      this._notizKette = (this._notizKette || Promise.resolve()).then(() => this._notizSpeichernIntern())
+    notizSpeichern(auftrag = this._notizAuftrag()) {
+      this._notizKette = (this._notizKette || Promise.resolve()).then(() => this._notizSpeichernIntern(auftrag))
       return this._notizKette
     },
-    async _notizSpeichernIntern() {
-      const text = (this.aktiveNotizText || '').trim()
-      if (!text) return
-      if (this.aktiveNotizId === null) {
-        try {
-          const { data } = await axios.post(
-            generateUrl(`/apps/parlwin/${this.basisUrl}/notizen`),
-            { text, kategorie: this.kategorie, schluessel: this.schluessel }
-          )
-          this.aktiveNotizId = data.id
-          this._lokalHinzufuegen(data)
-          showSuccess('Notiz gespeichert')
-        } catch (e) {
-          showError('Fehler beim Speichern der Notiz')
-        }
-        return
-      }
-      // Bestehende Notiz aktualisieren — der Abschluss archiviert bei einer
-      // Änderung eine Revision (History). Leerer Text löscht nicht (dafür gibt es
-      // den Lösch-Knopf), damit kein Inhalt verloren geht.
+    async _notizSpeichernIntern(auftrag = this._notizAuftrag()) {
+      const { editor, text, ziel } = auftrag
+      if (!text) return true
+      const neu = editor.id === null
+      // Der Server archiviert bei einer Textänderung eine Revision.
+      // Leerer Text löscht nichts; dafür besteht eine eigene Löschaktion.
       try {
-        const { data } = await axios.put(
-          generateUrl(`/apps/parlwin/${this.basisUrl}/notizen/${this.aktiveNotizId}`),
-          { text, kategorie: this.kategorie, schluessel: this.schluessel }
+        const { data } = await axios[neu ? 'post' : 'put'](
+          generateUrl(`/apps/parlwin/${editor.basisUrl}/notizen${neu ? '' : '/' + editor.id}`),
+          { text, kategorie: editor.kategorie, schluessel: editor.schluessel }
         )
-        this._lokalAktualisieren(data)
+        if (neu) editor.id = data.id
+        const entwurf = this.notizEntwuerfe[ziel]
+        if (entwurf?.notizEditorStand === editor) {
+          entwurf.aktiveNotizId = editor.id
+          entwurf.aktiveNotizOriginal = text
+        }
+        if (this._istNotizZiel(ziel)) {
+          if (this.notizEditorStand === editor) {
+            this.aktiveNotizId = editor.id
+            this.aktiveNotizOriginal = text
+          }
+          if (neu) this._lokalHinzufuegen(data)
+          else this._lokalAktualisieren(data)
+        }
+        this._meldeGeschaeft(editor.basisUrl)
         showSuccess('Notiz gespeichert')
+        return true
       } catch (e) {
-        showError('Fehler beim Bearbeiten der Notiz')
+        showError(neu ? 'Die Notiz konnte nicht gespeichert werden' : 'Die Notiz konnte nicht geändert werden')
+        return false
       }
     },
     formatieredatum(datum) {
-      if (!datum) return ''
-      try {
-        return new Date(datum).toLocaleDateString('de-CH')
-      } catch {
-        return datum
-      }
+      return formatiereDatum(datum)
     },
     formatiereUhrzeit(wert) {
-      if (!wert) return ''
-      try {
-        return new Date(wert).toLocaleTimeString('de-CH', { hour: '2-digit', minute: '2-digit' })
-      } catch {
-        return ''
-      }
+      return formatiereUhrzeit(wert)
     },
   },
 }
 </script>
 
 <style scoped>
-/* Alle Notiz-Stile (pw-notizen-liste, pw-notiz-eintrag, …) kommen aus der
-   globalen style.scss — gleiche Elemente wie bisher beim Geschäft. */
+/* Die gemeinsamen Notizstile stehen in der globalen style.scss. */
 </style>

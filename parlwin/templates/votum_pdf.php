@@ -13,12 +13,8 @@ declare(strict_types=1);
  * } $_
  */
 
-// p() ist eine globale Nextcloud-Template-Funktion (escaping); muss nicht importiert werden.
-
-// Hilfsfunktion: HTML aus Datenbank ist von TipTap erzeugt und enthält
-// nur Tags aus dem von uns kontrollierten Whitelist (p, h2, h3, ul, ol, li,
-// blockquote, strong, em, u, s, a). Wir geben es 1:1 aus, damit die
-// Formatierung erhalten bleibt.
+// p() gibt Text mit der globalen Nextcloud-Template-Funktion maskiert aus.
+// Der Votumtext wird unten separat durch RichText in bereinigtes HTML umgewandelt.
 $votum = is_array($_['aktuellesVotum'] ?? null) ? $_['aktuellesVotum'] : null;
 $votumText = (string) ($votum['text'] ?? '');
 $titel = (string) ($_['titel'] ?? '');
@@ -29,6 +25,7 @@ $zustaendige = is_array($_['zustaendigkeiten'] ?? null) ? $_['zustaendigkeiten']
 $beschluss = is_array($_['letzterBeschluss'] ?? null) ? $_['letzterBeschluss'] : null;
 $datum = $votum['erstelltAm'] ?? (new \DateTimeImmutable())->format('Y-m-d H:i');
 $autor = (string) ($votum['autorName'] ?? '');
+$ausgedrucktAm = (new \DateTimeImmutable('now', new \DateTimeZone('UTC')))->format(DATE_ATOM);
 ?><!DOCTYPE html>
 <html lang="de">
 <head>
@@ -174,7 +171,7 @@ $autor = (string) ($votum['autorName'] ?? '');
             <div class="meta-wert">
                 <?php p((string) ($beschluss['aktionCode'] ?? '')); ?>
                 <?php if (!empty($beschluss['erstelltAm'])): ?>
-                    (<?php p((string) $beschluss['erstelltAm']); ?>)
+                    (<span data-parlwin-zeitpunkt="<?php p((string) $beschluss['erstelltAm']); ?>"><?php p((string) $beschluss['erstelltAm']); ?></span>)
                 <?php endif; ?>
             </div>
         </div>
@@ -187,66 +184,32 @@ $autor = (string) ($votum['autorName'] ?? '');
         <?php endif; ?>
         <div class="meta-zeile">
             <div class="meta-label">Stand</div>
-            <div class="meta-wert"><?php p((string) $datum); ?></div>
+            <div class="meta-wert" data-parlwin-zeitpunkt="<?php p((string) $datum); ?>"><?php p((string) $datum); ?></div>
         </div>
     </div>
 
     <h2 class="abschnitt">Wortlaut</h2>
     <div class="votum">
         <?php if (trim(strip_tags($votumText)) === ''): ?>
-            <p class="leer">— Noch kein Votum erfasst —</p>
+            <p class="leer">Noch kein Votum erfasst.</p>
         <?php else: ?>
             <?php
-            // Der Editor speichert Markdown; RichText wandelt es in HTML und
-            // bereinigt es anschliessend. Ohne die Wandlung stuende «**fett**»
-            // woertlich im PDF und jede Leerzeile waere verloren.
-            //
-            // Bereinigt wird immer: Der Text stammt zwar aus dem Editor, wird
-            // aber ueber die Schnittstelle gespeichert und ist damit frei
-            // waehlbar - erlaubt bleibt nur, was HtmlSanitizer auf seiner
-            // Positivliste fuehrt.
+            // RichText wandelt Markdown in HTML um und bereinigt auch direkt
+            // über die Schnittstelle gespeicherte Inhalte mit HtmlSanitizer.
             echo \OCA\ParliamentWinterthur\Service\RichText::alsHtml($votumText);
             ?>
         <?php endif; ?>
     </div>
 
     <footer class="fuss">
-        Parlament Winterthur · Geschäft <?php p($nummer !== '' ? $nummer : (string) ($titel !== '' ? $titel : $_['id'])); ?> · ausgedruckt am <?php p((new \DateTimeImmutable())->format('d.m.Y H:i')); ?>
+        Parlament Winterthur · Geschäft <?php p($nummer !== '' ? $nummer : (string) ($titel !== '' ? $titel : $_['id'])); ?> · ausgedruckt am <span data-parlwin-zeitpunkt="<?php p($ausgedrucktAm); ?>"><?php p($ausgedrucktAm); ?></span>
     </footer>
 
 <?php
-// CSP-Nonce fuer das Inline-Script. Ohne ihn blockiert die Content-Security-
-// Policy von Nextcloud das Script vollstaendig - dann oeffnet sich weder der
-// Druck-Dialog automatisch, noch wirkt der Knopf. Gleiches Muster wie in
-// main.php und admin.php.
+// Das Druckscript verwendet den CSP-Nonce der Antwort.
 $votumNonce = \OCP\Server::get(\OC\Security\CSP\ContentSecurityPolicyNonceManager::class)->getNonce();
+$druckScript = \OCP\Server::get(\OCP\IURLGenerator::class)->linkTo('parlwin', 'js/druck.js');
 ?>
-    <script nonce="<?php p($votumNonce); ?>">
-        // Druck-Dialog automatisch oeffnen, sobald die Schriftarten geladen sind.
-        // Der Benutzer kann dann im Dialog "Als PDF speichern" waehlen.
-        //
-        // Wichtig: der Dialog darf NIE ausbleiben. Frueher hing er allein an
-        // document.fonts.ready - loest dieses Versprechen nicht aus (etwa weil
-        // eine Schrift nicht geladen werden kann), oeffnete sich der Dialog gar
-        // nicht. Darum zusaetzlich ein Zeitlimit; gedruckt wird genau einmal.
-        window.addEventListener('load', function () {
-            var gedruckt = false;
-            function drucken() {
-                if (gedruckt) { return; }
-                gedruckt = true;
-                window.print();
-            }
-            if (document.fonts && document.fonts.ready) {
-                document.fonts.ready.then(drucken);
-            }
-            setTimeout(drucken, 500);
-        });
-
-        // Der Knopf braucht einen echten Listener: ein Inline-onclick waere
-        // durch dieselbe Content-Security-Policy blockiert und wirkungslos.
-        document.getElementById('druck-knopf').addEventListener('click', function () {
-            window.print();
-        });
-    </script>
+    <script nonce="<?php p($votumNonce); ?>" src="<?php p($druckScript); ?>"></script>
 </body>
 </html>

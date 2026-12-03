@@ -34,7 +34,7 @@
         </p>
 
         <p v-if="fs.mehrfachZugeteilt.length" class="pw-meldung warnung" data-mehrfach>
-          {{ mehrfachText(fs) }} — jedes Mitglied reicht nur eine Frage ein.
+          {{ mehrfachText(fs) }} Jedes Mitglied reicht nur eine Frage ein.
         </p>
       </article>
 
@@ -56,8 +56,7 @@
             @keydown.enter.prevent="bearbeiten(frage)"
             @keydown.space.prevent="bearbeiten(frage)"
           >
-            <!-- Derselbe Kartenkopf wie bei Geschäften, Vorstössen und Sitzungen:
-                 Kicker, Titel, Status-Pille. Die Frage IST der Titel. -->
+            <!-- Der gemeinsame Kartenkopf zeigt Urheber, Fragetext und Status. -->
             <div class="pw-data-card-header">
               <div>
                 <p class="pw-data-card-kicker">{{ frage.urheber.name || 'Ohne Angabe' }}</p>
@@ -80,7 +79,7 @@
               </div>
               <div class="pw-data-pair">
                 <span>Eingetragen</span>
-                <strong>{{ datumLang((frage.erstelltAm || '').slice(0, 10)) }}</strong>
+                <strong>{{ datumLang(frage.erstelltAm) }}</strong>
               </div>
               <div v-if="frage.kommentar" class="pw-data-pair">
                 <span>Kommentar</span>
@@ -94,11 +93,9 @@
       </ol>
     </template>
 
-    <!-- EIN Formular für Erstellen UND Bearbeiten (geteilter Code): Beim
-         Bearbeiten speichert jedes Feld sofort, deshalb gibt es keine Knöpfe und
-         ✕ schliesst nur. Beim Erstellen sammelt die Maske die Eingaben, und erst
-         «Speichern» legt die Frage an. Notizen hängen an einer bestehenden ID und
-         erscheinen deshalb erst danach. -->
+    <!-- Gemeinsames Formular zum Erstellen und Bearbeiten. Bestehende Fragen
+         speichern abgeschlossene Feldänderungen automatisch. Entwürfe werden
+         mit «Speichern» angelegt; Notizen benötigen die dabei erzeugte Frage-ID. -->
     <Teleport to="body">
       <div v-if="bearbeitung" class="pw-modal-overlay" @click.self="overlayKlick">
         <div class="pw-modal">
@@ -125,7 +122,7 @@
                 @change="feldSpeichern"
               ></textarea>
               <small class="pw-hinweis" :class="{ 'pw-negativ': zuLang }">
-                {{ zeichen }} / {{ maxZeichen }} Zeichen<template v-if="zuLang"> — bitte kürzen</template>
+                {{ zeichen }} / {{ maxZeichen }} Zeichen<template v-if="zuLang">. Bitte kürzen.</template>
               </small>
             </PwField>
             <PwField label="Kommentar">
@@ -220,7 +217,7 @@ import axios from '@nextcloud/axios'
 import { showError } from '@nextcloud/dialogs'
 import '@nextcloud/dialogs/style.css'
 import { getCurrentUser } from '@nextcloud/auth'
-import { vollerName, personKey } from '../utils'
+import { vollerName, personKey, formatiereDatum } from '../utils'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent'
@@ -288,8 +285,7 @@ export default {
     zuLang() {
       return this.zeichen > MAX_ZEICHEN
     },
-    // Wählbare Personen: aktive Fraktionsmitglieder mit Nextcloud-Benutzer —
-    // dieselbe Auswahl wie bei den Vorstössen.
+    // Wählbar sind aktive Mitglieder mit zugeordnetem Nextcloud-Benutzerkonto.
     mitgliederOptionen() {
       return this.mitglieder
         .filter(m => m.aktiv !== false && !!(m.nextcloudUid || m.nextcloud_uid))
@@ -333,6 +329,9 @@ export default {
     },
     datumLang(datum) {
       if (!datum) { return '—' }
+      if (/^\d{4}-\d{2}-\d{2}[ T]/.test(String(datum))) {
+        return formatiereDatum(datum, { day: 'numeric', month: 'long', year: 'numeric' })
+      }
       const [jahr, monat, tag] = String(datum).split('-').map(Number)
       if (!jahr || !monat || !tag) { return datum }
       return `${tag}. ${MONATE[monat - 1]} ${jahr}`
@@ -340,8 +339,7 @@ export default {
     statusLabel(code) {
       return (STATUS.find(s => s.value === code) || STATUS[0]).label
     },
-    // Dieselben drei Pillen wie bei den Vorstössen: erledigt, offen, abgelehnt,
-    // sonst neutral.
+    // Vorhandene Statusklassen zeigen eingereichte, neue und zurückgezogene Fragen.
     statusKlasse(code) {
       if (code === 'eingereicht') { return 'erledigt' }
       if (code === 'neu') { return 'offen' }
@@ -352,7 +350,7 @@ export default {
       const namen = fs.fragen
         .filter(f => f.einreicher.key && fs.mehrfachZugeteilt.includes(f.einreicher.key))
         .map(f => f.einreicher.name)
-      return [...new Set(namen)].join(', ') + ' hat mehr als eine Frage zugeteilt'
+      return 'Mehr als eine Frage ist folgenden Mitgliedern zugeteilt: ' + [...new Set(namen)].join(', ') + '.'
     },
     neueFragestunde() {
       this.neueStunde = { datum: '', titel: '' }
@@ -398,8 +396,7 @@ export default {
       this.bearbeitung = null
     },
     overlayKlick() {
-      // Beim Erstellen schliesst ein Klick daneben nicht — sonst gingen Eingaben
-      // verloren; beim Bearbeiten ist alles bereits gespeichert.
+      // Ein Klick neben den Dialog lässt einen noch ungespeicherten Entwurf offen.
       if (!this.istEntwurf) { this.schliessen() }
     },
     person(key) {

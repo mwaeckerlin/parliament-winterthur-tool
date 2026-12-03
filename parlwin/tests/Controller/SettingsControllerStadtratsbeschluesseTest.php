@@ -124,7 +124,7 @@ class SettingsControllerStadtratsbeschluesseTest extends TestCase
         $protokoll = $this->createStub(EreignisService::class);
         $protokoll->method('protokolliere')->willReturnCallback(
             function (...$argumente): Ereignis {
-                $this->protokoll[] = $argumente;
+                $this->protokoll[] = array_slice($argumente, 0, 6);
                 return new Ereignis();
             }
         );
@@ -182,6 +182,7 @@ class SettingsControllerStadtratsbeschluesseTest extends TestCase
             $this->createStub(IUserManager::class),
             $this->createStub(FraktionsraumService::class),
             $command,
+            $protokoll,
             $this->angemeldet('anna'),
         );
     }

@@ -58,7 +58,7 @@ describe('CSS-Farben: nur Variablen, keine harten Farbcodes', () => {
       for (const datei of dateien(wurzel, ['.vue', '.scss'])) {
         const css = ohneFunktionsfallbacks(styleInhalt(datei))
         const zeilen = ohneKommentare(css).split('\n')
-        zeilen.forEach((zeile, i) => {
+        zeilen.forEach((zeile) => {
           if (/#[0-9a-fA-F]{3,8}\b/.test(zeile)) {
             verstoesse.push(`${datei}: ${zeile.trim()}`)
           }

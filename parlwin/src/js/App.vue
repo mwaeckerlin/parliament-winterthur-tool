@@ -25,12 +25,7 @@
       </template>
     </NcAppNavigation>
 
-    <!-- F131: Vollbild. Der Knopf ist das Geschwister des Griffs, der die
-         Seitenleiste einklappt: dieselbe Komponente, derselbe Behälter,
-         dieselbe Ebene, dasselbe CSS — nur das Symbol ist ein anderes. Er
-         erscheint überall, wo der Browser das Vollbild anbietet; dieses nimmt
-         die Adressleiste des Browsers und seine Schaltflächen weg, und eine
-         Webseite darf dorthin nur auf eine Geste des Benutzers hin. -->
+    <!-- F131: Der Vollbildknopf steht neben dem Schalter der Seitenleiste; der Browser verlangt zum Öffnen eine Benutzeraktion. -->
     <Teleport v-if="vollbildKnopfZeigen" to=".app-navigation-toggle-wrapper" :disabled="!navigationBereit">
       <NcButton
         class="pw-vollbild-knopf"
@@ -165,8 +160,7 @@ export default {
     Changelog,
     Protokoll,
   },
-  // F150: Eine Liste der Geschäfte für «Kommissionen», «Geschäfte» und
-  // «Sitzungen»; ein Wechsel der Ansicht lädt sie nicht neu.
+  // F150: Die Ansichten verwenden denselben Geschäftsbestand auch nach einem Ansichtswechsel.
   provide() {
     return { [BESTAND_SCHLUESSEL]: this.geschaefteBestand }
   },
@@ -194,31 +188,21 @@ export default {
         { key: 'changelog', bezeichnung: 'Änderungsverlauf', icon: mdiHistory },
       ],
       unsubRealtime: null,
-      // F131: Vollbild. Der Knopf erscheint, wo der Browser es anbietet; er
-      // gewinnt die Adressleiste und die Schaltflächen des Browsers als Fläche
-      // dazu, und das nützt auf jedem Schirm.
       mdiFullscreen,
       mdiFullscreenExit,
       vollbildVerfuegbar: false,
       imVollbild: false,
-      // Der Knopf zieht zum Griff der Navigationsleiste; dessen Behälter gibt
-      // es erst, wenn die Leiste steht.
+      // Das Ziel des Teleport steht erst nach dem Aufbau der Navigation bereit.
       navigationBereit: false,
     }
   },
   computed: {
-    /**
-     * Der Knopf steht bei jeder Schirmhöhe, sobald der Browser ein Vollbild
-     * anbietet. Er nimmt die Adressleiste und die Schaltflächen des Browsers
-     * weg, und das nützt auf jedem Schirm.
-     */
     vollbildKnopfZeigen() {
       return this.vollbildVerfuegbar
     },
   },
   mounted() {
-    // Deep-Link: eine im URL-Hash genannte Ansicht direkt öffnen (z.B. …/#budget),
-    // und auf Vor-/Zurück-Navigation reagieren.
+    // Der URL-Hash öffnet eine Ansicht auch bei direktem Aufruf und Browsernavigation.
     this.ansichtAusHashAnwenden()
     window.addEventListener('hashchange', this.ansichtAusHashAnwenden)
     this.ladeMitglieder()
@@ -242,7 +226,6 @@ export default {
     if (typeof document !== 'undefined') { document.removeEventListener('fullscreenchange', this.vollbildGewechselt) }
   },
   methods: {
-    /** F131: Vollbild. Der Knopf erscheint, sobald der Browser das Vollbild anbietet. */
     vollbildEinrichten() {
       if (typeof document === 'undefined') { return }
       const el = document.documentElement
@@ -250,8 +233,7 @@ export default {
       this.imVollbild = !!document.fullscreenElement
       document.addEventListener('fullscreenchange', this.vollbildGewechselt)
     },
-    // Der Browser verlässt das Vollbild auch von sich aus, etwa mit der
-    // Zurück-Taste; der Knopf folgt diesem Zustand, statt ihn zu raten.
+    // Auch ein vom Browser beendetes Vollbild aktualisiert den Knopf.
     vollbildGewechselt() {
       this.imVollbild = !!document.fullscreenElement
     },
@@ -263,19 +245,15 @@ export default {
           await document.documentElement.requestFullscreen()
         }
       } catch (e) {
-        // Lehnt der Browser ab (keine Geste, Richtlinie des Geräts), bleibt
-        // alles, wie es war; der Zustand kommt aus dem Ereignis.
+        // Eine abgelehnte Vollbildanforderung ändert den vom Browser gemeldeten Zustand nicht.
       }
     },
-    // Ansicht wechseln und als Deep-Link in den URL-Hash schreiben (direkt
-    // aufrufbar und teilbar, z.B. für Design-Scans einzelner Seiten).
     ansichtWechseln(key) {
       this.aktiveAnsicht = key
       if (window.location.hash.replace(/^#/, '') !== key) {
         window.location.hash = key
       }
     },
-    // Ansicht aus dem URL-Hash übernehmen, wenn er einen gültigen Bereich nennt.
     ansichtAusHashAnwenden() {
       const key = window.location.hash.replace(/^#/, '')
       if (key && this.ansichten.some(a => a.key === key) && this.aktiveAnsicht !== key) {
@@ -314,7 +292,7 @@ export default {
       }
     },
     async ladeGeschaefte() {
-      // Wird durch Geschaeftsliste selbst geladen; hier nur als Hook
+      // Die Geschäftsliste lädt ihre Daten selbst; der Ereignisempfänger bleibt kompatibel.
     },
     handleRealtimeEvent(event) {
       const type = event?.type || ''

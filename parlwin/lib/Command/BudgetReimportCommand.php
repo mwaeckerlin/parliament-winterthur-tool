@@ -79,12 +79,15 @@ class BudgetReimportCommand extends Command
         if ($jahr < 2000 || $jahr > 2100) {
             return Command::FAILURE;
         }
-        if ($purge) {
-            $this->antraege->deleteByJahr($jahr);
-            $this->verteilungen->deleteByJahr($jahr);
-        }
         try {
-            $this->import->importiereJahr($jahr);
+            if ($purge) {
+                $this->import->importiereJahr($jahr, false, function () use ($jahr): void {
+                    $this->antraege->deleteByJahr($jahr);
+                    $this->verteilungen->deleteByJahr($jahr);
+                });
+            } else {
+                $this->import->importiereJahr($jahr);
+            }
         } catch (\Throwable $e) {
             $this->ereignisse->protokolliere('fehler', 'budget', false,
                 'Budget ' . $jahr . ' neu einlesen fehlgeschlagen (occ)', $e->getMessage(), 'occ');

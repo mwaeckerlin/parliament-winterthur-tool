@@ -52,6 +52,8 @@ function pruefen({ fenster, ab, alles }) {
     env: {
       ...process.env,
       PATH: `${path.join(basis, 'bin')}:${process.env.PATH}`,
+      // Der Abschnitt läuft wie innerhalb des Testlaufs, ohne neuen Lauf über tests/regression/direkt.mjs.
+      PARLWIN_REGRESSION_INTERN: '1',
       PARLWIN_ZUSTAND_DIR: zustand,
       COMPOSE_PROJECT_NAME: 'parlwin_gegenstelle_test',
       FAKE_LOG_FENSTER: path.join(basis, 'fenster.log'),

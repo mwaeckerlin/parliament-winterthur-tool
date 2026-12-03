@@ -1,25 +1,23 @@
 {
   "license": "MIT",
   "require": {
-    "php": ">=8.0",
+    "php": ">=8.2",
     "ext-dom": "*",
     "ext-json": "*",
     "ext-libxml": "*",
-    "league/commonmark": "^2.7 <2.10.5",
-    "smalot/pdfparser": "^2.0"
+    "league/commonmark": "^2.7 <2.10.8",
+    "smalot/pdfparser": "^2.0 <2.14.0"
   },
   "require-dev": {
-    "phpunit/phpunit": "^13.0 <13.4",
+    "phpunit/phpunit": "^13.0 <13.4.8",
     "nextcloud/coding-standard": "^1.1"
   },
   "conflict": {
-    "nette/schema": ">=1.4.0",
-    "phpunit/php-code-coverage": ">=14.5.0",
-    "sebastian/git-state": ">=1.1.0",
-    "symfony/polyfill-mbstring": ">=1.43.1"
+    "nikic/php-parser": ">=5.10.0",
+    "php-cs-fixer/shim": ">=3.95.32"
   },
   "extra": {
-    "comment-obergrenzen": "Die Obergrenzen unter «require», «require-dev» und «conflict» halten jede Fassung fern, die beim Festlegen jünger als zwei Wochen war, also nach dem 2026-10-20 erschien. Entfernt wird eine Obergrenze, sobald die Fassungen, die sie ausschliesst, mindestens zwei Wochen alt sind; danach erzeugt `npm run composer:update -- --lock` die composer.lock neu und prüft sie mit composer audit. Nachprüfen am 2026-11-16."
+    "comment-obergrenzen": "Die Obergrenzen unter «require», «require-dev» und «conflict» halten jede Fassung fern, die beim Festlegen jünger als zwei Wochen war, also nach dem 2026-11-16 erschien. Gemessen am 2026-11-30 auf packagist.org: league/commonmark 2.10.7 (2026-10-31) ist die neueste ältere Fassung, 2.10.8 erschien am 2026-11-24, ab 2026-12-08 alt genug; smalot/pdfparser 2.13.1 (2026-10-13), 2.14.0 erschien am 2026-11-27, ab 2026-12-11; phpunit/phpunit 13.4.7 (2026-11-13), 13.4.8 erschien am 2026-11-19, ab 2026-12-03; nikic/php-parser 5.9.0 (2026-09-13), 5.10.0 erschien am 2026-11-28, ab 2026-12-12; php-cs-fixer/shim 3.95.31 (2026-11-16, 21:05 UTC), 3.95.32 erschien am 2026-11-17 um 18:09 UTC, ab 2026-12-01 18:09 UTC. Jede Obergrenze steht auf der neuesten Fassung, die beim Festlegen alt genug war. Entfernt wird eine Obergrenze, sobald die Fassungen, die sie ausschliesst, mindestens zwei Wochen alt sind; danach erzeugt `npm run composer:update -- --lock` die composer.lock neu und prüft sie mit composer audit. Nachprüfen am 2026-12-08."
   },
   "autoload": {
     "psr-4": {

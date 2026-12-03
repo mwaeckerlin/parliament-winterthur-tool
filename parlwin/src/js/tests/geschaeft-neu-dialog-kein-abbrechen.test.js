@@ -30,7 +30,7 @@ describe('Formulare mit Absende-Knopf bieten auch einen Abbruch', () => {
 
   it('das Formular für eine neue Sitzung bietet «Erstellen» und «Abbrechen»', () => {
     const q = inhalt('Sitzungsliste.vue')
-    expect(q, '«Erstellen» fehlt im Sitzungsformular').toMatch(/>\s*\{\{ neuerSitzungLaden \? 'Erstellt …' : 'Erstellen' \}\}\s*</)
+    expect(q, '«Erstellen» fehlt im Sitzungsformular').toMatch(/>\s*\{\{ neuerSitzungLaden \? 'Wird erstellt\\u00a0…' : 'Erstellen' \}\}\s*</)
     expect(q, '«Abbrechen» fehlt im Sitzungsformular').toMatch(/>\s*Abbrechen\s*</)
   })
 

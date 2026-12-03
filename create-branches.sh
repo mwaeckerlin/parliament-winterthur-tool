@@ -77,9 +77,11 @@ for version in "${VERSIONS[@]}"; do
     grep -q "^FROM mwaeckerlin/nextcloud:nginx-nc${version}$" Dockerfile.nginx \
         || { echo "FROM-Zeile in Dockerfile.nginx nicht gesetzt" >&2; exit 1; }
 
+    python3 scripts/sync-example-images.py --branch "$branch"
+
     date > rebuilt
 
-    git add Dockerfile.php-fpm Dockerfile.nginx rebuilt
+    git add Dockerfile.php-fpm Dockerfile.nginx example/docker-compose.yml rebuilt
     if ! git diff --cached --quiet; then
         git commit -m "Build parlwin images for Nextcloud ${version}"
     fi

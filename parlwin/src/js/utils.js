@@ -68,6 +68,112 @@ export function markdownZuHtml(text) {
   return DOMPurify.sanitize(markdownRenderer.render(String(text)))
 }
 
+/** Das Repository, in dem die Dateien liegen, auf die das README relativ verweist. */
+export const REPOSITORY_URL = 'https://github.com/mwaeckerlin/parliament-winterthur-tool'
+/** Ordner im Repository und im App-Verzeichnis, aus dem die App ihre Bilder ausliefert. */
+export const APP_BILDER_ORDNER = 'parlwin/img/'
+const README_ID_VORSATZ = 'anleitung-'
+
+function hatSchema(adresse) {
+  return /^[a-z][a-z0-9+.-]*:/i.test(adresse) || adresse.startsWith('//')
+}
+
+/** Der Anker einer Überschrift wie bei GitHub: klein, ohne Satzzeichen, Leerzeichen als Bindestrich. */
+export function ueberschriftAnker(text) {
+  return String(text).trim().toLowerCase()
+    .replace(/[^\p{L}\p{N}\s-]/gu, '')
+    .replace(/\s/g, '-')
+}
+
+/** Der relative Pfad ohne «./», oder null, wenn er das Repository verlässt oder leer ist. */
+function repositoryPfad(adresse) {
+  const pfad = adresse.replace(/^(\.\/)+/, '')
+  if (!pfad || pfad.startsWith('/') || pfad.split('/').includes('..')) return null
+  return pfad
+}
+
+function zuText(token, inhalt) {
+  token.type = 'text'
+  token.tag = ''
+  token.attrs = null
+  token.content = inhalt
+  token.children = null
+}
+
+/**
+ * Regeln nur für das README: Überschriften tragen eine Kennung, Verweise
+ * innerhalb der Seite führen zu ihr, relative Verweise auf Dateien führen ins
+ * Repository, relative Bilder aus `parlwin/img/` kommen aus der App; jedes
+ * andere relative Bild und jeder Verweis, der das Repository verlässt, steht
+ * als Text da, weil das Image nur `parlwin/` ausliefert.
+ */
+function readmeRegeln(md, { bildUrl }) {
+  md.core.ruler.push('readme_regeln', (state) => {
+    const vergeben = new Map()
+    const tokens = state.tokens
+    for (let i = 0; i < tokens.length; i++) {
+      const token = tokens[i]
+      if (token.type === 'heading_open' && tokens[i + 1]?.type === 'inline') {
+        const anker = ueberschriftAnker(tokens[i + 1].content)
+        if (anker) {
+          const anzahl = vergeben.get(anker) || 0
+          vergeben.set(anker, anzahl + 1)
+          token.attrSet('id', README_ID_VORSATZ + anker + (anzahl ? `-${anzahl}` : ''))
+        }
+      }
+      if (token.type !== 'inline') continue
+      let offen = null
+      for (const kind of token.children) {
+        if (kind.type === 'link_open') {
+          const href = kind.attrGet('href') || ''
+          offen = { kind, ende: null }
+          if (href.startsWith('#')) {
+            kind.attrSet('href', '#' + README_ID_VORSATZ + href.slice(1))
+          } else if (hatSchema(href)) {
+            kind.attrSet('target', '_blank')
+            kind.attrSet('rel', 'noopener noreferrer')
+          } else {
+            const pfad = repositoryPfad(href)
+            if (pfad === null) {
+              offen.text = true
+              zuText(kind, '')
+            } else {
+              kind.attrSet('href', `${REPOSITORY_URL}/blob/master/${pfad}`)
+              kind.attrSet('target', '_blank')
+              kind.attrSet('rel', 'noopener noreferrer')
+            }
+          }
+        } else if (kind.type === 'link_close' && offen) {
+          if (offen.text) zuText(kind, '')
+          offen = null
+        } else if (kind.type === 'image') {
+          const src = kind.attrGet('src') || ''
+          if (hatSchema(src)) continue
+          const pfad = repositoryPfad(src)
+          if (pfad !== null && pfad.startsWith(APP_BILDER_ORDNER) && bildUrl) {
+            kind.attrSet('src', bildUrl(pfad.slice(APP_BILDER_ORDNER.length)))
+          } else {
+            zuText(kind, kind.content)
+          }
+        }
+      }
+    }
+  })
+}
+
+/**
+ * Das README als HTML für die Bedienungsanleitung. Gesäubert wird wie bei den
+ * Notizen; zusätzlich bleibt `target` erhalten, damit Verweise ins Repository
+ * in einem neuen Fenster öffnen. `bildUrl(name)` liefert die Adresse eines
+ * Bildes aus `parlwin/img/`.
+ */
+export function readmeZuHtml(text, { bildUrl } = {}) {
+  if (!text) return ''
+  const md = new MarkdownIt({ html: false, linkify: true, breaks: true })
+  readmeRegeln(md, { bildUrl })
+  return DOMPurify.sanitize(md.render(String(text)), { ADD_ATTR: ['target'] })
+}
+
 // Prioritätsstufen für Geschäfte UND Vorstösse; der Standard ist nicht gesetzt (leer).
 export const PRIORITAETEN = [
   { value: 'hoch', label: 'Hoch' },
@@ -115,4 +221,37 @@ export function titelAehnlichkeit(a, b) {
   let gemeinsam = 0
   wa.forEach(w => { if (wb.has(w)) gemeinsam++ })
   return gemeinsam
+}
+
+// SQL-Zeitstempel aus der API sind UTC. Ein Datum ohne Uhrzeit ist ein Kalendertag.
+function datumFuerAnzeige(wert) {
+  const nurDatum = typeof wert === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(wert)
+  let quelle = wert
+  if (typeof quelle === 'string') {
+    quelle = quelle.replace(/^(\d{2})\.(\d{2})\.(\d{4}) (\d{2}:\d{2}(?::\d{2})?)$/, '$3-$2-$1T$4Z')
+    quelle = quelle.replace(/^(\d{4}-\d{2}-\d{2}) /, '$1T')
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(quelle)) quelle += 'Z'
+  }
+  return { datum: new Date(quelle), nurDatum }
+}
+
+export function formatiereDatum(wert, optionen = {}) {
+  if (!wert) return ''
+  const { datum, nurDatum } = datumFuerAnzeige(wert)
+  if (Number.isNaN(datum.getTime())) return wert
+  return datum.toLocaleDateString('de-CH', { ...optionen, ...(nurDatum ? { timeZone: 'UTC' } : {}) })
+}
+
+export function formatiereUhrzeit(wert) {
+  if (!wert) return ''
+  const { datum, nurDatum } = datumFuerAnzeige(wert)
+  if (nurDatum || Number.isNaN(datum.getTime())) return ''
+  return datum.toLocaleTimeString('de-CH', { hour: '2-digit', minute: '2-digit' })
+}
+
+export function formatiereZeitpunkt(wert) {
+  if (!wert) return '—'
+  const { datum, nurDatum } = datumFuerAnzeige(wert)
+  if (Number.isNaN(datum.getTime())) return wert
+  return nurDatum ? formatiereDatum(wert) : datum.toLocaleString('de-CH')
 }

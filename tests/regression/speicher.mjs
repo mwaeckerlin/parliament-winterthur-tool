@@ -6,11 +6,35 @@
 // Entwicklungsumgebung also in deren Scope mit memory.high und memory.max.
 import fs from 'node:fs'
 import path from 'node:path'
-import { ABLAGE, lesen, melden } from './hilfen.mjs'
+import { ABLAGE, lesen, melden, LaufFehler, warte } from './hilfen.mjs'
+import { stackBudget } from './ressourcen.mjs'
 
 const VERLAUF = path.join(ABLAGE, 'speicher.jsonl')
 // Was neben einem Stack mindestens frei bleibt.
 export const RESERVE = 8 * 1024 ** 3
+
+export const LOKAL_BEDARF = 2 * 1024 ** 3
+
+// Wer in der Warteschlange läuft, hält sie, solange er wartet. Fehlt der Speicher, wartet
+// der Lauf darum nur kurz und endet dann mit dem Grund, statt die Warteschlange
+// neun Minuten lang für andere Läufe zu sperren (gemessen: drei Läufe warteten 9 bis
+// 13 Minuten, und der Speicher blieb die ganze Zeit 0,2 GiB unter der Grenze).
+// Den Wiederholungsversuch stellt der Aufrufer des Laufs neu in die Warteschlange.
+export const WARTEN_VERSUCHE = 3
+export const WARTEN_INTERVALL = 10_000
+
+/** Der Aufrufer setzt den Bedarf aus seinen tatsächlichen Containergrenzen. */
+export async function vorStart(anlass, bedarf, { lokal = false, versuche = WARTEN_VERSUCHE, intervall = WARTEN_INTERVALL } = {}) {
+  if (!process.env.PACTA_LOCK_HOLDER_MACHINE) return
+  const waechter = new Waechter()
+  for (let versuch = 0; versuch < versuche; versuch++) {
+    const entscheid = waechter.startErlaubt(bedarf, { lokal })
+    if (entscheid.erlaubt) return
+    melden(`[speicher] ${anlass} wartet: ${entscheid.grund}`)
+    if (versuch + 1 < versuche) await warte(intervall)
+  }
+  throw new LaufFehler(`${anlass}: vor dem Start fehlt Speicher für den Bedarf und 8GiB Reserve`)
+}
 
 export function memAvailable() {
   const text = fs.readFileSync('/proc/meminfo', 'utf8')
@@ -75,7 +99,10 @@ export class Waechter {
   messen(anlass = 'verlauf') {
     const s = scope()
     const eintrag = { zeit: new Date().toISOString(), anlass, memAvailable: memAvailable(), scope: s, stacks: {} }
-    for (const p of this.projekte) eintrag.stacks[p] = stackSpeicher(p)
+    for (const p of this.projekte) {
+      eintrag.stacks[p] = stackSpeicher(p)
+      this.bedarf = Math.max(this.bedarf, eintrag.stacks[p].gesamt)
+    }
     fs.appendFileSync(VERLAUF, `${JSON.stringify(eintrag, (k, v) => (v === Infinity ? 'max' : v))}\n`)
     const stacks = Object.entries(eintrag.stacks).map(([p, v]) => `${p}=${GiB(v.gesamt)}`).join(' ')
     melden(`[speicher] ${anlass}: MemAvailable=${GiB(eintrag.memAvailable)} memory.current=${GiB(s.current)} memory.high=${GiB(s.high)} memory.max=${GiB(s.max)} events.high=${s.ereignisse.high ?? '?'} events.oom_kill=${s.ereignisse.oom_kill ?? '?'} ${stacks}`)
@@ -105,14 +132,34 @@ export class Waechter {
   stackErlaubt() {
     const frei = memAvailable()
     if (!this.bedarf) return { erlaubt: false, grund: 'noch kein Bedarf eines Stacks gemessen' }
-    const danach = frei - this.bedarf
-    return { erlaubt: danach >= RESERVE, grund: `MemAvailable ${GiB(frei)} minus Bedarf ${GiB(this.bedarf)} = ${GiB(danach)}, verlangt ${GiB(RESERVE)}` }
+    const bedarf = stackBudget()
+    const rest = this.restBudget()
+    const danach = frei - bedarf - rest
+    return { erlaubt: danach >= RESERVE, grund: `MemAvailable ${GiB(frei)} minus neues Budget ${GiB(bedarf)} und verbleibende Zusagen ${GiB(rest)} = ${GiB(danach)}, verlangt ${GiB(RESERVE)}` }
   }
 
-  /** Darf ein weiterer lokaler Prozess starten? Unter 90% von memory.high. */
-  lokalErlaubt() {
+  restBudget(ohne = '') {
+    let rest = 0
+    for (const projekt of this.projekte) {
+      if (projekt !== ohne) rest += Math.max(0, stackBudget() - stackSpeicher(projekt).gesamt)
+    }
+    return rest
+  }
+
+  /** Prüft den vollständigen zusätzlichen Bedarf vor einem Start. */
+  startErlaubt(bedarf, { lokal = false } = {}) {
+    if (!Number.isSafeInteger(bedarf) || bedarf <= 0) throw new LaufFehler('Der zusätzliche Speicherbedarf muss eine positive Bytezahl sein')
+    const frei = memAvailable()
+    if (frei - bedarf < RESERVE) return { erlaubt: false, grund: `MemAvailable ${GiB(frei)} minus Bedarf ${GiB(bedarf)} unterschreitet ${GiB(RESERVE)}` }
+    if (!lokal) return { erlaubt: true, grund: 'Hostreserve bleibt erhalten' }
     const s = scope()
-    if (!s.high || s.high === Infinity || s.current === null) return true
-    return s.current < 0.9 * s.high
+    const grenze = Math.min(s.high ?? 0, s.max ?? 0)
+    if (s.current === null || !grenze) return { erlaubt: false, grund: 'Die Speichermessung des eigenen Scopes fehlt' }
+    if (s.current + bedarf > grenze || (Number.isFinite(s.high) && s.current + bedarf > 0.9 * s.high)) return { erlaubt: false, grund: `Scope ${GiB(s.current)} plus Bedarf ${GiB(bedarf)} überschreitet die zulässige Grenze` }
+    return { erlaubt: true, grund: 'Hostreserve und Scope reichen für den zusätzlichen Bedarf' }
+  }
+
+  lokalErlaubt(bedarf = LOKAL_BEDARF) {
+    return this.startErlaubt(bedarf, { lokal: true }).erlaubt
   }
 }

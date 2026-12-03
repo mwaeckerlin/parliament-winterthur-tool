@@ -16,8 +16,8 @@
         <button type="button" class="pw-wysiwyg__btn" :class="{ aktiv: editor.isActive('bulletList') }" title="Aufzählung" @mousedown.prevent @click.prevent="editor.chain().focus().toggleBulletList().run()"><PwWysiwygIcon name="bulletList" /></button>
         <button type="button" class="pw-wysiwyg__btn" :class="{ aktiv: editor.isActive('orderedList') }" title="Nummerierte Liste" @mousedown.prevent @click.prevent="editor.chain().focus().toggleOrderedList().run()"><PwWysiwygIcon name="orderedList" /></button>
         <button type="button" class="pw-wysiwyg__btn" :class="{ aktiv: editor.isActive('blockquote') }" title="Zitat" @mousedown.prevent @click.prevent="editor.chain().focus().toggleBlockquote().run()"><PwWysiwygIcon name="blockquote" /></button>
-        <button type="button" class="pw-wysiwyg__btn" :class="{ aktiv: editor.isActive('code') }" title="Code (verbatim)" @mousedown.prevent @click.prevent="editor.chain().focus().toggleCode().run()"><PwWysiwygIcon name="code" /></button>
-        <button type="button" class="pw-wysiwyg__btn" :class="{ aktiv: editor.isActive('codeBlock') }" title="Code-Block (verbatim)" @mousedown.prevent @click.prevent="editor.chain().focus().toggleCodeBlock().run()"><PwWysiwygIcon name="codeBlock" /></button>
+        <button type="button" class="pw-wysiwyg__btn" :class="{ aktiv: editor.isActive('code') }" title="Code im Text" @mousedown.prevent @click.prevent="editor.chain().focus().toggleCode().run()"><PwWysiwygIcon name="code" /></button>
+        <button type="button" class="pw-wysiwyg__btn" :class="{ aktiv: editor.isActive('codeBlock') }" title="Codeblock" @mousedown.prevent @click.prevent="editor.chain().focus().toggleCodeBlock().run()"><PwWysiwygIcon name="codeBlock" /></button>
       </div>
       <div class="pw-wysiwyg__gruppe">
         <button type="button" class="pw-wysiwyg__btn" :class="{ aktiv: editor.isActive('link') }" title="Link einfügen / bearbeiten" @mousedown.prevent @click.prevent="linkSetzen"><PwWysiwygIcon name="link" /></button>
@@ -39,7 +39,7 @@
           <PwWysiwygIcon name="pdf" />
         </a>
       </div>
-      <span v-if="imVerlauf" class="pw-wysiwyg__status">Ältere Fassung – nur Ansicht</span>
+      <span v-if="imVerlauf" class="pw-wysiwyg__status">Ältere Fassung, schreibgeschützt</span>
       <span v-else-if="status" class="pw-wysiwyg__status">{{ status }}</span>
     </div>
     <editor-content :editor="editor" class="pw-wysiwyg__editor" />
@@ -63,23 +63,20 @@ export default {
     editable: { type: Boolean, default: true },
     placeholder: { type: String, default: '' },
     /**
-     * Die Beschriftung des Schreibbereichs. Der Editor ist ein
-     * `contenteditable`, also kein Feld, das ein `<label for="…">` benennen
-     * kann; dieser Name steht am Bereich selbst und ist das, was ein
-     * Vorleseprogramm sagt und was eine Prüfung über die Beschriftung findet.
+     * Zugänglicher Name direkt am editierbaren Bereich. Ein contenteditable
+     * wird über aria-label statt über ein zugeordnetes Formularlabel benannt.
      */
     ariaLabel: { type: String, default: '' },
     status: { type: String, default: '' },
     pdfHref: { type: String, default: '' },
     pdfTitle: { type: String, default: '' },
-    /** Archivierte Vorversionen (älteste zuerst) — ermöglichen das Blättern im Verlauf. */
+    /** Archivierte Vorversionen, älteste zuerst, für den Versionsverlauf. */
     revisionen: { type: Array, default: () => [] },
   },
   emits: ['update:modelValue', 'blur', 'versionAngezeigt'],
   data() {
-    // revisionIndex === null → aktuelle (neueste) Fassung.
-    // arbeitstext: der beim Beginn des Blätterns festgehaltene Bearbeitungsstand.
-    // Er – nicht die zuletzt gespeicherte Fassung (modelValue) – kommt beim » zurück.
+    // revisionIndex ist bei der aktuellen Fassung null. arbeitstext hält den
+    // Bearbeitungsstand vor dem Blättern fest und stellt ihn danach wieder her.
     return { editor: null, revisionIndex: null, arbeitstext: null }
   },
   computed: {
@@ -97,9 +94,7 @@ export default {
       if (!this.editor || this.imVerlauf) return
       const aktuell = this.editor.storage.markdown.getMarkdown()
       if (neu === aktuell) return
-      // Tiptap v3: emitUpdate steckt im Options-Objekt (der frühere 2. Boolean-Param
-      // wird ignoriert). Ohne { emitUpdate: false } feuert onUpdate und überschriebe
-      // den Arbeitsstand der übergeordneten Ansicht.
+      // emitUpdate: false verhindert, dass die Übernahme selbst eine Änderung meldet.
       this.editor.commands.setContent(neu || '', { emitUpdate: false })
     },
     editable(neu) {
@@ -120,10 +115,7 @@ export default {
         Markdown.configure({ html: true, transformPastedText: true, transformCopiedText: true }),
       ],
       onUpdate: ({ editor }) => {
-        // Beim Blättern zeigt der Editor eine ältere Fassung an; dieser Inhalt ist
-        // NICHT der Arbeitsstand und darf ihn in der übergeordneten Ansicht nicht
-        // überschreiben. (Zusätzliche Absicherung zu { emitUpdate: false }, das je
-        // nach Tiptap-Interna nicht in jedem Fall greift.)
+        // Historische Fassungen dürfen den Arbeitsstand der Elternansicht nicht ändern.
         if (this.imVerlauf) return
         this.$emit('update:modelValue', editor.storage.markdown.getMarkdown() || '')
       },
@@ -138,14 +130,8 @@ export default {
   },
   methods: {
     /**
-     * Behandelt den Fokus-Verlust des Editors.
-     *
-     * - Beim Blättern im Verlauf (imVerlauf) darf KEIN Speichern ausgelöst werden:
-     *   der Wechsel in eine ältere Fassung setzt den Editor per setEditable(false)
-     *   read-only, was einen programmatischen Blur auslöst (Back-Pfeil → sofortiges
-     *   «Notiz gespeichert»). Das ist kein echtes Verlassen des Feldes.
-     * - Ein Klick auf die eigene Toolbar (relatedTarget im eigenen Element) ist
-     *   ebenfalls kein Verlassen — er darf weder speichern noch den Text verwerfen.
+     * Meldet das Verlassen des Editors. Versionswechsel und Fokuswechsel
+     * innerhalb der eigenen Werkzeugleiste lösen keine Speicherung aus.
      */
     handleBlur(event) {
       if (this.imVerlauf) return
@@ -159,8 +145,7 @@ export default {
      */
     versionZurueck() {
       if (this.revisionIndex === null) {
-        // Beginn des Blätterns: den aktuellen Bearbeitungsstand festhalten, damit
-        // » ihn (und nicht die zuletzt gespeicherte Fassung) wiederherstellt.
+        // Den aktuellen Bearbeitungsstand vor dem ersten Versionswechsel sichern.
         this.arbeitstext = this.editor?.storage.markdown.getMarkdown() || ''
       }
       const ziel = this.revisionIndex === null
@@ -178,23 +163,20 @@ export default {
       }
       this.zeigeVersion(ziel)
     },
-    /** Ältere Fassungen sind nur Ansicht — bearbeitet wird immer der Arbeitsstand. */
+    /** Zeigt eine archivierte Fassung schreibgeschützt an. */
     zeigeVersion(index) {
       if (!this.editor) return
       this.revisionIndex = index
       this.editor.setEditable(false)
-      // { emitUpdate: false } (Tiptap v3): Blättern darf den Arbeitsstand der
-      // übergeordneten Ansicht NICHT überschreiben – sonst würde beim Ok/Restore die
-      // angezeigte alte Fassung statt des Arbeitsstands gespeichert.
+      // Der Versionswechsel meldet keine Änderung des Arbeitsstands.
       this.editor.commands.setContent(this.revisionen[index]?.text || '', { emitUpdate: false })
-      // Der übergeordneten Ansicht mitteilen, welche alte Fassung angezeigt wird
-      // (für den Restore beim expliziten Ok).
+      // Die Elternansicht erhält die angezeigte Fassung für eine explizite Wiederherstellung.
       this.$emit('versionAngezeigt', this.revisionen[index]?.text ?? '')
     },
     zeigeNeueste() {
       if (!this.editor) return
       this.revisionIndex = null
-      // Den festgehaltenen Arbeitsstand zurückholen, NICHT die gespeicherte Fassung.
+      // Den vor dem Blättern festgehaltenen Bearbeitungsstand zurückholen.
       const stand = this.arbeitstext ?? this.modelValue ?? ''
       this.editor.commands.setContent(stand, { emitUpdate: false })
       this.editor.setEditable(this.editable)
@@ -203,7 +185,7 @@ export default {
     linkSetzen() {
       const aktuell = this.editor.getAttributes('link').href || ''
       // eslint-disable-next-line no-alert
-      const url = window.prompt('Link-URL (leer = entfernen)', aktuell)
+      const url = window.prompt('Linkadresse eingeben. Ein leeres Feld entfernt den Link.', aktuell)
       if (url === null) return
       if (url === '') {
         this.editor.chain().focus().extendMarkRange('link').unsetLink().run()

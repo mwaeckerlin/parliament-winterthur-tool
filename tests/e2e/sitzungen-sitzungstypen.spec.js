@@ -255,7 +255,7 @@ async function findeParlamentsSitzungMitGeschaeft(page) {
 
 /** Stellt sicher, dass die «Nur zukünftige»-Filterschaltung aus ist (alle Sitzungen sichtbar). */
 async function zeigeAlleSitzungen(page) {
-  const sw = page.locator('#pw-filter-slot .checkbox-radio-switch')
+  const sw = page.locator('#pw-filter-slot .checkbox-radio-switch').filter({ hasText: 'Nur zukünftige Sitzungen' })
   await sw.waitFor({ state: 'visible', timeout: 30_000 })
   const istAn = ((await sw.getAttribute('class')) || '').includes('checkbox-radio-switch--checked')
   if (istAn) {
@@ -540,7 +540,7 @@ test.describe('Sitzungstypen', () => {
 
     // Kein Treffer → Hinweis-Text erscheint.
     await suche.fill(`zzz-nichts-${stamp}`)
-    await expect(page.locator('.pw-hinweis', { hasText: 'Keine Sitzungstypen vorhanden' })).toBeVisible({ timeout: 15_000 })
+    await expect(page.locator('.pw-hinweis', { hasText: 'Keine Sitzungstypen gefunden' })).toBeVisible({ timeout: 15_000 })
 
     // Suche nach Name.
     await suche.fill(name)
@@ -796,7 +796,7 @@ test.describe('Sitzungen: Liste, Filter und Suche', () => {
     await login(page, USER)
     await gotoView(page, 'Sitzungen')
 
-    const sw = page.locator('#pw-filter-slot .checkbox-radio-switch')
+    const sw = page.locator('#pw-filter-slot .checkbox-radio-switch').filter({ hasText: 'Nur zukünftige Sitzungen' })
     await sw.waitFor({ state: 'visible', timeout: 30_000 })
     await expect(sw).toHaveClass(CHECKED)
     // Mit Filter AN sind keine vergangenen (abgeschwächten) Karten sichtbar.
@@ -898,7 +898,7 @@ test.describe('Sitzungen: Öffnen und Traktanden', () => {
     await expect(k1.locator('.pw-tabelle-intern')).toContainText(trTitel)
 
     const k2 = await oeffneSitzung(page, s2.id)
-    await expect(k2.getByText('Keine Traktanden vorhanden.')).toBeVisible()
+    await expect(k2.getByText('Keine Traktanden für diese Auswahl.')).toBeVisible()
     expect(jsFehler, `JS-Fehler: ${jsFehler.join(' | ')}`).toEqual([])
   })
 
@@ -1147,6 +1147,58 @@ test.describe('Sitzungsnotiz: haftet am Geschäft', () => {
   // Breites Viewport erzwingt die Traktanden-Tabellendarstellung (siehe oben).
   test.use({ viewport: { width: 1600, height: 1000 } })
 
+  test('Gespeicherte Traktandumsnotizen behalten UTC und zeigen den lokalen Zeitpunkt im geöffneten Geschäft', async ({ page, browser }) => {
+    expect(new URL(API).hostname).toBe('nextcloud-nginx')
+    await login(page, USER)
+    const treffer = await findeParlamentsSitzungMitGeschaeft(page)
+    expect(treffer).not.toBeNull()
+    const pfad = `/sitzungen/${treffer.sitzungId}/traktanden`
+    const traktanden = await apiGet(page, pfad)
+    const traktandum = traktanden.find(eintrag => Number(eintrag.geschaeftId) === Number(treffer.geschaeftId))
+    expect(traktandum).toBeTruthy()
+    const vorher = typeof traktandum.notizen === 'string' ? JSON.parse(traktandum.notizen) : (traktandum.notizen || [])
+    const alteNotiz = { text: `E2E bestehender UTC-Zeitpunkt ${Date.now()}`, datum: '24.05.2026 10:00', uid: USER.name, displayName: USER.name }
+    const neueNotiz = { text: `E2E neuer UTC-Zeitpunkt ${Date.now()}` }
+    const schreiben = async notizen => page.request.put(`${API}${pfad}/${traktandum.id}`, {
+      headers: { 'OCS-APIRequest': 'true', requesttoken: await ocToken(page) },
+      form: { notizen: JSON.stringify(notizen) },
+    })
+    try {
+      const gesetzt = await schreiben([...vorher, alteNotiz, neueNotiz])
+      expect(gesetzt.ok()).toBeTruthy()
+      const gespeichert = (await apiGet(page, pfad)).find(eintrag => Number(eintrag.id) === Number(traktandum.id))
+      const notizen = typeof gespeichert.notizen === 'string' ? JSON.parse(gespeichert.notizen) : gespeichert.notizen
+      expect(notizen.find(notiz => notiz.text === alteNotiz.text)?.datum).toBe(alteNotiz.datum)
+      const neuerZeitpunkt = notizen.find(notiz => notiz.text === neueNotiz.text)?.datum
+      expect(neuerZeitpunkt).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
+      for (const [zone, uhrzeit] of [['Europe/Zurich', '12:00'], ['America/Los_Angeles', '03:00']]) {
+        const kontext = await browser.newContext({ storageState: await page.context().storageState(), timezoneId: zone })
+        try {
+          const ansicht = await kontext.newPage()
+          await gotoView(ansicht, 'Sitzungen')
+          await zeigeAlleSitzungen(ansicht)
+          const karte = await oeffneSitzung(ansicht, treffer.sitzungId)
+          const zeile = karte.locator('.pw-table-desktop .pw-tabelle-traktanden tr.pw-table-row-clickable', { hasText: treffer.geschaeftTitel }).first()
+          await zeile.locator('.pw-col-titel').click()
+          const eintrag = ansicht.locator('.pw-geschaeft-detail .pw-timeline-eintrag', { hasText: alteNotiz.text })
+          await expect(eintrag).toBeVisible()
+          await expect(eintrag.locator('.pw-timeline-datum-tag')).toHaveText('24.5.2026')
+          await expect(eintrag.locator('.pw-timeline-datum-uhrzeit')).toHaveText(uhrzeit)
+          expect(await ansicht.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone)).toBe(zone)
+        } finally { await kontext.close() }
+      }
+      const erneut = (await apiGet(page, pfad)).find(eintrag => Number(eintrag.id) === Number(traktandum.id))
+      const erhalten = typeof erneut.notizen === 'string' ? JSON.parse(erneut.notizen) : erneut.notizen
+      expect(erhalten.find(notiz => notiz.text === alteNotiz.text)?.datum).toBe(alteNotiz.datum)
+      expect(erhalten.find(notiz => notiz.text === neueNotiz.text)?.datum).toBe(neuerZeitpunkt)
+    } finally {
+      const wiederhergestellt = await schreiben(vorher)
+      expect(wiederhergestellt.ok()).toBeTruthy()
+      const gelesen = (await apiGet(page, pfad)).find(eintrag => Number(eintrag.id) === Number(traktandum.id))
+      expect(typeof gelesen.notizen === 'string' ? JSON.parse(gelesen.notizen) : gelesen.notizen).toEqual(vorher)
+    }
+  })
+
   test('Traktandum ohne Geschäft nutzt dieselbe NotizenListe wie überall (einheitlich, F39)', async ({ page }) => {
     const stamp = Date.now()
     const name = `E2E-Inline-Typ ${stamp}`
@@ -1307,7 +1359,7 @@ test.describe('Sitzungen: Nachladen während der Sitzung', () => {
 
       // Langsame Leitung beim Leser: jede Antwort der App kommt zwei Sekunden
       // später. Mitgeschrieben wird jede Anfrage, die er danach stellt, und ob
-      // seine Traktandentabelle je verschwindet oder «Traktanden laden...» zeigt.
+      // seine Traktandentabelle je verschwindet oder «Traktanden werden geladen…» zeigt.
       const anfragen = []
       await leser.route('**/apps/parlwin/**', async (route) => {
         anfragen.push(`${route.request().method()} ${new URL(route.request().url()).pathname}`)
@@ -1319,8 +1371,8 @@ test.describe('Sitzungen: Nachladen während der Sitzung', () => {
         const karte = document.querySelector(`#pw-sitzung-${id}`)
         new MutationObserver(() => {
           const tabelle = karte.querySelector('table.pw-tabelle-intern')
-          const laden = [...karte.querySelectorAll('.pw-laden')].some((el) => el.textContent.includes('Traktanden laden'))
-          if (!tabelle || laden) { window.__pwTabelleWeg.push(laden ? 'Traktanden laden...' : 'Tabelle fehlt') }
+          const laden = [...karte.querySelectorAll('.pw-laden')].some((el) => el.textContent.includes('Traktanden werden geladen'))
+          if (!tabelle || laden) { window.__pwTabelleWeg.push(laden ? 'Traktanden werden geladen…' : 'Tabelle fehlt') }
         }).observe(karte, { childList: true, subtree: true })
       }, s.id)
 

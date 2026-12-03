@@ -12,3 +12,9 @@ LICENSE
 node_modules
 **/node_modules
 **/.phpunit.result.cache
+
+# Private Laufprogramme und Ergebnisse
+.claude/runs
+
+# Belege der Prüfungen (Audits) und Aufnahmen eines Laufs
+build

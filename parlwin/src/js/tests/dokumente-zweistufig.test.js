@@ -1,5 +1,5 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { mount, shallowMount, flushPromises } from '@vue/test-utils'
+import { describe, it, expect, beforeEach } from 'vitest'
+import { mount, shallowMount } from '@vue/test-utils'
 import Geschaeftsliste from '../components/Geschaeftsliste.vue'
 import PwAmtlicheDokumente from '../components/PwAmtlicheDokumente.vue'
 import axios from '@nextcloud/axios'

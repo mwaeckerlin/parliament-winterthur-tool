@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach } from 'vitest'
 import { readFileSync } from 'fs'
 import { shallowMount } from '@vue/test-utils'
 import Sitzungsliste from '../components/Sitzungsliste.vue'

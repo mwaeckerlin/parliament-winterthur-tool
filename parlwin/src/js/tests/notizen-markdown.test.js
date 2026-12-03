@@ -11,7 +11,7 @@ describe('markdownZuHtml', () => {
   })
 
   it('säubert gefährliches HTML (XSS-Schutz)', () => {
-    const html = markdownZuHtml('Hallo <script>alert(1)<\/script>')
+    const html = markdownZuHtml('Hallo <script>alert(1)</script>')
     expect(html).not.toContain('<script>')
   })
 

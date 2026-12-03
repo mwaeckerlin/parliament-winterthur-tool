@@ -20,8 +20,9 @@ const U1 = { name: process.env.PW_U1 || 'parlwin_praesidium', pass: process.env.
 
 // --- Verbindliches Inventar der Filterbereiche ------------------------------
 
-const FILTER_GESCHAEFTE = ['Entscheidungsbedarf', 'Status', 'Typ', 'Zuständigkeit', 'Beschluss', 'Priorität', 'Einreicher', 'Partei']
+const FILTER_GESCHAEFTE = ['Status', 'Typ', 'Zuständigkeit', 'Beschluss', 'Priorität', 'Einreicher', 'Partei']
 const FILTER_VORSTOESSE = ['Herkunft', 'Status']
+const FILTER_SITZUNGEN = ['Typ', 'Zuständigkeit', 'Beschluss', 'Priorität', 'Einreicher', 'Partei']
 const FILTER_MITGLIEDER = ['Sortieren nach', 'Fraktion', 'Partei', 'Kommission', 'Funktion']
 
 /** Sitzungstyp bearbeiten: alle Eingabefelder in ihrer Reihenfolge. */
@@ -109,6 +110,24 @@ test.describe('Feld-Inventar: Filterbereiche jeder Ansicht', () => {
     await expect
       .poll(async () => page.locator('.pw-mitglied-karte').count(), { timeout: 30_000 })
       .toBeGreaterThanOrEqual(aktiv)
+  })
+
+  test('Sitzungen: die Filter der Geschäfte ohne Status, «Nur Ersteinreicher» und «Nur zukünftige Sitzungen» sind vorhanden', async ({ page }) => {
+    await login(page, U1)
+    await gotoView(page, 'Sitzungen')
+
+    const labels = await filterLabels(page)
+    expect(labels.filter((l) => FILTER_SITZUNGEN.includes(l)), 'Reihenfolge oder Bestand der Filter').toEqual(FILTER_SITZUNGEN)
+    expect(labels, 'Status gehört nicht zu den Filtern der Sitzungen').not.toContain('Status')
+    const schalter = page.locator('#pw-filter-slot .checkbox-radio-switch')
+    await expect(schalter).toHaveCount(2)
+    await expect(schalter.nth(0)).toContainText('Nur Ersteinreicher')
+    await expect(schalter.nth(0)).not.toHaveClass(/checkbox-radio-switch--checked/)
+    await expect(schalter.nth(1)).toContainText('Nur zukünftige Sitzungen')
+    await expect(schalter.nth(1)).toHaveClass(/checkbox-radio-switch--checked/)
+    // Jeder Filter steht anfangs auf «Alle».
+    await expect(page.locator('#pw-filter-slot .vs__selected')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Filter zurücksetzen' })).toBeVisible()
   })
 
   test('Kommissionen: beide Schalter sind vorhanden und standardmässig an', async ({ page }) => {

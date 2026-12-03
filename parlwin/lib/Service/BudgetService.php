@@ -867,8 +867,13 @@ class BudgetService {
      * damit die Automatik schon beim ersten Laden greift, nicht erst nach der
      * ersten Bearbeitung.
      */
-    public function automatikNeuBerechnen(int $jahr): void {
-        $this->nachAenderung($jahr);
+    public function automatikNeuBerechnen(int $jahr, bool $melden = true): void {
+        $this->nachAenderung($jahr, $melden);
+    }
+
+    /** Meldet einen vollständig gespeicherten Budgetstand an offene Ansichten. */
+    public function aenderungMelden(int $jahr): void {
+        $this->realtime->publish('budget.updated', ['jahr' => $jahr]);
     }
 
     /**
@@ -916,11 +921,13 @@ class BudgetService {
      * Rechnet nach jeder Änderung die automatische Pauschalverteilung und die
      * Steuerfuss-Senkung neu (idempotent), publiziert ein Realtime-Event.
      */
-    private function nachAenderung(int $jahr): void {
+    private function nachAenderung(int $jahr, bool $melden = true): void {
         $this->pauschalNeu($jahr);
         $this->steuerfussAutomatikNeu($jahr);
         $this->verknuepfungenAktualisieren($jahr);
-        $this->realtime->publish('budget.updated', ['jahr' => $jahr]);
+        if ($melden) {
+            $this->aenderungMelden($jahr);
+        }
     }
 
     /**

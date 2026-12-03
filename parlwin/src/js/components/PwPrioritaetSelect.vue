@@ -14,9 +14,8 @@ import PwSelect from './PwSelect.vue'
 import { PRIORITAETEN } from '../utils'
 
 /**
- * Das EINE Prioritäts-Auswahlwidget für Geschäfte UND Vorstösse. Kapselt die
- * Prioritätsstufen (PRIORITAETEN) an einem Ort — kein Aufrufer baut die
- * Optionsliste oder die Wert↔Option-Umrechnung selbst.
+ * Gemeinsame Prioritätsauswahl für Geschäfte und Vorstösse mit den Werten
+ * aus PRIORITAETEN. PwSelect wandelt zwischen Rohwert und Auswahleintrag um.
  */
 export default {
   name: 'PwPrioritaetSelect',

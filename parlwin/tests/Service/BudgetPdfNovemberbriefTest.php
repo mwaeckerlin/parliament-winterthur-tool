@@ -78,6 +78,7 @@ class BudgetPdfNovemberbriefTest extends TestCase {
         $gruppen->method('findByJahr')->willReturn([$this->gruppe('121'), $this->gruppe('142')]);
 
         $service = new BudgetImportService(
+            $this->createStub(\OCP\IConfig::class),
             $this->createStub(BudgetJahrMapper::class),
             $gruppen,
             $this->createStub(BudgetInvestitionMapper::class),
@@ -121,6 +122,7 @@ class BudgetPdfNovemberbriefTest extends TestCase {
         $investitionen->method('findByJahr')->willReturn([$inv]);
 
         $service = new BudgetImportService(
+            $this->createStub(\OCP\IConfig::class),
             $this->createStub(BudgetJahrMapper::class),
             $gruppen,
             $investitionen,
@@ -144,6 +146,7 @@ class BudgetPdfNovemberbriefTest extends TestCase {
 
     private function serviceMitGeschaeften(\OCA\ParliamentWinterthur\Db\GeschaeftMapper $geschaefte): BudgetImportService {
         return new BudgetImportService(
+            $this->createStub(\OCP\IConfig::class),
             $this->createStub(BudgetJahrMapper::class),
             $this->createStub(BudgetProduktegruppeMapper::class),
             $this->createStub(BudgetInvestitionMapper::class),

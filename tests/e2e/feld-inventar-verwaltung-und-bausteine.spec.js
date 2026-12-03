@@ -129,8 +129,8 @@ const WYSIWYG_KNOEPFE = [
   'Aufzählung',
   'Nummerierte Liste',
   'Zitat',
-  'Code (verbatim)',
-  'Code-Block (verbatim)',
+  'Code im Text',
+  'Codeblock',
   'Link einfügen / bearbeiten',
   'Link entfernen',
   'Rückgängig (Ctrl+Z)',
@@ -144,7 +144,7 @@ const TEILNEHMER_ARTEN = [
   'Ganze Fraktion',
   'Eigene Fraktion',
   'Ganze Kommission',
-  'Fraktions-Rolle',
+  'Fraktionsrolle',
   'Nextcloud-Gruppe',
   'Nextcloud-Benutzer',
 ]
@@ -268,7 +268,7 @@ test.describe('Feld-Inventar: Verwaltungsbereich', () => {
     const original = await gruppe.inputValue()
 
     await gruppe.fill(`pw-inventar-neu-${stamp}`)
-    await expect(zustand, 'Zustandstext meldet keine neue Gruppe').toHaveText('Neue Gruppe wird angelegt', { timeout: 10_000 })
+    await expect(zustand, 'Zustandstext meldet keine neue Gruppe').toHaveText('Neue Gruppe', { timeout: 10_000 })
 
     const bekannte = await page.locator('#pw-nextcloud-gruppen option').evaluateAll((os) => os.map((o) => o.value).filter(Boolean))
     expect(bekannte.length, 'Vorschlagsliste der Nextcloud-Gruppen ist leer').toBeGreaterThan(0)
@@ -518,7 +518,7 @@ test.describe('Feld-Inventar: Dialog «Mit Geschäft verknüpfen»', () => {
     // `.first()`: unter der Trefferliste kann zusätzlich die Leermeldung stehen,
     // die dieselbe Hinweis-Klasse trägt.
     await expect(dialog.locator('.pw-hinweis').first(), 'Hinweistext zur Sortierung fehlt')
-      .toHaveText('Ähnlichste zum Titel zuerst, sonst neueste.')
+      .toHaveText('Die neuesten 500 Treffer erscheinen nach Titelähnlichkeit, bei gleicher Ähnlichkeit nach Datum.')
     await expect(dialog.locator('.pw-verknuepfen-liste'), 'Trefferliste fehlt').toBeAttached()
     await expect(dialog.locator('.pw-btn-schliessen'), 'Schliessen-Knopf fehlt').toBeVisible()
 

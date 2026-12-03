@@ -21,3 +21,6 @@ playwright-report
 # Journal und Sicherungen des Testlaufs: Sie wechseln mit jedem Lauf und
 # gehören keinem Image an.
 tests/.regression
+
+# Private Laufprogramme und Ergebnisse
+.claude/runs

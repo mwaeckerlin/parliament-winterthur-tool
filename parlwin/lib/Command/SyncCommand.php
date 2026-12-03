@@ -37,6 +37,7 @@ class SyncCommand extends Command
     private const APP_ID = 'parlwin';
     protected static $defaultName = 'parlwin:sync';
     private const SYNC_PROGRESS_KEY = 'sync_progress';
+    private string $laufId = '';
     public const SYNC_CANCEL_REQUESTED_KEY = 'sync_cancel_requested';
     public const SYNC_WORKER_PID_KEY = 'sync_worker_pid';
     private const SECTION_META = [
@@ -46,6 +47,7 @@ class SyncCommand extends Command
         'geschaefte' => ['label' => 'Geschäfte', 'db' => 'pw_geschaefte (+ pw_geschaeft_ereignisse)'],
         'sitzungen' => ['label' => 'Sitzungen', 'db' => 'pw_sitzungen (+ pw_traktanden)'],
         'stadtratsbeschluesse' => ['label' => 'Stadtratsbeschlüsse', 'db' => 'pw_stadtratsbeschluesse'],
+        'budget' => ['label' => 'Novemberbriefe', 'db' => 'pw_budget_jahr (+ pw_budget_produktegruppe)'],
     ];
 
     /** @var array<string, mixed>|null die Statistik der Geschäfte dieses Laufs, `null`, bis ihr Abgleich fertig ist */
@@ -63,6 +65,8 @@ class SyncCommand extends Command
         private readonly FraktionsarbeitService $fraktionsarbeitService,
         private readonly IConfig $config,
         private readonly EreignisService $ereignisse,
+        private readonly ?\OCA\ParliamentWinterthur\Service\BudgetImportService $budgetImport = null,
+        private readonly ?\OCA\ParliamentWinterthur\Service\BudgetService $budgetService = null,
     ) {
         parent::__construct();
     }
@@ -74,6 +78,7 @@ class SyncCommand extends Command
             ->addOption('nur-sitzungen', null, InputOption::VALUE_NONE, 'Nur Sitzungen synchronisieren')
             ->addOption('nur-mitglieder', null, InputOption::VALUE_NONE, 'Nur Mitglieder/Fraktionen/Kommissionen synchronisieren')
             ->addOption('nur-stadtratsbeschluesse', null, InputOption::VALUE_NONE, 'Nur Stadtratsbeschlüsse synchronisieren')
+            ->addOption('lauf-id', null, InputOption::VALUE_REQUIRED, 'Kennung eines bereits angeforderten Synchronisationslaufs', '')
             ->addOption('update-progress', null, InputOption::VALUE_NONE, 'Schreibt Live-Fortschritt für den Admin-Dialog')
             ->addOption('source', null, InputOption::VALUE_REQUIRED, 'Quelle des Sync-Starts (occ/admin-ui/background-job)', 'occ')
             ->addOption('ausgeloest-von', null, InputOption::VALUE_REQUIRED, 'Benutzer-ID, die den Lauf ausgelöst hat, für das Protokoll', '');
@@ -88,6 +93,8 @@ class SyncCommand extends Command
         $nurSitzungen = $input->getOption('nur-sitzungen');
         $nurMitglieder = $input->getOption('nur-mitglieder');
         $nurBeschluesse = $input->getOption('nur-stadtratsbeschluesse');
+        $angeforderterLauf = trim((string) $input->getOption('lauf-id'));
+        $this->laufId = '';
         $updateProgress = (bool) $input->getOption('update-progress');
         $source = trim((string) $input->getOption('source'));
         if ($source === '') {
@@ -95,43 +102,72 @@ class SyncCommand extends Command
         }
         $ausgeloestVon = mb_substr(trim((string) $input->getOption('ausgeloest-von')), 0, 64);
 
-        if (!$this->syncLockService->acquire()) {
-            $output->writeln('<comment>Synchronisation läuft bereits, zweiter Start wird angehängt.</comment>');
-            return Command::SUCCESS;
-        }
-
+        $hatSperre = false;
         try {
-            $this->setCurrentWorkerPid(getmypid() ?: null);
-            // Ein Abbruch-Signal, das NACH dem Start dieses Prozesses geschrieben
-            // wurde, gilt diesem Lauf: Die Oberfläche meldet «gestartet», sobald
-            // der Prozess gestartet ist, und lässt den Abbruch zu — bis die Sperre
-            // hier greift, vergehen ein bis zwei Sekunden. Nur ein älteres Signal
-            // ist das Überbleibsel eines hart beendeten Laufs und wird weggeräumt.
-            $signalZeit = $this->syncLockService->abbruchZeitpunkt();
-            if ($signalZeit === null || $signalZeit < self::prozessStart()) {
-                $this->setCancelRequested(false);
-            }
-            $alles = !$nurGeschaefte && !$nurSitzungen && !$nurMitglieder && !$nurBeschluesse;
-            $startZeitpunkt = new \DateTimeImmutable();
-            $aktiveScopes = [];
-            if ($alles || $nurMitglieder) {
-                $aktiveScopes = array_merge($aktiveScopes, ['mitglieder', 'fraktionen', 'kommissionen']);
-            }
-            if ($alles || $nurGeschaefte) {
-                $aktiveScopes[] = 'geschaefte';
-            }
-            if ($alles || $nurSitzungen) {
-                $aktiveScopes[] = 'sitzungen';
-            }
-            if ($alles || $nurBeschluesse) {
-                $aktiveScopes[] = 'stadtratsbeschluesse';
-            }
-            $aktiveScopes = array_values(array_unique($aktiveScopes));
-            $fortsetzen = $updateProgress ? $this->fortsetzungspunkte() : [];
-            $status = $this->initialisiereProgressStatus($startZeitpunkt, $aktiveScopes, $source, $fortsetzen);
-            if ($updateProgress) {
-                $this->setProgressStatus($status);
-            }
+            $initialisiert = SyncLockService::mitZustand(
+                $this->syncLockService,
+                function () use ($nurGeschaefte, $nurSitzungen, $nurMitglieder, $nurBeschluesse, $updateProgress, $source, $ausgeloestVon, $angeforderterLauf, $output, &$hatSperre): ?array {
+                    $vorherigerLauf = $this->ereignisse->syncStand();
+                    if ($angeforderterLauf !== '' && (($vorherigerLauf['lauf']['id'] ?? '') !== $angeforderterLauf
+                        || ($vorherigerLauf['ereignis'] ?? null) !== null
+                        || !in_array($vorherigerLauf['fortschritt']['phase'] ?? '', ['queued', 'abbruch_angefragt'], true))) {
+                        $output->writeln('<comment>Der angeforderte Synchronisationslauf ist bereits beendet.</comment>');
+                        return null;
+                    }
+                    if (!$this->syncLockService->acquire()) {
+                        $output->writeln('<comment>Synchronisation läuft bereits, zweiter Start wird angehängt.</comment>');
+                        return null;
+                    }
+                    $hatSperre = true;
+                    $this->setCurrentWorkerPid(getmypid() ?: null);
+                    // Ein Abbruch-Signal, das NACH dem Start dieses Prozesses geschrieben
+                    // wurde, gilt diesem Lauf: Die Oberfläche meldet «gestartet», sobald
+                    // der Prozess gestartet ist, und lässt den Abbruch zu — bis die Sperre
+                    // hier greift, vergehen ein bis zwei Sekunden. Nur ein älteres Signal
+                    // ist das Überbleibsel eines hart beendeten Laufs und wird weggeräumt.
+                    $signalZeit = $this->syncLockService->abbruchZeitpunkt();
+                    if ($signalZeit === null || $signalZeit < self::prozessStart()) {
+                        $this->setCancelRequested(false);
+                    }
+                    $alles = !$nurGeschaefte && !$nurSitzungen && !$nurMitglieder && !$nurBeschluesse;
+                    $startZeitpunkt = new \DateTimeImmutable();
+                    $vorherigePhase = (string) ($vorherigerLauf['fortschritt']['phase'] ?? '');
+                    $this->laufId = in_array($vorherigePhase, ['queued', 'abbruch_angefragt'], true) && ($vorherigerLauf['ereignis'] ?? null) === null
+                        ? (string) ($vorherigerLauf['lauf']['id'] ?? '') : '';
+                    if ($this->laufId === '') $this->laufId = bin2hex(random_bytes(16));
+                    $this->config->setAppValue(self::APP_ID, 'sync_lauf', json_encode([
+                        'id' => $this->laufId, 'source' => $source,
+                        'pid' => getmypid() ?: null,
+                        'ausgeloestVon' => $ausgeloestVon !== '' ? $ausgeloestVon : ($source === 'background-job' ? 'auto' : ''),
+                    ], JSON_THROW_ON_ERROR));
+                    $aktiveScopes = [];
+                    if ($alles || $nurMitglieder) {
+                        $aktiveScopes = array_merge($aktiveScopes, ['mitglieder', 'fraktionen', 'kommissionen']);
+                    }
+                    if ($alles || $nurGeschaefte) {
+                        $aktiveScopes[] = 'geschaefte';
+                        if ($this->budgetImport !== null) {
+                            $aktiveScopes[] = 'budget';
+                        }
+                    }
+                    if ($alles || $nurSitzungen) {
+                        $aktiveScopes[] = 'sitzungen';
+                    }
+                    if ($alles || $nurBeschluesse) {
+                        $aktiveScopes[] = 'stadtratsbeschluesse';
+                    }
+                    $aktiveScopes = array_values(array_unique($aktiveScopes));
+                    $fortsetzen = $updateProgress ? $this->fortsetzungspunkte() : [];
+                    $status = $this->initialisiereProgressStatus($startZeitpunkt, $aktiveScopes, $source, $fortsetzen);
+                    $status['laufId'] = $this->laufId;
+                    if ($updateProgress) {
+                        $this->setProgressStatus($status);
+                    }
+                    return [$status, $fortsetzen, $alles, $startZeitpunkt];
+                },
+            );
+            if ($initialisiert === null) return Command::SUCCESS;
+            [$status, $fortsetzen, $alles, $startZeitpunkt] = $initialisiert;
 
             $output->writeln('<info>Parlament Winterthur: Starte Synchronisation...</info>');
             $mitgliederStatistik = null;
@@ -225,7 +261,7 @@ class SyncCommand extends Command
                 if ($alles || $nurBeschluesse) {
                     $this->throwIfCancelRequested($status, $startZeitpunkt, $source, $updateProgress);
                     $output->writeln('  Synchronisiere Stadtratsbeschlüsse...');
-                    $beschluesseStatistik = $this->stadtratsbeschlussService->synchronisierenMitFehlerInStatistik($fortschritt);
+                    $beschluesseStatistik = $this->stadtratsbeschlussService->synchronisierenMitFehlerInStatistik($fortschritt, ['resume_cursor' => $fortsetzen['stadtratsbeschluesse'] ?? '']);
                     $output->writeln(sprintf(
                         '  Stadtratsbeschlüsse: %d gelesen, %d neu, %d aktualisiert, %d nicht gespeichert',
                         $beschluesseStatistik['gelesen'],
@@ -274,6 +310,28 @@ class SyncCommand extends Command
                     'stadtratsbeschluesse' => $beschluesseStatistik,
                     'auto_zustaendigkeit' => $autoZustaendigkeit,
                 ];
+                if (($alles || $nurGeschaefte) && $this->budgetImport !== null) {
+                    $budgetFehler = $this->budgetImport->aktualisiereNovemberbriefStaende(
+                        $fortschritt,
+                        true,
+                        function (int $jahr, bool $novemberbrief = true) use ($source, $ausgeloestVon): \Closure {
+                            $this->budgetService?->automatikNeuBerechnen($jahr, false);
+                            $this->ereignisse->protokolliere($novemberbrief ? 'novemberbrief' : 'budget_import', 'budget', true,
+                                ($novemberbrief ? 'Novemberbrief ' : 'Budget ') . $jahr . ' automatisch eingelesen', '',
+                                $ausgeloestVon !== '' ? $ausgeloestVon : ($source === 'background-job' ? 'auto' : ''));
+                            return fn () => $this->budgetService?->aenderungMelden($jahr);
+                        },
+                    );
+                    if ($budgetFehler !== []) {
+                        $meldungen = [];
+                        foreach ($budgetFehler as $jahr => $fehler) {
+                            $meldung = 'Novemberbrief ' . $jahr . ': ' . $fehler->getMessage();
+                            $meldungen[] = $meldung;
+                            $output->writeln('<comment>' . $meldung . '</comment>');
+                        }
+                        $statistik['budget'] = ['neu' => 0, 'aktualisiert' => 0, 'fehler' => count($budgetFehler), 'fehlermeldung' => implode(', ', $meldungen)];
+                    }
+                }
                 $this->realtimePublisher->publish('sync.completed', [
                     'quelle' => $source,
                     'zeitpunkt' => $jetzt,
@@ -311,8 +369,9 @@ class SyncCommand extends Command
 
                 $output->writeln("<info>Synchronisation abgeschlossen um {$jetzt}</info>");
                 return Command::SUCCESS;
-            } catch (SyncAbortedException) {
+            } catch (SyncAbortedException $e) {
                 $output->writeln('<comment>Synchronisation wurde auf Anfrage abgebrochen.</comment>');
+                $this->protokolliereLauf($source, $ausgeloestVon, false, false, $e->getMessage(), $output, true);
                 return Command::SUCCESS;
             } catch (\Throwable $e) {
                 if ($updateProgress) {
@@ -342,9 +401,15 @@ class SyncCommand extends Command
                 return Command::FAILURE;
             }
         } finally {
-            $this->setCancelRequested(false);
-            $this->setCurrentWorkerPid(null);
-            $this->syncLockService->release();
+            SyncLockService::mitZustand($this->syncLockService, function () use ($hatSperre): void {
+                if (!$hatSperre) return;
+                try {
+                    $this->setCancelRequested(false);
+                    $this->setCurrentWorkerPid(null);
+                } finally {
+                    $this->syncLockService->release();
+                }
+            });
         }
     }
 
@@ -353,16 +418,17 @@ class SyncCommand extends Command
      * Lauf trotzdem mit seinem eigenen Ergebnis. Ohne `$ausgeloestVon` setzt das
      * Protokoll den angemeldeten Benutzer oder «auto».
      */
-    private function protokolliereLauf(string $source, string $ausgeloestVon, bool $abgeschlossen, bool $erfolg, string $meldung, OutputInterface $output): void
+    private function protokolliereLauf(string $source, string $ausgeloestVon, bool $abgeschlossen, bool $erfolg, string $meldung, OutputInterface $output, bool $abgebrochen = false): void
     {
         $automatisch = $source === 'background-job';
         $titel = ($automatisch ? 'Automatische Synchronisation ' : 'Synchronisation ')
-            . ($abgeschlossen ? 'abgeschlossen' : 'fehlgeschlagen');
+            . ($abgebrochen ? 'abgebrochen' : ($abgeschlossen ? 'abgeschlossen' : 'fehlgeschlagen'));
         if ($ausgeloestVon === '' && $automatisch) {
             $ausgeloestVon = 'auto';
         }
         try {
-            $this->ereignisse->protokolliere($abgeschlossen ? 'sync' : 'fehler', '', $erfolg, $titel, $meldung, $ausgeloestVon);
+            $this->ereignisse->protokolliere($abgeschlossen || $abgebrochen ? 'sync' : 'fehler', '', $erfolg, $titel, $meldung, $ausgeloestVon,
+                $this->laufId !== '' ? $this->laufId : null, $abgebrochen ? 'abgebrochen' : ($abgeschlossen ? 'abgeschlossen' : 'fehler'));
         } catch (\Throwable $e) {
             $output->writeln('<comment>Eintrag im Protokoll fehlgeschlagen: ' . $e->getMessage() . '</comment>');
         }
@@ -426,6 +492,13 @@ class SyncCommand extends Command
                     $summe['ausgefallen'][] = $meldung;
                 } elseif ($meldung !== '') {
                     $summe['meldungen'][] = $meldung;
+                }
+                return;
+            }
+            if (isset($wert['fehler']) && is_string($wert['fehler'])) {
+                $summe['fehler']++;
+                if (trim($wert['fehler']) !== '') {
+                    $summe['meldungen'][] = trim($wert['fehler']);
                 }
                 return;
             }
@@ -501,8 +574,9 @@ class SyncCommand extends Command
      */
     private function fortsetzungspunkte(): array
     {
-        $stand = json_decode($this->config->getAppValue(self::APP_ID, self::SYNC_PROGRESS_KEY, ''), true);
-        if (!is_array($stand) || ($stand['phase'] ?? '') !== 'queued' || !is_array($stand['sections'] ?? null)) {
+        $stand = $this->ereignisse->syncStand()['fortschritt'] ?? [];
+        if ($stand === []) $stand = json_decode($this->config->getAppValue(self::APP_ID, self::SYNC_PROGRESS_KEY, ''), true);
+        if (!is_array($stand) || !in_array($stand['phase'] ?? '', ['queued', 'abbruch_angefragt'], true) || !is_array($stand['sections'] ?? null)) {
             return [];
         }
         $punkte = [];
@@ -536,6 +610,7 @@ class SyncCommand extends Command
 
         return [
             'running' => true,
+            'pid' => getmypid() ?: null,
             'phase' => 'running',
             'phaseLabel' => 'Synchronisation läuft',
             'startedAt' => $startZeitpunkt->format(DATE_ATOM),
@@ -658,12 +733,21 @@ class SyncCommand extends Command
      */
     private function setProgressStatus(array $status): void
     {
-        $json = json_encode($status, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-        if ($json === false) {
-            return;
-        }
-        $this->config->setAppValue(self::APP_ID, self::SYNC_PROGRESS_KEY, $json);
-        $this->realtimePublisher->publish('sync.progress', $status);
+        SyncLockService::mitZustand($this->syncLockService, function () use ($status): void {
+            $aktuell = $this->ereignisse->syncStand();
+            $id = (string) ($aktuell['lauf']['id'] ?? '');
+            if ($id !== '' && $id !== $this->laufId) return;
+            $vorher = $aktuell['fortschritt'] ?? [];
+            if (($vorher['laufId'] ?? '') === $this->laufId) {
+                if (($vorher['phase'] ?? '') === 'abbruch_angefragt' && ($status['running'] ?? false) === true) {
+                    $status['phase'] = 'abbruch_angefragt';
+                    $status['phaseLabel'] = 'Abbruch angefragt';
+                }
+            }
+            $json = json_encode($status, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            $this->config->setAppValue(self::APP_ID, self::SYNC_PROGRESS_KEY, $json);
+            $this->realtimePublisher->publish('sync.progress', $status);
+        });
     }
 
     /**

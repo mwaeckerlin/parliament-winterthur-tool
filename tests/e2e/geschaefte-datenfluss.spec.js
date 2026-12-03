@@ -548,6 +548,82 @@ test.describe('Geschäfteliste: Filter und Suche', () => {
       .toHaveCount(GESCHAEFTE_ANZEIGE)
   })
 
+  test('500 Geschäfte verwenden je Breite eine Darstellung und kehren nach dem Drucken zurück', async ({ page }, testInfo) => {
+    const fehler = fehlerWaechter(page)
+    await page.setViewportSize({ width: 1600, height: 900 })
+    await login(page, USERS.u1)
+    await gotoGeschaefte(page)
+    const beginn = await page.evaluate(() => performance.now())
+    await page.locator('#pw-filter-slot').getByRole('checkbox', { name: 'Erledigte anzeigen' }).check()
+    const zeilen = page.locator('.pw-tabelle-geschaefte tbody tr.pw-table-row-clickable')
+    await expect(zeilen).toHaveCount(GESCHAEFTE_ANZEIGE)
+    const dauer = await page.evaluate((start) => performance.now() - start, beginn)
+    testInfo.annotations.push({ type: 'Messung', description: `500 Geschäfte: ${Math.round(dauer)}ms` })
+    expect(await page.locator('.pw-geschaeft-card').count()).toBe(0)
+    expect(await page.locator('.pw-tabelle-geschaefte thead th').allTextContents()).toEqual(['Nr.', 'Titel', 'Prio', 'Status', 'Zuständig', 'Beschluss'])
+    const titel = await zeilen.first().locator('.pw-col-titel').evaluate((zelle) => [...zelle.childNodes]
+      .filter((knoten) => knoten.nodeType === Node.TEXT_NODE).map((knoten) => knoten.textContent).join('').trim())
+    await page.setViewportSize({ width: 700, height: 900 })
+    await expect(page.locator('.pw-geschaeft-card')).toHaveCount(GESCHAEFTE_ANZEIGE)
+    await expect(zeilen).toHaveCount(0)
+    expect((await page.locator('.pw-geschaeft-card h3').first().innerText()).trim()).toBe(titel)
+    await page.emulateMedia({ media: 'print' })
+    await expect(zeilen).toHaveCount(GESCHAEFTE_ANZEIGE)
+    await expect(page.locator('.pw-geschaeft-card')).toHaveCount(GESCHAEFTE_ANZEIGE)
+    await expect(page.locator('.pw-table-desktop')).toBeHidden()
+    await expect(page.locator('.pw-card-mobile')).toBeVisible()
+    await page.setViewportSize({ width: 1600, height: 900 })
+    await expect(page.locator('.pw-table-desktop')).toBeVisible()
+    await expect(page.locator('.pw-card-mobile')).toBeHidden()
+    const druckZelle = await zeilen.first().locator('td.pw-col-titel').evaluate(el => ({
+      darstellung: getComputedStyle(el).display,
+      oben: el.getBoundingClientRect().top,
+      zeileOben: el.parentElement.getBoundingClientRect().top,
+      zeileUnten: el.parentElement.getBoundingClientRect().bottom,
+      unten: el.getBoundingClientRect().bottom,
+    }))
+    expect(druckZelle.darstellung).toBe('table-cell')
+    expect(druckZelle.oben).toBeCloseTo(druckZelle.zeileOben, 0)
+    expect(druckZelle.unten).toBeCloseTo(druckZelle.zeileUnten, 0)
+    await page.setViewportSize({ width: 700, height: 900 })
+    await page.emulateMedia({ media: 'screen' })
+    await expect(zeilen).toHaveCount(0)
+    await expect(page.locator('.pw-geschaeft-card')).toHaveCount(GESCHAEFTE_ANZEIGE)
+    await page.setViewportSize({ width: 1600, height: 900 })
+    await expect(zeilen).toHaveCount(GESCHAEFTE_ANZEIGE)
+    await expect(page.locator('.pw-geschaeft-card')).toHaveCount(0)
+    expect(fehler).toEqual([])
+  })
+
+  test('Geschäfte bleiben bei schmalem Fenster und kleiner Container-Schrift sichtbar', async ({ page }) => {
+    await page.setViewportSize({ width: 1600, height: 900 })
+    await login(page, USERS.u1)
+    await gotoGeschaefte(page)
+    await expect(page.locator('.pw-tabelle-geschaefte tbody tr.pw-table-row-clickable').first()).toBeVisible()
+    await page.addStyleTag({ content: '.pw-geschaefte { font-size: 0.5rem !important }' })
+    await page.setViewportSize({ width: 900, height: 900 })
+    await page.evaluate(() => new Promise((fertig) => {
+      const observer = new ResizeObserver(() => {
+        observer.disconnect()
+        fertig()
+      })
+      observer.observe(document.querySelector('.pw-geschaefte'))
+    }))
+    const bedingungen = await page.locator('.pw-geschaefte').evaluate((element) => ({
+      fensterSchmal: window.matchMedia('(max-width: 60rem)').matches,
+      containerBreit: element.clientWidth > Number.parseFloat(window.getComputedStyle(element).fontSize) * 60,
+    }))
+    expect(bedingungen).toEqual({ fensterSchmal: true, containerBreit: true })
+    expect(await page.locator('.pw-geschaeft-card').count()).toBeGreaterThan(0)
+    await expect(page.locator('.pw-geschaeft-card').first()).toBeVisible()
+    expect(await page.locator('.pw-tabelle-geschaefte').count()).toBe(0)
+    const titel = (await page.locator('.pw-geschaeft-card h3').first().innerText()).trim()
+    await page.setViewportSize({ width: 1600, height: 900 })
+    await expect(page.locator('.pw-tabelle-geschaefte tbody tr.pw-table-row-clickable').first()).toBeVisible()
+    await expect(page.locator('.pw-tabelle-geschaefte .pw-col-titel').first()).toContainText(titel)
+    await expect(page.locator('.pw-geschaeft-card')).toHaveCount(0)
+  })
+
   test('«Filter zurücksetzen» leert Suche und Erledigte-Schalter', async ({ page }) => {
     await login(page, USERS.u1)
     await gotoGeschaefte(page)
@@ -563,16 +639,19 @@ test.describe('Geschäfteliste: Filter und Suche', () => {
     await expect(page.locator('#pw-filter-slot').getByRole('checkbox', { name: 'Erledigte anzeigen' })).not.toBeChecked()
   })
 
-  test('Entscheidungsbedarf-Auswahl grenzt die geteilte Liste ein und behält Geschäfte', async ({ page }) => {
+  test('«Offen (noch kein Beschluss)» im Filter «Beschluss» zeigt genau die Geschäfte ohne Fraktionsbeschluss (F23)', async ({ page }) => {
     await login(page, USERS.u1)
     await gotoGeschaefte(page)
-    // Sicherstellen, dass der teleportierte Filter-Slot mitsamt Selects gemountet ist.
-    const entscheidung = page.locator('#pw-filter-slot .pw-filter-body .v-select').first()
-    await entscheidung.waitFor({ state: 'attached', timeout: 30_000 })
-    await ncPick(page, entscheidung, 'Nur Entscheid nötig')
-    await page.waitForLoadState('networkidle')
-    await expect(page.locator('#pw-filter-slot .pw-filter-body .v-select').first().locator('.vs__selected')).toHaveText(/Entscheid nötig/)
-    await expect(page.locator('.pw-tabelle-geschaefte tbody tr').first(), 'Kein Geschäft mit Entscheidungsbedarf sichtbar').toBeVisible()
+    const liste = await (await api(page, 'get', '/geschaefte?show_erledigt=1&limit=2000')).json()
+    const offen = liste.filter((g) => g.fraktionsstatus === 'offen' && !/erledigt|abgeschlossen|aufgehoben/i.test(g.status || ''))
+    expect(offen.length, 'kein hängiges Geschäft ohne Beschluss in den Daten').toBeGreaterThan(0)
+    // Das Feld mit der Beschriftung «Beschluss» und die Auswahl, die es trägt.
+    const beschluss = page.locator('#pw-filter-slot').getByLabel('Beschluss', { exact: true }).locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " v-select ")][1]')
+    await beschluss.waitFor({ state: 'attached', timeout: 30_000 })
+    const optionen = await ncOptions(page, beschluss)
+    expect(optionen[0], '«Offen» steht nicht zuoberst').toBe('Offen (noch kein Beschluss)')
+    await ncPick(page, beschluss, 'Offen (noch kein Beschluss)')
+    await expect(page.locator('.pw-view-count')).toHaveText(String(Math.min(offen.length, GESCHAEFTE_ANZEIGE)), { timeout: 30_000 })
   })
 })
 
@@ -1121,7 +1200,7 @@ test.describe('Geschäfteliste: leichte Liste und Nachladen einzelner Geschäfte
     return anfragen
   }
 
-  test('Ein aufgeklapptes Dokument holt nur seinen eigenen Text (F149)', async ({ page }) => {
+  test('Ein aufgeklapptes Dokument holt nur sein eigenes Original (F149)', async ({ page }) => {
     await login(page, USERS.u1)
     await gotoGeschaefte(page)
     // Ein Geschäft mit einem gelesenen Dokument. Die Liste trägt die Dokumente
@@ -1135,9 +1214,9 @@ test.describe('Geschäfteliste: leichte Liste und Nachladen einzelner Geschäfte
     }
     // Unter den 500 neuesten, die die Tabelle mit «Erledigte anzeigen» zeigt.
     const geschaeft = liste.slice(0, 500)
-      .find((g) => g.nummer && (g.amtlicheDokumente || []).some((d) => d.hatInhalt && !d.fehler))
-    expect(geschaeft, 'kein Geschäft mit einem gelesenen Dokument').toBeTruthy()
-    const dokument = geschaeft.amtlicheDokumente.find((d) => d.hatInhalt && !d.fehler)
+      .find((g) => g.nummer && (g.amtlicheDokumente || []).some((d) => d.hatOriginal))
+    expect(geschaeft, 'kein Geschäft mit einem gespeicherten Original').toBeTruthy()
+    const dokument = geschaeft.amtlicheDokumente.find((d) => d.hatOriginal)
 
     await page.locator('#pw-filter-slot').getByText('Erledigte anzeigen').click()
     await page.fill('#pw-search-slot input', geschaeft.nummer)
@@ -1152,13 +1231,13 @@ test.describe('Geschäfteliste: leichte Liste und Nachladen einzelner Geschäfte
     await zeile.locator('.pw-dokumente-schalter').click()
     const kopf = page.locator('.pw-tabelle-geschaefte .pw-dokument-kopf', { hasText: dokument.titel }).first()
     await kopf.click()
-    await expect(page.locator('.pw-dokument-inhalt .pw-markdown').first(), 'der Text des Dokuments erscheint nicht')
+    await expect(page.locator('.pw-dokument-inhalt iframe.pw-dokument-original').first(), 'das Original des Dokuments erscheint nicht')
       .toBeVisible({ timeout: 30_000 })
     await page.waitForLoadState('networkidle')
 
     const dokumentAnfragen = anfragen.filter((a) => a.pfad.includes('/amtliche-dokumente'))
     expect(dokumentAnfragen.map((a) => `${a.methode} ${a.pfad}`), 'das Aufklappen holt mehr als dieses eine Dokument')
-      .toEqual([`GET ${new URL(APP_URL).pathname}geschaefte/${geschaeft.id}/amtliche-dokumente/${dokument.id}`])
+      .toEqual([`GET ${new URL(APP_URL).pathname}geschaefte/${geschaeft.id}/amtliche-dokumente/${dokument.id}/original`])
 
     // Ein Dokument eines anderen Geschäfts kommt über dieses Geschäft nicht.
     const fremd = await api(page, 'get', `/geschaefte/${geschaeft.id + 1000000}/amtliche-dokumente/${dokument.id}`)
@@ -1211,6 +1290,155 @@ test.describe('Geschäfteliste: leichte Liste und Nachladen einzelner Geschäfte
       if (geschaeftId) { await api(schreiber, 'put', `/geschaefte/${geschaeftId}/prioritaet`, { prioritaet: '' }) }
       await schreiber.context().close()
       await leser.context().close()
+    }
+  })
+})
+
+test.describe('Geschäfte: Druckwerte und Beschlussbeschriftung', () => {
+  async function geschaeftLesen(page, id) {
+    const response = await api(page, 'get', `/geschaefte/${id}`)
+    expect(response.ok(), `Geschäft ${id} liess sich nicht lesen (${response.status()}).`).toBe(true)
+    return response.json()
+  }
+
+  async function imDruck(page, pruefen) {
+    try {
+      await page.evaluate(() => window.dispatchEvent(new Event('beforeprint')))
+      await page.emulateMedia({ media: 'print' })
+      await pruefen()
+    } finally {
+      await page.emulateMedia({ media: 'screen' })
+      await page.evaluate(() => window.dispatchEvent(new Event('afterprint')))
+    }
+  }
+
+  for (const [bezeichnung, spalte] of [['Priorität', '.pw-col-prio'], ['Zuständigkeit', '.pw-col-zustaendig']]) {
+    test(`druckt leere ${bezeichnung} als «—» (F12, F14, F17)`, async ({ page }) => {
+      const fehler = fehlerWaechter(page)
+      await login(page, USERS.u1)
+      await gotoGeschaefte(page)
+      const titel = eindeutig('DruckLeer')
+      const id = await apiCreateGeschaeft(page, titel)
+      try {
+        const daten = await geschaeftLesen(page, id)
+        expect(daten.prioritaet || '').toBe('')
+        expect(daten.zustaendigkeiten || []).toEqual([])
+        await gotoGeschaefte(page)
+        await page.locator('#pw-search-slot input').fill(titel)
+        const zeile = page.locator('.pw-tabelle-geschaefte tbody tr', { hasText: titel }).first()
+        await expect(zeile).toBeVisible()
+        await expect(zeile.locator('.pw-col-prio input.vs__search')).toHaveAttribute('placeholder', '—')
+        await expect(zeile.locator('.pw-col-zustaendig input.vs__search')).toHaveAttribute('placeholder', '—')
+        await imDruck(page, async () => {
+          await expect(zeile).toBeVisible()
+          expect(norm(await zeile.locator(spalte).innerText())).toBe('—')
+        })
+        const danach = await geschaeftLesen(page, id)
+        expect(danach.prioritaet || '').toBe('')
+        expect(danach.zustaendigkeiten || []).toEqual([])
+        expect(fehler, fehler.join(', ')).toEqual([])
+      } finally {
+        const geloescht = await api(page, 'delete', `/geschaefte/${id}`)
+        expect(geloescht.ok(), `Eigenes Geschäft ${id} wurde nicht aufgeräumt (${geloescht.status()}).`).toBe(true)
+      }
+    })
+  }
+
+  test('druckt die tatsächlich gewählte Priorität und zuständige Person und erhält ihre Eingaben (F12, F14, F15, F17)', async ({ page }) => {
+    const fehler = fehlerWaechter(page)
+    await login(page, USERS.u1)
+    await gotoGeschaefte(page)
+    const titel = eindeutig('DruckWerte')
+    const id = await apiCreateGeschaeft(page, titel)
+    try {
+      await gotoGeschaefte(page)
+      await page.locator('#pw-search-slot input').fill(titel)
+      const zeile = page.locator('.pw-tabelle-geschaefte tbody tr', { hasText: titel }).first()
+      await expect(zeile).toBeVisible()
+      const prioritaet = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith(`/geschaefte/${id}/prioritaet`))
+      await ncPick(page, zeile.locator('.pw-col-prio .v-select'), 'Hoch')
+      expect((await prioritaet).ok()).toBe(true)
+      await expect(zeile).toHaveClass(/pw-prio-hoch/)
+      const auswahl = zeile.locator('.pw-col-zustaendig .v-select')
+      const optionen = await ncOptions(page, auswahl)
+      expect(optionen.length).toBeGreaterThan(0)
+      const person = optionen[0]
+      const zuweisung = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith(`/geschaefte/${id}`))
+      await ncPick(page, auswahl, person)
+      expect((await zuweisung).ok()).toBe(true)
+      await expect(auswahl.locator('.vs__selected')).toHaveCount(1)
+      const daten = await geschaeftLesen(page, id)
+      expect(daten.prioritaet).toBe('hoch')
+      expect(daten.zustaendigkeiten.map(z => z.personName)).toEqual([person])
+      await imDruck(page, async () => {
+        await expect(zeile).toBeVisible()
+        expect(norm(await zeile.locator('.pw-col-prio').innerText())).toBe('Hoch')
+        expect(norm(await zeile.locator('.pw-col-zustaendig').innerText())).toBe(person)
+      })
+      await page.reload()
+      await gotoGeschaefte(page)
+      await page.locator('#pw-search-slot input').fill(titel)
+      const erneut = page.locator('.pw-tabelle-geschaefte tbody tr', { hasText: titel }).first()
+      await expect(erneut.locator('.pw-col-prio .vs__selected')).toHaveText('Hoch')
+      await expect(erneut.locator('.pw-col-zustaendig .vs__selected')).toHaveText(person)
+      expect(fehler, fehler.join(', ')).toEqual([])
+    } finally {
+      const geloescht = await api(page, 'delete', `/geschaefte/${id}`)
+      expect(geloescht.ok(), `Eigenes Geschäft ${id} wurde nicht aufgeräumt (${geloescht.status()}).`).toBe(true)
+    }
+  })
+
+  test('beschriftet den Beschluss an der schmalen Geschäftskarte und speichert Freitext, Auswahl und Leeren (F12, F14, F15)', async ({ page }) => {
+    const fehler = fehlerWaechter(page)
+    await page.setViewportSize({ width: 1600, height: 1000 })
+    await login(page, USERS.u1)
+    await gotoGeschaefte(page)
+    const titel = eindeutig('KartenBeschluss')
+    const id = await apiCreateGeschaeft(page, titel, 'Motion')
+    try {
+      await gotoGeschaefte(page)
+      await page.locator('#pw-search-slot input').fill(titel)
+      await page.setViewportSize({ width: 360, height: 640 })
+      const karte = page.locator('.pw-geschaeft-card', { hasText: titel }).first()
+      await expect(karte).toBeVisible()
+      await expect(karte.locator('.pw-card-beschluss label')).toHaveText('Beschluss')
+      const eingabe = karte.getByRole('textbox', { name: 'Beschluss', exact: true })
+      await karte.getByText('Beschluss', { exact: true }).click()
+      await expect(eingabe).toBeFocused()
+      const freitext = 'E2E Beschluss auf der schmalen Karte'
+      const gespeichert = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith(`/geschaefte/${id}/beschluesse`))
+      await eingabe.fill(freitext)
+      await eingabe.blur()
+      expect((await gespeichert).ok()).toBe(true)
+      expect((await geschaeftLesen(page, id)).letzterBeschluss.text).toBe(freitext)
+      await expect(page.locator('.pw-geschaeft-detail')).toHaveCount(0)
+      await page.setViewportSize({ width: 1600, height: 1000 })
+      await page.reload()
+      await gotoGeschaefte(page)
+      await page.locator('#pw-search-slot input').fill(titel)
+      await page.setViewportSize({ width: 360, height: 640 })
+      const erneut = page.locator('.pw-geschaeft-card', { hasText: titel }).first()
+      const feld = erneut.getByRole('textbox', { name: 'Beschluss', exact: true })
+      await expect(feld).toHaveValue(freitext)
+      const daten = await geschaeftLesen(page, id)
+      expect(daten.erlaubteBeschluesse.length).toBeGreaterThan(0)
+      const option = daten.erlaubteBeschluesse[0]
+      const gewaehlt = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith(`/geschaefte/${id}/beschluesse`))
+      await feld.fill(option.label)
+      await feld.blur()
+      expect((await gewaehlt).ok()).toBe(true)
+      expect((await geschaeftLesen(page, id)).letzterBeschluss.aktionCode).toBe(option.code)
+      const geleert = page.waitForResponse(r => r.request().method() === 'DELETE' && r.url().endsWith(`/geschaefte/${id}/beschluesse`))
+      await feld.fill('')
+      await feld.blur()
+      expect((await geleert).ok()).toBe(true)
+      expect((await geschaeftLesen(page, id)).letzterBeschluss).toBeNull()
+      await expect(feld).toHaveValue('')
+      await expect(page.locator('.pw-geschaeft-detail')).toHaveCount(0)
+      expect(fehler, fehler.join(', ')).toEqual([])
+    } finally {
+      const geloescht = await api(page, 'delete', `/geschaefte/${id}`)
+      expect(geloescht.ok(), `Eigenes Geschäft ${id} wurde nicht aufgeräumt (${geloescht.status()}).`).toBe(true)
     }
   })
 })

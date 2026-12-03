@@ -5,11 +5,11 @@
 | Leser | Betreiber und Entwickler |
 | Gegenstand | Die App `parlwin`, ihre drei Images, die Dienste der Compose-Dateien und der Bau |
 | Grundlage | `docker-compose.yml`, `example/docker-compose.yml`, die Dockerfiles, `parlwin/lib`, `parlwin/src`, `realtime-server`, [README.md](README.md), [CONTRIBUTING.md](CONTRIBUTING.md), [FEATURES.md](FEATURES.md), [TESTS.md](TESTS.md) |
-| Datum | 2026-11-04 |
+| Datum | 2026-12-01 |
 
 ## 1. Einführung und Ziele
 
-Das Werkzeug ist eine App der [Kollaborationsplattform](#kollaborationsplattform) für die Fraktionsarbeit im Stadtparlament Winterthur. Es übernimmt die öffentlichen Daten der [Parlamentswebseite](#parlamentswebseite) und legt daneben ab, was nur die Fraktion sieht: Notizen, Zuständigkeiten, Beschlüsse, Voten und Budgetanträge. Was ein Mitglied über den Parlamentsbetrieb wissen muss, steht in [PARLAMENTSBETRIEB.md](PARLAMENTSBETRIEB.md).
+Das Werkzeug ist eine App der [Kollaborationsplattform](#kollaborationsplattform) für die Fraktionsarbeit im Stadtparlament Winterthur. Es übernimmt öffentliche Parlamentsdaten und ergänzt sie um Notizen, Zuständigkeiten, Beschlüsse, Voten und Budgetanträge der Fraktion. Die App-Freigabe der Kollaborationsplattform bestimmt, wer auf diese Daten zugreifen kann. Die Regeln der parlamentarischen Arbeit stehen in [PARLAMENTSBETRIEB.md](PARLAMENTSBETRIEB.md).
 
 ### 1.1 Anforderungen
 
@@ -44,13 +44,13 @@ Verwaltung --> Geschaefte : Jetzt synchronisieren
 
 ### 1.2 Qualitätsziele
 
-| Ziel | Bedeutung | Funktion |
+| Ziel | Bedeutung | Funktion oder Prüfung |
 | --- | --- | --- |
-| Aktuelle Daten | die Daten der [Parlamentswebseite](#parlamentswebseite) werden nach Zeitplan übernommen, nichts geht verloren | F1, F2, F3 |
-| Gemeinsame Arbeit | jede Änderung erscheint ohne Neuladen in jedem offenen Fenster | F53, F54, F147, F150 |
+| Aktuelle Daten | öffentliche Daten werden nach Zeitplan übernommen; bereits gespeicherte Geschäfte bleiben beim Abgleich erhalten | F1, F2, F3 |
+| Gemeinsame Arbeit | offene Fenster laden die betroffenen Einträge nach einer Änderung ohne vollständigen Seitenwechsel nach | F53, F54, F147, F150 |
 | Bedienung wie die Kollaborationsplattform | Aussehen und Bedienung wie die Standard-Apps der [Kollaborationsplattform](#kollaborationsplattform) | F5 |
-| Gehärtete Images | die ausgelieferten Images haben weder Shell noch eine zweite Skriptsprache neben ihrer eigenen Laufzeit | `tests/image-contract.sh` |
-| Erreichbarkeit | eine bestehende Auslieferung bleibt nach jedem Neustart von aussen erreichbar | F142 |
+| [Gehärtete Images](#81-gehärtete-images) | die ausgelieferten Images haben weder Shell noch eine zweite Skriptsprache neben ihrer eigenen Laufzeit | [Image-Vertrag](tests/image-contract.sh) |
+| Erreichbarkeit | die Standardkonfiguration veröffentlicht die Ports auf allen Host-Adressen; eine Beschränkung erfolgt ausdrücklich über `BIND_ADDRESS` | F142 |
 
 ### 1.3 Beteiligte
 
@@ -114,7 +114,7 @@ tool --> office : Dokumente bearbeiten
 
 ## 4. Lösungsstrategie
 
-- Die App ist eine App der [Kollaborationsplattform](#kollaborationsplattform): Anmeldung, Gruppen, Dateien, Kalender, Aufgabenboard und Suche kommen von dort, die App fügt die Fachdaten der Fraktion hinzu.
+- Anmeldung, Gruppen, Dateien, Kalender, Aufgabenboard und Suche kommen von der [Kollaborationsplattform](#kollaborationsplattform); die App ergänzt die Fachdaten der Fraktion.
 - Die öffentlichen Daten werden von der [Parlamentswebseite](#parlamentswebseite) gelesen und in eigenen Tabellen gespeichert; was dort verschwindet, wird markiert und nie gelöscht.
 - Jede wichtige Änderung wird als Ereignis an den Echtzeit-Dienst gesendet, und die anderen offenen Fenster laden nach (Abschnitt 6.3).
 - Je Hauptversion der [Kollaborationsplattform](#kollaborationsplattform) gibt es einen Zweig `nc<Version>`, weil ein Upgrade keine Hauptversion auslassen darf.
@@ -122,6 +122,8 @@ tool --> office : Dokumente bearbeiten
 ## 5. Bausteinsicht
 
 ### 5.1 Stack
+
+Das Diagramm zeigt die Dienste der App und ihre externen Schnittstellen. Die vollständige Dienstliste in Abschnitt 5.2 beschreibt zusätzlich den geteilten Cache, die Dateisperren, die Benachrichtigung offener Clients und die Telefon- und Videokonferenzen.
 
 ![Bausteine](doc/parlwin-building-blocks.svg)
 
@@ -169,14 +171,22 @@ fix ..> php : Rechte der Volumes
 
 | Dienst | Image | Aufgabe | Volume |
 | --- | --- | --- | --- |
-| `nextcloud-nginx` | `mwaeckerlin/parliament-winterthur-tool:nginx` | der [Webserver](#webserver) am Rand, reicht die Seitenaufrufe an `nextcloud-php-fpm` und `/ws/parlwin/` an `parlwin-realtime` weiter | `apps` auf `/app/custom_apps`, nur lesend |
+| `nextcloud-nginx` | `mwaeckerlin/parliament-winterthur-tool:nginx` | der [Webserver](#webserver), reicht die Seitenaufrufe an `nextcloud-php-fpm` und `/ws/parlwin/` an `parlwin-realtime` weiter | `apps` auf `/app/custom_apps`, nur lesend |
 | `nextcloud-php-fpm` | `mwaeckerlin/parliament-winterthur-tool:php-fpm` | die [Kollaborationsplattform](#kollaborationsplattform) mit der App, aktiviert sie beim Start und ruft den Cron alle `PARLWIN_CRON_INTERVAL` Sekunden auf | `data`, `config`, `apps` |
 | `parlwin-realtime` | `mwaeckerlin/parliament-winterthur-tool:realtime` | WebSocket-Verteiler auf Port 3001, prüft jede Verbindung gegen die Anmeldung der [Kollaborationsplattform](#kollaborationsplattform) | keines |
+| `notify-push` | `mwaeckerlin/nextcloud:notify-push` | benachrichtigt offene Clients; erreicht die [Kollaborationsplattform](#kollaborationsplattform), die [Datenbank](#datenbank) und `redis` intern; der [Webserver](#webserver) leitet `/push/` weiter | `config` auf `/app/config`, nur lesend |
+| `redis` | `mwaeckerlin/redis` | teilt Cachewerte und Dateisperren zwischen den Prozessen der [Kollaborationsplattform](#kollaborationsplattform) | `redis` auf `/data` |
+| `signaling` | `mwaeckerlin/nextcloud:signaling` | steuert Telefon- und Videokonferenzen über die [Kollaborationsplattform](#kollaborationsplattform), `nats` und `janus`; der öffentliche Zugriff erfolgt über `/standalone-signaling/` | keines |
+| `nats` | `nats:latest` | vermittelt interne Nachrichten für `signaling`; JetStream ist ausgeschaltet | keines |
+| `janus` | `mwaeckerlin/nextcloud:janus` | überträgt Audio und Video; Signaling erreicht intern Port 8188, Teilnehmer die konfigurierten UDP-Medienports | keines |
+| `coturn` | `mwaeckerlin/nextcloud:coturn` | vermittelt Verbindungen über TURN mit TCP und UDP; verwendet das gemeinsame TURN-Secret und die konfigurierten Relay-Ports | keines |
 | `nextcloud-db` | `mariadb` | die [Datenbank](#datenbank) | `db` auf `/var/lib/mysql` |
 | `collabora` | `collabora/code` | die [Office-Bearbeitung](#office-bearbeitung) | keines |
 | `smtp-relay` | `mwaeckerlin/smtp-relay`, in der Entwicklung `mwaeckerlin/fake-smtp` | reicht Mails an den [Mail-Server](#mail-server) weiter | in der Entwicklung `mails` |
 | `access-fix` | `mwaeckerlin/allow-write-access` | gibt die Volumes beim Start dem Benutzer der [Kollaborationsplattform](#kollaborationsplattform) | `data`, `config`, `apps` |
 | `traefik` | `parlwin-traefik`, nur in `example/` | der [vorgelagerte Proxy](#vorgelagerter-proxy) mit eingebauter Weiterleitung und Zertifikaten | `traefik-letsencrypt` |
+
+`docker-compose.appapi.yml` ergänzt optional den Dienst `appapi-harp` aus `mwaeckerlin/nextcloud:appapi-harp`. Das Profil `appapi` verbindet eine separate Docker Engine über TLS-FRP; der Dienst erhält keinen lokalen Docker-Socket. Zertifikate bleiben im Volume `harp-certs` auf `/certs`. Die Standard-Compose startet diesen Dienst nicht. Öffentliche Adressen, Secrets, TURN- und Medienports sowie die Firewall-Freigaben stehen im [README](README.md#talk-redis-und-firewall).
 
 ### 5.3 App `parlwin`
 
@@ -223,11 +233,11 @@ proc -> rt : sync.completed
 
 </details>
 
-Systemweit läuft immer nur ein Lauf; ein zweiter Start hängt sich an den laufenden an. Ein abgebrochener Lauf setzt beim nächsten Start in jedem Bereich der [Parlamentswebseite](#parlamentswebseite) dort fort, wo er stehen blieb; die Stadtratsbeschlüsse liest er von vorn. Antwortet die [Stadtwebseite](#stadtwebseite) nicht, endet nur der Bereich der Stadtratsbeschlüsse: Der Lauf weist danach die Kommissionsmitglieder als Zuständige zu, sendet `sync.completed` und schreibt seine Zusammenfassung ins Ereignis-Protokoll.
+Systemweit läuft immer nur ein Lauf; ein zweiter Start hängt sich an den laufenden an. Ein abgebrochener Lauf setzt beim nächsten Start in jedem Bereich am gespeicherten Punkt fort. Bei den Stadtratsbeschlüssen wird die Quelle vollständig gelesen; das Schreiben setzt nach dem letzten durchgehend gespeicherten Beschluss fort. Nach einem Schreibfehler bleibt dieser Punkt stehen, damit das Fortsetzen keinen Beschluss auslässt. Antwortet die [Stadtwebseite](#stadtwebseite) nicht, endet nur der Bereich der Stadtratsbeschlüsse: Der Lauf weist danach die Kommissionsmitglieder als Zuständige zu, sendet `sync.completed` und schreibt seine Zusammenfassung ins Protokoll.
 
 ### 6.2 Budgetbuch einlesen
 
-Der Hintergrundauftrag `SyncJob` liest das neueste Budgetjahr ein, sobald seine Weisung vorliegt und das Jahr noch fehlt; ältere Jahre liest der Import von Hand ein. Er holt die Budgetbücher als PDF, `BudgetBuchParser` liest Produktegruppen, Investitionen und Kennzahlen, und `BudgetImportService` ersetzt den Stand des Jahres erst, wenn das Ergebnis plausibel ist; die Anträge der Fraktion bleiben stehen. Steigt die Fassung des Parsers, liest der Hintergrundauftrag `BudgetNeuEinlesenJob` die bereits gelesenen Jahre neu, stündlich eines.
+Der Hintergrundauftrag `SyncJob` liest das neueste Budgetjahr ein, sobald seine Weisung vorliegt und das Jahr noch fehlt, bis einschliesslich 1. Dezember seines Vorjahres in der Budget-Zeitzone. Danach und für ältere fehlende Jahre erfolgt der Import von Hand. Die Synchronisation übernimmt vorhandene Novemberbrief-Korrekturen für alle importierten Jahre. Importentscheidung, Schreiben und Abschluss verwenden dieselbe Jahressperre. Ein offener Abschluss mit Neuberechnung und Protokolleintrag bleibt gespeichert und kann vom Hintergrundauftrag oder von der Synchronisation nachgeholt werden, auch ohne Novemberbrief. Ein bereits offener Abschluss verwendet gespeicherte Daten ohne neuen Quellenabruf. Neuberechnung, Erfolgseintrag und Abschlusskennzeichen werden gemeinsam transaktional bestätigt; die Aktualisierung der anderen Fenster folgt nach dem Commit. `BudgetImportService` holt die Budgetbücher als PDF, `BudgetBuchParser` liest Produktegruppen, Investitionen und Kennzahlen, und `BudgetImportService` ersetzt den Stand des Jahres erst, wenn das Ergebnis plausibel ist; die Anträge der Fraktion bleiben stehen. Steigt die Fassung des Parsers, liest der Hintergrundauftrag `BudgetNeuEinlesenJob` die bereits gelesenen Jahre neu, stündlich eines.
 
 ### 6.3 Gemeinsam arbeiten
 
@@ -237,13 +247,15 @@ Nach jeder wichtigen Änderung sendet `RealtimePublisherService` ein Ereignis an
 
 ### 7.1 Entwicklung
 
-`npm start` startet `docker-compose.yml` mit allen Diensten auf einem Rechner in der [Container-Engine](#container-engine) und baut die drei Images aus dem Quelltext. Die Netze verbinden je zwei Dienste.
+`npm start` startet `docker-compose.yml` mit allen Diensten auf einem Rechner in der [Container-Engine](#container-engine) und baut die drei Images aus dem Quelltext. Die Dienste sind über eigene Netze verbunden; Client Push teilt die Netze zur Datenbank und zu Redis.
 
 ### 7.2 Auslieferung
 
 `example/docker-compose.yml` zieht die Images in der Version des Projekts (`nginx-v<Version>`) und stellt den [vorgelagerten Proxy](#vorgelagerter-proxy) davor. Auf welchen Adressen die Ports 80 und 443 erscheinen, legt Entscheidung 9.4 fest.
 
 ### 7.3 Images und Linien
+
+Bei einem Image-Tag wie `nginx-v<Version>` bezeichnet `<Version>` die App-Version; bei einem Zweig oder Tag mit `nc<Version>` bezeichnet es die Hauptversion der [Kollaborationsplattform](#kollaborationsplattform).
 
 Der Bau auf dem [Bau-Dienst](#bau-dienst) ruft den gemeinsamen Workflow von `mwaeckerlin/scratch` auf. Jeder Push auf `master` baut die drei Images für amd64 und arm64 und veröffentlicht sie auf der [Image-Registry](#image-registry) als `nginx`, `nginx-<JJJJMMTT>`, `nginx-v<Version>` und `nginx-v<Version>-<JJJJMMTT>`, mit dem Datum des Baus, ebenso `php-fpm` und `realtime`. Danach erzeugt `create-branches.sh` die Zweige `nc33` bis `nc35` aus diesem Commit neu, und jeder Zweig wird mit den Tags `…-nc<Version>` gebaut. Stündlich prüft der Bau, ob sich ein Basis-Image oder eine Datei geändert hat, die der Bau herunterlädt, oder ob das veröffentlichte Image sieben Tage alt ist, und baut dann neu.
 
@@ -259,11 +271,15 @@ Die ausgelieferten Images haben weder eine Shell noch eine Sammlung von Kommando
 
 ### 8.2 Einstellungen
 
-Was der Betreiber einstellt, ist eine Umgebungsvariable mit Standard (`PARLWIN_PHP_MEMORY_LIMIT`, `PARLWIN_DOKUMENT_…`, `PARLWIN_SYNC_…`, `BIND_ADDRESS`); was die Fraktion einstellt, steht in der Verwaltung der App (Fraktion, Gruppe, Zeitplan, Kürzel, Typen für eigene Geschäfte).
+Der Betreiber setzt Umgebungsvariablen mit Standardwerten, etwa `PARLWIN_PHP_MEMORY_LIMIT`, `PARLWIN_DOKUMENT_…`, `PARLWIN_SYNC_…` und `BIND_ADDRESS`. In der Verwaltung der App stehen Fraktion, Gruppe, Zeitplan, Kürzel und Typen für eigene Geschäfte.
+
+Für die Protokollaufbewahrung hat eine gültige positive Tageszahl im App-Dialog Vorrang vor `PARLWIN_PROTOKOLL_AUFBEWAHRUNG_TAGE`. Ein leeres Feld übernimmt die Umgebungsvariable. Ohne gültige positive Zahl in beiden Quellen bewahrt die App die Ereignisse unbefristet auf. Mit `PARLWIN_EINSTELLUNGEN_AUS=1` verweigert die Einstellungs-Schnittstelle das Speichern; für die Protokollaufbewahrung gilt dann ausschliesslich die Umgebungsvariable. Bereits gespeicherte andere App-Einstellungen werden von ihren jeweiligen Diensten weiter gelesen.
 
 ### 8.3 Aufbewahrung der Daten
 
-Die Synchronisation löscht keinen Eintrag; was auf der [Parlamentswebseite](#parlamentswebseite) verschwindet, wird als gelöscht markiert. Jede Änderung der Fraktion steht in der Aktionszeitleiste oder im Versionsverlauf der Notiz.
+Die Synchronisation erhält gespeicherte Geschäfte, die von der [Parlamentswebseite](#parlamentswebseite) verschwinden, und markiert sie als gelöscht. Die Aktionszeitleiste bewahrt Beschlüsse und archivierte Voten; Notizen haben einen Versionsverlauf.
+
+Das Ereignisprotokoll für Synchronisationen und Budgetimporte hat eine eigene Aufbewahrung. Standardmässig bleiben die Ereignisse unbefristet erhalten. Bei einer konfigurierten Tageszahl löscht `EreignisService::protokolliere()` nach dem Schreiben die älteren Ereignisse. Die Frist und ihr Vorrang stehen in Abschnitt8.2. Sie begrenzen weder die Aufbewahrung der Geschäfte noch den Notizverlauf.
 
 ### 8.4 Gespeicherter Text
 
@@ -271,7 +287,13 @@ Formatierter Text wird über die Positivliste von `Service\HtmlSanitizer` ausgeg
 
 ### 8.5 Tests
 
-`npm test` startet `tests/regression.mjs`. Der Lauf ruft jede Gruppe aus `tests/run-all.sh` ausser `lint` auf, weil ESLint im Projekt keine Konfiguration hat; `tests/run-all.sh lint` ruft ihn einzeln auf. Zu den Gruppen gehören die Tests mit dem [Testwerkzeug des Servers](#testwerkzeug-des-servers) und dem [Testwerkzeug der Oberfläche](#testwerkzeug-der-oberflaeche), die Live-Tests und die Prüfung der gebauten Images (`tests/image-contract.sh`). Die E2E-Tests führt er mit dem [Browser-Test](#browser-test) in allen drei [Browsern](#browser) aus, in einem oder zwei Stacks (Abschnitt 7.4). Jeder Test steht im Journal `tests/.regression/journal.jsonl`, ein abgebrochener Lauf setzt fort, und nur eine vollständige Schlussregression gibt frei. [TESTS.md](TESTS.md) ordnet jeden Test seiner Funktion zu.
+`npm test` startet `tests/regression.mjs`. Der Lauf ruft jede reguläre Gruppe aus `tests/run-all.sh` auf, einschliesslich `lint`. ESLint prüft JavaScript und Vue mit der Projektkonfiguration; Warnungen führen ebenfalls zu einem Fehler. Zu den Gruppen gehören die Tests mit dem [Testwerkzeug des Servers](#testwerkzeug-des-servers) und dem [Testwerkzeug der Oberfläche](#testwerkzeug-der-oberflaeche), die Live-Tests und die Prüfung der gebauten Images (`tests/image-contract.sh`). Die E2E-Tests führt er mit dem [Browser-Test](#browser-test) in allen drei [Browsern](#browser) aus, in einem oder zwei Stacks (Abschnitt 7.4). Jeder Test steht im Journal `tests/.regression/journal.jsonl`, ein abgebrochener Lauf setzt fort. Nach Reparaturen prüft ein Nachlauf nur die Tests, die auf dem aktuellen Quellstand noch nicht bestanden haben. Bereits grüne Ergebnisse auf diesem Stand bleiben gültig. Die Freigabe verlangt alle Pflichtprüfungen und die Aufnahme auf unverändertem Quellstand. [TESTS.md](TESTS.md) ordnet jeden Test seiner Funktion zu.
+
+### 8.6 Zugriff
+
+Die Controller der Fachdaten verlangen eine Anmeldung und die Freigabe der App für den Benutzer. Sie prüfen keine zusätzliche Fraktionsgruppe. Der Betreiber beschränkt die App auf die Fraktionsgruppe oder betreibt eine ausschliesslich für die Fraktion zugängliche Instanz. Die Zuordnung zu einer Fraktion in den App-Einstellungen allein begrenzt den Zugriff nicht. Der WebSocket-Verbindungsaufbau prüft ebenfalls die Nextcloud-Anmeldung und die App-Freigabe.
+
+Verwaltungseinstellungen verlangen die entsprechenden Administrationsrechte. Beschlüsse im Fraktionssitzungsmodus, das Bearbeiten und Archivieren des aktiven Votums sowie das Ändern eigener Notizen haben zusätzliche Berechtigungsprüfungen. Die Einzelheiten stehen in [CONTRIBUTING.md](CONTRIBUTING.md#berechtigungsmodell).
 
 ## 9. Architekturentscheidungen
 
@@ -297,10 +319,10 @@ Ohne `BIND_ADDRESS` erscheinen die Ports 80 und 443 der Auslieferung und der Por
 
 | Szenario | Erwartung | Test |
 | --- | --- | --- |
-| Ein Eintrag verschwindet von der Webseite | er bleibt erhalten und ist als gelöscht markiert | [Testwerkzeug des Servers](#testwerkzeug-des-servers), E2E |
-| Zwei Benutzer starten die Synchronisation | es läuft ein Lauf, beide sehen seinen Fortschritt | E2E |
-| Ein Image wird gebaut | es enthält keine Shell | `tests/image-contract.sh` |
-| Ein Port wird ohne das Präfix `BIND_ADDRESS` veröffentlicht | der Test schlägt fehl | `parlwin/src/js/tests/compose-ports.test.js` |
+| Ein Eintrag verschwindet von der Webseite | er bleibt erhalten und ist als gelöscht markiert | `int:geschaeft-verschwindet` in [Serverprüfungen](tests/e2e/run-compose-e2e.sh) führt die veränderte tatsächliche HTTP-Quelle durch den Geschäftsabgleich bis zur gespeicherten Erstmarkierung. Der DB-Datensatz und seine übrigen Angaben bleiben erhalten; der echte Wiederabgleich stellt ihn unter derselben ID wieder her. |
+| Zwei Benutzer starten die Synchronisation | es läuft ein Lauf, beide sehen seinen Fortschritt | [SyncCommandTest::testZweiterStartWirdAnLaufendenSyncAngehaengt](parlwin/tests/Command/SyncCommandTest.php) prüft die echte Dateisperre. Der Browserfall [Eine in Kontext B gestartete Synchronisation erscheint in Kontext A, ohne dass die Seite neu geladen wird](tests/e2e/admin-sync-echtzeit.spec.js) verwendet zwei nachweislich verschiedene Administratoren, verlangt dieselbe Laufkennung und zeigt den Fortschritt in beiden offenen Ansichten ohne Navigation. |
+| Ein Image wird gebaut | es enthält keine Shell | [Image-Vertrag](tests/image-contract.sh) |
+| Ein Port wird ohne das Präfix `BIND_ADDRESS` veröffentlicht | der Test schlägt fehl | [Compose-Ports](parlwin/src/js/tests/compose-ports.test.js) |
 
 ## 11. Risiken und technische Schulden
 
@@ -312,7 +334,7 @@ Ohne `BIND_ADDRESS` erscheinen die Ports 80 und 443 der Auslieferung und der Por
 ### 11.2 Technische Schulden
 
 - Der E2E-Teil läuft im Bau auf dem [Bau-Dienst](#bau-dienst) nicht mit (`PARLWIN_TESTS_OHNE_E2E=1`), nur auf dem Rechner.
-- Die [Image-Registry](#image-registry) baut die Images zusätzlich über ihre eigenen Build-Regeln und schreibt dieselben Tags.
+- Ob in der [Image-Registry](#image-registry) zusätzliche Builds eingerichtet sind, legt dieses Repository nicht fest.
 
 ## 12. Glossar
 
@@ -329,7 +351,7 @@ Ohne `BIND_ADDRESS` erscheinen die Ports 80 und 443 der Auslieferung und der Por
 ### 12.2 Logische Bezeichnungen
 
 <table>
-<thead><tr><th>Logische Bezeichnung</th><th>Beschreibung</th><th>Firma in Grossbritannien</th><th>Firma in der Schweiz</th></tr></thead>
+<thead><tr><th>Logische Bezeichnung</th><th>Beschreibung</th><th colspan="2">Anbieter und Produkt</th></tr></thead>
 <tbody>
 <tr><td><a id="kollaborationsplattform"></a>Kollaborationsplattform</td><td>die Plattform, in der die App läuft, mit Anmeldung, Gruppen, Dateien, Kalender, Aufgabenboard und Suche; Images <code>mwaeckerlin/nextcloud:*</code></td><td colspan="2">Nextcloud GmbH (Nextcloud)</td></tr>
 <tr><td><a id="parlamentswebseite"></a>Parlamentswebseite</td><td>die öffentliche Webseite des Stadtparlaments, <code>https://parlament.winterthur.ch</code>, die Quelle der Geschäfte, Sitzungen, Mitglieder, Kommissionen und Fraktionen</td><td>—</td><td>Stadt Winterthur</td></tr>

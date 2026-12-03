@@ -31,7 +31,7 @@ $fraktionAktuellInOptionen = in_array($fraktionAktuell, $fraktionOptionen, true)
                         class="pw-admin-autosave"><?php p($l->t('Bereit für automatische Speicherung')); ?></span>
                 </div>
                 <?php if (!empty($_['letzte_synchronisation'])): ?>
-                    <p class="settings-hint">
+                    <p class="settings-hint" data-parlwin-zeitpunkt="<?php p((string) $_['letzte_synchronisation']); ?>" data-parlwin-zeitpunkt-vorlage="<?php p($l->t('Letzte Synchronisation: %s', ['{time}'])); ?>">
                         <?php p($l->t('Letzte Synchronisation: %s', [$_['letzte_synchronisation']])); ?>
                     </p>
                 <?php endif; ?>
@@ -43,7 +43,7 @@ $fraktionAktuellInOptionen = in_array($fraktionAktuell, $fraktionOptionen, true)
                 <section class="pw-admin-card">
                     <h3><?php p($l->t('Fraktionskonfiguration')); ?></h3>
                     <p class="settings-hint">
-                        <?php p($l->t('Wähle Fraktion und Zielgruppe für die interne Fraktionsarbeit.')); ?>
+                        <?php p($l->t('Wähle die Fraktion und die Nextcloud-Gruppe ihrer Mitglieder.')); ?>
                     </p>
 
                     <div class="pw-admin-grid">
@@ -93,7 +93,7 @@ $fraktionAktuellInOptionen = in_array($fraktionAktuell, $fraktionOptionen, true)
                 <section class="pw-admin-card">
                     <h3><?php p($l->t('Fraktionsmitglieder ↔ Nextcloud-Benutzer')); ?></h3>
                     <p class="settings-hint">
-                        <?php p($l->t('Nach der Wahl der Fraktion lassen sich die Mitglieder lokalen Benutzern zuordnen und die ausgewählten anlegen.')); ?>
+                        <?php p($l->t('Ordne die Fraktionsmitglieder ihren Nextcloud-Benutzern zu. «Ausgewählte abgleichen» legt die Gruppe und fehlende Konten bei Bedarf an. Bestehende Konten werden aktualisiert und bei Bedarf wieder aktiviert. Ausgewählte verwaiste Benutzer werden aus der Gruppe entfernt und deaktiviert.')); ?>
                     </p>
 
                     <div class="pw-mitglied-toolbar">
@@ -143,7 +143,7 @@ $fraktionAktuellInOptionen = in_array($fraktionAktuell, $fraktionOptionen, true)
                 <section class="pw-admin-card">
                     <h3><?php p($l->t('Automatische Synchronisation')); ?></h3>
                     <p class="settings-hint">
-                        <?php p($l->t('Zeitplan der automatischen Synchronisation: beliebige Einträge mit Wochentagen und Uhrzeit. Ohne Eintrag wird an allen Wochentagen um 10:00 und 18:00 Uhr synchronisiert.')); ?>
+                        <?php p($l->t('Jeder Eintrag legt Wochentage und Uhrzeit fest. Ohne Eintrag synchronisiert die App täglich um 10:00 und 18:00 Uhr.')); ?>
                     </p>
                     <div id="pw-zeitplan-liste"></div>
                     <button type="button" id="pw-zeitplan-hinzufuegen" class="button">
@@ -155,7 +155,7 @@ $fraktionAktuellInOptionen = in_array($fraktionAktuell, $fraktionOptionen, true)
                 <section class="pw-admin-card">
                     <h3><?php p($l->t('Kürzel')); ?></h3>
                     <p class="settings-hint">
-                        <?php p($l->t('Lange Bezeichnungen überall in der App kürzen — gilt für Status, Parteien, Fraktionen und Kommissionen: Suchtext eingeben (Vorschläge aus bestehenden Status-Werten sowie den aktuellen Fraktions- und Parteinamen) und gewünschtes Kürzel definieren. Beispiele:')); ?>
+                        <?php p($l->t('Lege Suchtext und Kürzel für Status-, Partei-, Fraktions- und Kommissionsnamen fest. Die App kürzt die Anzeige; die gespeicherte Bezeichnung bleibt erhalten. Die Vorschläge enthalten vorhandene Statuswerte sowie aktive Fraktions- und Parteinamen. Beispiele:')); ?>
                     </p>
                     <ul class="settings-hint" style="margin-left:1.5rem;list-style:disc">
                         <li><?php p($l->t('Kommissionsname → Kürzel: «Kommission Bildung, Sport und Kultur» → «BSKK»')); ?></li>
@@ -173,7 +173,7 @@ $fraktionAktuellInOptionen = in_array($fraktionAktuell, $fraktionOptionen, true)
                 <section class="pw-admin-card">
                     <h3><?php p($l->t('Budget: Departement → zuständige Kommission')); ?></h3>
                     <p class="settings-hint">
-                        <?php p($l->t('Ordne jedem Departement seine zuständige Sachkommission zu. Der Budget-Filter «Zuständige Kommission» nutzt diese Zuordnung; ohne Zuordnung erscheint nur der Departement-Filter.')); ?>
+                        <?php p($l->t('Ordne jedem Departement die zuständige Kommission zu. Der Kommissionsfilter des Budgets verwendet diese Zuordnung. Ohne Zuordnung erscheint nur der Departement-Filter.')); ?>
                     </p>
                     <div id="pw-budget-kommission-liste"></div>
                     <datalist id="pw-budget-departemente"></datalist>
@@ -204,6 +204,29 @@ $fraktionAktuellInOptionen = in_array($fraktionAktuell, $fraktionOptionen, true)
                         </div>
                     </div>
                 </section>
+
+                <section class="pw-admin-card">
+                    <h3><?php p($l->t('Protokoll')); ?></h3>
+                    <?php if (!empty($_['einstellungen_gesperrt'])): ?>
+                        <p class="settings-hint">
+                            <?php p($l->t('Der Betreiber hat das Speichern über diesen Einstellungsdialog mit PARLWIN_EINSTELLUNGEN_AUS abgeschaltet. Für die Protokollaufbewahrung gilt die Umgebungsvariable.')); ?>
+                        </p>
+                    <?php endif; ?>
+                    <div class="pw-admin-grid">
+                        <div class="pw-admin-field">
+                            <label for="pw-protokoll-aufbewahrung">
+                                <?php p($l->t('Protokoll aufbewahren (Tage)')); ?>
+                            </label>
+                            <input type="number" min="1" step="1" id="pw-protokoll-aufbewahrung" name="protokoll_aufbewahrung_tage" class="pw-input"
+                                value="<?php p($_['protokoll_aufbewahrung_tage']); ?>"
+                                placeholder="<?php p($_['protokoll_aufbewahrung_variable'] !== '' ? $_['protokoll_aufbewahrung_variable'] : $l->t('unbefristet')); ?>"
+                                <?php if (!empty($_['einstellungen_gesperrt'])): ?>disabled<?php endif; ?> />
+                            <p class="settings-hint">
+                                <?php p($l->t('Eine positive ganze Zahl legt die Aufbewahrung in Tagen fest. Ohne Eintrag gilt PARLWIN_PROTOKOLL_AUFBEWAHRUNG_TAGE. Ist auch dort keine gültige positive Zahl gesetzt, bleibt das Protokoll unbefristet erhalten.')); ?>
+                            </p>
+                        </div>
+                    </div>
+                </section>
             </form>
         </div>
     </div>
@@ -211,7 +234,7 @@ $fraktionAktuellInOptionen = in_array($fraktionAktuell, $fraktionOptionen, true)
 
 <?php if (!empty($_['build_time'])): ?>
 <p class="settings-hint" style="text-align:right;margin-top:4px;padding-right:1.5rem">
-    <?php p($l->t('Parlament Winterthur Tool — gebaut am: %s', [$_['build_time']])); ?>
+    <?php p($l->t('Parlament Winterthur Tool, Version: %s', [$_['build_time']])); ?>
 </p>
 <?php endif; ?>
 
@@ -232,6 +255,10 @@ $parlwinAdminNonce = \OCP\Server::get(\OC\Security\CSP\ContentSecurityPolicyNonc
 
     (function () {
         const form = document.getElementById('pw-settings-form');
+<?php if (!empty($_['einstellungen_gesperrt'])): ?>
+        // Bei abgeschaltetem Dialog sind seine Eingabefelder gesperrt.
+        form.querySelectorAll('input, select, textarea').forEach((feld) => { feld.disabled = true; });
+<?php endif; ?>
         const btnSync = document.getElementById('pw-btn-sync');
         const btnSyncCancel = document.getElementById('pw-btn-sync-cancel');
         // Hat dieses Fenster den Abbruch verlangt? Die Meldung bleibt dann
@@ -388,21 +415,21 @@ $parlwinAdminNonce = \OCP\Server::get(\OC\Security\CSP\ContentSecurityPolicyNonc
             const lowerBody = String(body || '').toLowerCase();
             if (status === 412) {
                 if (lowerBody.includes('csrf') || lowerBody.includes('requesttoken')) {
-                    return t('parlwin', 'Sicherheitsprüfung fehlgeschlagen (Token ungültig/abgelaufen). Seite neu laden und erneut versuchen.');
+                    return t('parlwin', 'Das Sicherheitstoken wurde nicht akzeptiert. Lade die Seite neu und wiederhole die Aktion.');
                 }
-                return t('parlwin', 'Sicherheitsprüfung fehlgeschlagen (HTTP 412). Seite neu laden und erneut versuchen.');
+                return t('parlwin', 'Die Sicherheitsprüfung ist fehlgeschlagen (HTTP 412). Lade die Seite neu und wiederhole die Aktion.');
             }
             if (status === 403) {
-                return t('parlwin', 'Zugriff verweigert. Bitte als Admin anmelden und erneut versuchen.');
+                return t('parlwin', 'Für diese Aktion fehlt die Berechtigung. Melde dich mit einem Konto mit den nötigen Verwaltungsrechten an.');
             }
             if (status === 401) {
-                return t('parlwin', 'Nicht angemeldet. Bitte neu anmelden und erneut versuchen.');
+                return t('parlwin', 'Die Anmeldung fehlt. Melde dich erneut an und wiederhole die Aktion.');
             }
             if (status === 404) {
-                return t('parlwin', 'Synchronisations-Endpunkt nicht gefunden. Bitte App-Installation prüfen.');
+                return t('parlwin', 'Die angeforderte Adresse wurde nicht gefunden. Prüfe die Installation der App.');
             }
             if (status >= 500) {
-                return t('parlwin', 'Serverfehler beim Synchronisieren. Details im Nextcloud-Log prüfen.');
+                return t('parlwin', 'Die Anfrage ist auf dem Server fehlgeschlagen. Prüfe das Nextcloud-Protokoll.');
             }
 
             return `${status} ${statusText}`.trim() || t('parlwin', 'Unbekannter Fehler');
@@ -456,7 +483,7 @@ $parlwinAdminNonce = \OCP\Server::get(\OC\Security\CSP\ContentSecurityPolicyNonc
                 setSelectionState(gruppeState, 'existing', t('parlwin', 'Bestehende Gruppe'));
                 return;
             }
-            setSelectionState(gruppeState, 'new', t('parlwin', 'Neue Gruppe wird angelegt'));
+            setSelectionState(gruppeState, 'new', t('parlwin', 'Neue Gruppe'));
         };
 
         const aktuelleFraktionsGruppe = () => {
@@ -624,7 +651,7 @@ $parlwinAdminNonce = \OCP\Server::get(\OC\Security\CSP\ContentSecurityPolicyNonc
                 const nameSpan = document.createElement('span');
                 nameSpan.className = 'pw-orphan-durchgestrichen';
                 nameSpan.textContent = String(verwaist.displayName || verwaist.uid || '').trim();
-                nameSpan.title = t('parlwin', 'In Nextcloud-Gruppe, aber laut Webseite nicht mehr in der Fraktion. Anwählen zum Deaktivieren.');
+                nameSpan.title = t('parlwin', 'Dieses Konto gehört zur Nextcloud-Gruppe, ist aber keinem aktiven Fraktionsmitglied zugeordnet. Ausgewählte verwaiste Konten werden beim Abgleich aus der Gruppe entfernt und deaktiviert.');
                 tdName.appendChild(nameSpan);
 
                 const tdEmail = document.createElement('td');
@@ -1020,8 +1047,22 @@ $parlwinAdminNonce = \OCP\Server::get(\OC\Security\CSP\ContentSecurityPolicyNonc
             syncFehler.hidden = zeilen.length === 0;
         };
 
+        const zeigeAbschlussZeit = (zeit) => {
+            const platzhalter = '{time}';
+            const [vorher, nachher = ''] = t('parlwin', 'Synchronisation abgeschlossen: {time}', { time: platzhalter }).split(platzhalter);
+            const zeitfeld = document.createElement('span');
+            zeitfeld.dataset.parlwinZeitpunkt = zeit || '';
+            zeitfeld.textContent = zeit || '';
+            syncStatus.replaceChildren(document.createTextNode(vorher), zeitfeld, document.createTextNode(nachher));
+        };
+
         const renderProgress = (status, gesendetUm = Date.now()) => {
             if (!status || typeof status !== 'object') {
+                return;
+            }
+            // Eine vor dem Start gesendete Abfrage beschreibt den vorigen
+            // Lauf. Seine beendete Antwort verändert keine sichtbare Angabe.
+            if (status.running !== true && (syncRequestInFlight || gesendetUm < startBeantwortetUm)) {
                 return;
             }
             renderBereichsFehler(status);
@@ -1049,13 +1090,6 @@ $parlwinAdminNonce = \OCP\Server::get(\OC\Security\CSP\ContentSecurityPolicyNonc
                 return;
             }
 
-            // Ein Stand ohne Lauf aus einer Abfrage, die vor der Antwort auf den
-            // Start hinausging, beschreibt den vorigen Lauf. Er kann nach dem
-            // Klick auf «Synchronisierung abbrechen» ankommen und darf weder
-            // den Abbruch-Wunsch löschen noch die Meldung ersetzen.
-            if (syncRequestInFlight || gesendetUm < startBeantwortetUm) {
-                return;
-            }
             btnSync.disabled = false;
             btnSyncCancel.disabled = true;
             // Der Lauf steht; der nächste beginnt wieder ohne Abbruch-Wunsch.
@@ -1073,7 +1107,7 @@ $parlwinAdminNonce = \OCP\Server::get(\OC\Security\CSP\ContentSecurityPolicyNonc
 
             if (status.phase === 'abgeschlossen') {
                 const zeit = status.finishedAt || status.updatedAt || '';
-                syncStatus.textContent = t('parlwin', 'Synchronisation abgeschlossen: {time}', { time: zeit });
+                zeigeAbschlussZeit(zeit);
                 syncProgress.value = 100;
                 syncPercent.textContent = '100%';
                 syncDetails.textContent = `Laufzeit: ${elapsed}`;
@@ -1240,7 +1274,7 @@ $parlwinAdminNonce = \OCP\Server::get(\OC\Security\CSP\ContentSecurityPolicyNonc
                         return;
                     }
 
-                    syncStatus.textContent = t('parlwin', 'Synchronisation abgeschlossen: {time}', { time: data.zeitpunkt });
+                    zeigeAbschlussZeit(data.zeitpunkt);
                     btnSync.disabled = false;
                     btnSyncCancel.disabled = true;
                 })
@@ -1298,7 +1332,9 @@ $parlwinAdminNonce = \OCP\Server::get(\OC\Security\CSP\ContentSecurityPolicyNonc
                     return data || {};
                 })
                 .then(() => {
-                    syncStatus.textContent = t('parlwin', 'Abbruch angefragt...');
+                    if (abbruchAngefordert) {
+                        syncStatus.textContent = t('parlwin', 'Abbruch angefragt...');
+                    }
                     pollSyncStatus().catch(() => { });
                 })
                 .catch((err) => {

@@ -76,6 +76,68 @@ class TraktandumControllerTest extends TestCase
         $this->assertSame(['traktandum', 42, 'Meine Notiz'], $erfasst);
     }
 
+    public function testListeReichertAlleGeschaefteZusammenAnUndBehaeltVerwaisteTraktanden(): void
+    {
+        $traktanden = [];
+        foreach ([42, 43, 42, 44, 0] as $geschaeftId) {
+            $t = $this->makeTraktandum();
+            $t->setGeschaeftId($geschaeftId);
+            $traktanden[] = $t;
+        }
+        $service = $this->createStub(SitzungService::class);
+        $service->method('traktanden')->willReturn($traktanden);
+        $fraktionsarbeit = $this->createMock(FraktionsarbeitService::class);
+        $fraktionsarbeit->expects(self::never())->method('angereichertesGeschaeft');
+        $fraktionsarbeit->expects(self::once())->method('angereicherteGeschaefteNachIds')
+            ->with([42, 43, 44], true)
+            ->willReturn([
+                ['id' => 43, 'titel' => 'Gelöschtes Geschäft', 'geloescht' => true],
+                ['id' => 42, 'titel' => 'Geschäft', 'geloescht' => false],
+            ]);
+        $controller = new TraktandumController(
+            $this->makeRequest([]), $service, $fraktionsarbeit,
+            $this->createStub(RealtimePublisherService::class),
+            $this->createStub(IUserSession::class), $this->createStub(NotizService::class),
+            $this->createStub(LoggerInterface::class),
+        );
+        $daten = $controller->index(7)->getData();
+        self::assertCount(5, $daten);
+        self::assertSame(42, $daten[0]['geschaeft']['id']);
+        self::assertTrue($daten[1]['geschaeft']['geloescht']);
+        self::assertSame(42, $daten[2]['geschaeft']['id']);
+        self::assertNull($daten[3]['geschaeft']);
+        self::assertNull($daten[4]['geschaeft']);
+    }
+
+    public function testBeschaedigtesGeschaeftLaesstDieUebrigenTraktandenLesbar(): void
+    {
+        $a = $this->makeTraktandum();
+        $a->setGeschaeftId(42);
+        $b = $this->makeTraktandum();
+        $b->setGeschaeftId(43);
+        $service = $this->createStub(SitzungService::class);
+        $service->method('traktanden')->willReturn([$a, $b]);
+        $fraktionsarbeit = $this->createStub(FraktionsarbeitService::class);
+        $fraktionsarbeit->method('angereicherteGeschaefteNachIds')->willReturnCallback(
+            static function (array $ids): array {
+                if ($ids !== [42]) {
+                    throw new \RuntimeException('Geschäft 43 ist beschädigt');
+                }
+                return [['id' => 42, 'titel' => 'Lesbares Geschäft']];
+            }
+        );
+        $controller = new TraktandumController(
+            $this->makeRequest([]), $service, $fraktionsarbeit,
+            $this->createStub(RealtimePublisherService::class),
+            $this->createStub(IUserSession::class), $this->createStub(NotizService::class),
+            $this->createStub(LoggerInterface::class),
+        );
+        $daten = $controller->index(7)->getData();
+        self::assertCount(2, $daten);
+        self::assertSame(42, $daten[0]['geschaeft']['id']);
+        self::assertNull($daten[1]['geschaeft']);
+    }
+
     public function testUpdateSpeichertBemerkungen(): void
     {
         $request = $this->makeRequest(['bemerkungen' => 'Testbemerkung']);

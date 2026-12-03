@@ -28,7 +28,7 @@ const zustandSchreiben = (zustand, geerbt) => spawnSync('bash', [path.join(WURZE
   cwd: WURZEL,
   encoding: 'utf8',
   timeout: 60_000,
-  env: { PATH: process.env.PATH, HOME: process.env.HOME, PARLWIN_ZUSTAND_DIR: zustand, COMPOSE_PROJECT_NAME: 'parlwin_zustand_test', ...geerbt },
+  env: { PATH: process.env.PATH, HOME: process.env.HOME, PARLWIN_ZUSTAND_DIR: zustand, PARLWIN_REGRESSION_ABLAGE: path.join(zustand, 'regression'), PARLWIN_REGRESSION_INTERN: '1', COMPOSE_PROJECT_NAME: 'parlwin_zustand_test', ...geerbt },
 })
 
 /** Die Namen der Variablen, die der Stand setzt; ein roter Test nennt nur sie und keinen Wert. */

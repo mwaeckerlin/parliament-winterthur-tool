@@ -3,7 +3,7 @@
     <NcTextField
       v-model="suche"
       label="Suche"
-      placeholder="Titel, Art oder Zuständigkeit"
+      placeholder="Titel, Art, Personen, Dokumente"
       trailing-button-icon="close"
       :show-trailing-button="!!suche"
       @trailing-button-click="suche = ''"
@@ -26,10 +26,9 @@
     <div v-if="laden" class="pw-laden"><NcLoadingIcon :size="32" /></div>
 
     <template v-else>
-      <NcEmptyContent v-if="!gefiltert.length" name="Keine Vorstösse vorhanden" />
-      <!-- F119: Die Übersicht ist gebaut wie die der Geschäfte — breit eine
-           Tabelle, schmal Karten. In der Zeile stehen die Angaben, nach denen
-           man sucht und entscheidet; alles Weitere zeigt die geöffnete Maske. -->
+      <NcEmptyContent v-if="!gefiltert.length" name="Keine Vorstösse gefunden" />
+      <!-- F119: Breite Ansichten verwenden die gemeinsame Geschäftstabelle,
+           schmale Ansichten Karten. Weitere Angaben stehen in der Bearbeitungsmaske. -->
       <div v-else class="pw-table-wrap pw-table-desktop">
         <!-- Dieselbe Tabelle wie bei den Geschäften und darum auch deren Klasse:
              Spaltenbreiten, Zeilenhöhen und die eingebetteten Auswahllisten sind
@@ -109,7 +108,7 @@
         </table>
       </div>
 
-      <div v-if="!laden" class="pw-card-grid pw-card-mobile">
+      <div v-if="!laden" v-card-grid class="pw-card-grid pw-card-mobile">
         <article
           v-for="vorstoss in gefiltert"
           :key="`card-${vorstoss.id}`"
@@ -150,13 +149,10 @@
       </div>
     </template>
 
-    <!-- EIN Formular für Erstellen UND Bearbeiten (geteilter Code). Beim
-         Bearbeiten speichert jede Eingabe sofort — darum keine Knöpfe, ✕
-         schliesst nur. Beim Erstellen sammelt die Maske die Eingaben und legt
-         erst «Speichern» sie an; verworfen wird nur über «Abbrechen». Ein Klick
-         neben die Maske tut beim Erstellen nichts, damit keine Eingabe
-         ungewollt verloren geht. Notizen, Dokumente und Zeitleiste brauchen
-         eine bestehende ID und erscheinen deshalb erst nach dem Speichern. -->
+    <!-- Gemeinsames Formular zum Erstellen und Bearbeiten. Bestehende Vorstösse
+         speichern abgeschlossene Feldänderungen automatisch. Entwürfe werden
+         mit «Speichern» angelegt und nur mit «Abbrechen» verworfen. Notizen,
+         Dokumente und Zeitleiste benötigen die dabei erzeugte Vorstoss-ID. -->
     <Teleport to="body">
     <div v-if="bearbeitung" class="pw-modal-overlay" @click.self="overlayKlick">
       <div class="pw-modal">
@@ -255,9 +251,9 @@
               <NotizenListe
                 ref="notizenListe"
                 :basis-url="'vorstoesse/' + bearbeitung.id"
-                :notizen="bearbeitung.aktionen || []"
+                :notizen="(bearbeitung.aktionen || []).filter(a => a.aktionTyp === 'notiz')"
                 :aktuelle-uid="aktuelleUid"
-                @geaendert="v => bearbeitung.aktionen = v"
+                @geaendert="onNotizenGeaendert"
               />
             </PwField>
             <PwField label="Aktionszeitleiste">
@@ -301,7 +297,8 @@ import axios from '@nextcloud/axios'
 import { showError, showSuccess } from '@nextcloud/dialogs'
 import '@nextcloud/dialogs/style.css'
 import { getCurrentUser } from '@nextcloud/auth'
-import { vollerName, personKey, kuerze } from '../utils'
+import { vollerName, personKey, kuerze, formatiereDatum } from '../utils'
+import { enthaeltBegriff, SERVERSUCHE_AB } from '../geschaeft-filter.js'
 import NcTextField from '@nextcloud/vue/components/NcTextField'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import NcSelect from '@nextcloud/vue/components/NcSelect'
@@ -320,6 +317,7 @@ import Aktionszeitleiste from './Aktionszeitleiste.vue'
 import GeschaeftVerknuepfenDialog from './GeschaeftVerknuepfenDialog.vue'
 import PwLoeschen from './PwLoeschen.vue'
 import { BESTAND_SCHLUESSEL } from '../geschaefte-bestand.js'
+import cardGrid from './card-grid'
 
 const HERKUENFTE = [
   { code: 'eigene', label: 'Eigene' },
@@ -347,6 +345,7 @@ const FREMD_BESCHLUESSE = [
 
 export default {
   name: 'Vorstoesseliste',
+  directives: { cardGrid },
   components: { NcTextField, NcButton, NcSelect, NcLoadingIcon, NcEmptyContent, FilterPanel, PwField, BeschlussWidget, PwMultiSelect, PwPrioritaetSelect, PwWysiwyg, GeschaeftDokumente, NotizenListe, Aktionszeitleiste, GeschaeftVerknuepfenDialog, PwLoeschen },
   inject: { geteilterBestand: { from: BESTAND_SCHLUESSEL, default: null } },
   props: {
@@ -357,17 +356,19 @@ export default {
     // Das laufende Speichern ist kein Anzeigezustand und steht deshalb ausserhalb
     // der Reaktivität; Schliessen und Wechseln warten darauf.
     this.laufendesSpeichern = null
+    this.schreibNummern = new Map()
     return {
       vorstoesse: [],
       laden: true,
       filterReady: false,
       suche: '',
+      // Vorstösse, deren Dokumente den Suchbegriff im Namen oder Text tragen.
+      dokumentTreffer: [],
+      dokumentSucheNummer: 0,
       herkunftOption: { label: 'Alle', value: '' },
       statusOption: { label: 'Alle', value: '' },
       bearbeitung: null,
-      // Ein frisch angelegter, noch nicht benannter Vorstoss: der Dialog heisst
-      // dann «Neuer Vorstoss» und der Entwurf wird beim Schliessen verworfen,
-      // falls kein Titel eingegeben wurde.
+      // Neue Entwürfe existieren bis zur ausdrücklichen Speicherung nur im Dialog.
       istEntwurf: false,
       erstellenLaeuft: false,
       eigeneFraktion: String(window.PARLWIN_CONFIG?.fraktion || ''),
@@ -377,7 +378,7 @@ export default {
     }
   },
   computed: {
-    // UID des angemeldeten Nutzers — für «nur der Autor darf» in der Notizen-Liste.
+    // Die Notizkomponente vergleicht diese UID mit dem Autor.
     aktuelleUid() {
       return getCurrentUser()?.uid || ''
     },
@@ -419,8 +420,7 @@ export default {
       const b = this.bearbeitung?.beschluss || ''
       return b ? { label: b, value: b } : null
     },
-    // Für die Tabelle der Übersicht (F119): dieselben Werte, die auch die
-    // geöffnete Maske anbietet — dieselbe Auswahl an beiden Orten.
+    // F119: Dieselben Beschlussvorschläge in Übersicht und Bearbeitungsmaske.
     beschlussOptionen() {
       return FREMD_BESCHLUESSE.map(b => ({ label: b, value: b }))
     },
@@ -471,7 +471,7 @@ export default {
       const jahr = (this.bearbeitung.erstelltAm || '').slice(0, 4) || String(new Date().getFullYear())
       return `Fraktion/40_Vorstösse/${unter}/${jahr}/*`
     },
-    // Startordner des Verknüpfen-Filepickers: Jahres-Ordner (navigierbar).
+    // Die Dateiauswahl beginnt im Jahresordner und erlaubt weitere Navigation.
     dokumentStartPfad() {
       if (!this.bearbeitung?.id) return ''
       const unter = this.bearbeitung.herkunft === 'fremde' ? '20_Fremde' : '10_Eigene'
@@ -486,19 +486,40 @@ export default {
         if (herkunft && v.herkunft !== herkunft) return false
         if (status && v.status !== status) return false
         if (!q) return true
-        return (v.titel || '').toLowerCase().includes(q) ||
-          (v.art || '').toLowerCase().includes(q) ||
-          this.zustaendigkeitText(v).toLowerCase().includes(q)
+        // Alles, was Tabelle und Karte vom Vorstoss zeigen, dazu Name und
+        // Text seiner Dokumente, die der Server findet.
+        return enthaeltBegriff([
+          v.titel, v.art, this.zustaendigkeitText(v), this.kartenKicker(v), this.statusLabel(v.status),
+          v.herkunftFraktion, this.kuerze(v.herkunftFraktion), v.beschluss,
+        ], q) || this.dokumentTreffer.includes(Number(v.id))
       })
+    },
+  },
+  watch: {
+    async suche(begriff) {
+      const nummer = ++this.dokumentSucheNummer
+      const gesucht = String(begriff || '').trim()
+      this.dokumentTreffer = []
+      if (gesucht.length < SERVERSUCHE_AB) return
+      try {
+        const { data } = await axios.get(generateUrl('/apps/parlwin/vorstoesse/dokumentsuche'), { params: { begriff: gesucht } })
+        if (nummer !== this.dokumentSucheNummer) return
+        this.dokumentTreffer = Array.isArray(data) ? data.map(Number) : []
+      } catch (e) {
+        // Ohne Antwort sucht die Liste in dem weiter, was sie selbst zeigt.
+        if (nummer === this.dokumentSucheNummer) this.dokumentTreffer = []
+      }
     },
   },
   mounted() {
     this.$nextTick(() => { this.filterReady = true })
     this.lade()
   },
+  beforeUnmount() {
+    this.dokumentSucheNummer++
+  },
   methods: {
-    // Die Liste eines Filterfeldes bleibt im sichtbaren Bereich, auch wenn
-    // die Bildschirmtastatur ihn halbiert (filter-dropdown.js).
+    // Die Positionierung berücksichtigt den von der Bildschirmtastatur freien Bereich.
     filterDropdownPosition,
     filterZuruecksetzen() {
       this.suche = ''
@@ -529,7 +550,7 @@ export default {
         if (this.geteilterBestand) { await this.geteilterBestand.nachladen([geschaeft.id]) }
         await this.lade()
       } catch (e) {
-        showError('Verknüpfung fehlgeschlagen: ' + (e?.response?.data?.fehler || e?.message || ''))
+        showError('Der Vorstoss konnte nicht verknüpft werden: ' + (e?.response?.data?.fehler || e?.message || ''))
       }
     },
     herkunftLabel(code) {
@@ -555,7 +576,7 @@ export default {
     prioritaetEffektiv(vorstoss) {
       return vorstoss.prioritaet || 'mittel'
     },
-    // Jede Auswahl speichert SOFORT — wie überall in der App (Konsistenz).
+    // Eine Auswahl speichert bestehende Vorstösse; neue bleiben zunächst Entwürfe.
     prioritaetGewaehlt(wert) {
       this.bearbeitung.prioritaet = wert || ''
       this.feldSpeichern()
@@ -633,17 +654,14 @@ export default {
       const m = this.mitglieder.find(x => ((x.nextcloudUid || x.nextcloud_uid || '').toLowerCase()) === uid)
       return m ? [{ key: personKey(m), name: vollerName(m) }] : []
     },
-    // «+ Neuer Vorstoss» öffnet dieselbe Maske wie das Bearbeiten (geteilter
-    // Code). Es wird noch NICHTS angelegt: die Eingaben sammelt die Maske, erst
-    // «Speichern» erzeugt den Vorstoss.
+    // «+ Neuer Vorstoss» öffnet die gemeinsame Maske mit einem ungespeicherten Entwurf.
     neuerVorstoss() {
       this.bearbeitung = this.leereBearbeitung(null)
       // Standard-Zuständigkeit: der angemeldete Benutzer.
       this.bearbeitung.zustaendigkeit = this.standardZustaendigkeit()
       this.istEntwurf = true
     },
-    // Legt den in der Maske erfassten Vorstoss an und geht unmittelbar in die
-    // Bearbeitung über — dort lassen sich sofort Dokumente und Notizen ergänzen.
+    // Nach dem Anlegen bleibt die Maske für weitere Bearbeitung und Dokumente offen.
     async speichern() {
       const titel = (this.bearbeitung?.titel || '').trim()
       if (!titel || this.erstellenLaeuft) return
@@ -657,7 +675,7 @@ export default {
         this.bearbeiten(data)
         showSuccess('Gespeichert')
       } catch (e) {
-        showError('Vorstoss konnte nicht erstellt werden: ' + (e?.response?.data?.fehler || e?.message || ''))
+        showError('Der Vorstoss konnte nicht erstellt werden: ' + (e?.response?.data?.fehler || e?.message || ''))
       } finally {
         this.erstellenLaeuft = false
       }
@@ -667,8 +685,7 @@ export default {
       this.bearbeitung = null
       this.istEntwurf = false
     },
-    // Ein Klick neben die Maske darf beim Erfassen nichts verwerfen; beim
-    // Bearbeiten ist ohnehin alles gespeichert, dort schliesst er.
+    // Ein Klick neben den Dialog lässt neue Entwürfe offen; bestehende schliessen regulär.
     overlayKlick() {
       if (!this.istEntwurf) this.schliessen()
     },
@@ -685,7 +702,7 @@ export default {
         await axios.delete(generateUrl(`/apps/parlwin/vorstoesse/${vorstoss.id}`))
         await this.lade()
       } catch (e) {
-        showError('Vorstoss konnte nicht gelöscht werden: ' + (e?.response?.data?.fehler || e?.message || ''))
+        showError('Der Vorstoss konnte nicht gelöscht werden: ' + (e?.response?.data?.fehler || e?.message || ''))
       }
     },
     async schliessen() {
@@ -701,6 +718,11 @@ export default {
       this.bearbeitung = null
       this.istEntwurf = false
     },
+    onNotizenGeaendert(neu) {
+      if (!this.bearbeitung) return
+      const andere = (this.bearbeitung.aktionen || []).filter(a => a.aktionTyp !== 'notiz')
+      this.bearbeitung.aktionen = [...andere, ...(Array.isArray(neu) ? neu : [])]
+    },
     /**
      * Eine in der Aktionszeitleiste wiederhergestellte Notiz zurück in die
      * Aktionsliste übernehmen (geloescht=false).
@@ -713,20 +735,15 @@ export default {
       kopie[idx] = data
       this.bearbeitung.aktionen = kopie
     },
-    // Speichert den aktuellen Bearbeitungsstand SOFORT (bei jeder Eingabe).
-    // Ein leerer Titel wird nie weggespeichert.
     /**
-     * Speichert und merkt sich den laufenden Vorgang, damit das Schliessen und der
-     * Wechsel auf einen anderen Vorstoss ihn abwarten können. Ohne dieses Warten
-     * ging der zuletzt getippte Inhalt verloren: Der Editor speichert beim
-     * Verlassen, und wer gleich darauf schliesst, bekam beim nächsten Öffnen den
-     * Stand aus der Liste — den von vor dem Speichern.
+     * Hält den zuletzt gestarteten Speichervorgang fest. Das Schliessen wartet
+     * auf dessen Abschluss, damit die Übersicht die gespeicherte Antwort übernehmen kann.
      */
     feldSpeichern() {
       this.laufendesSpeichern = this.feldSpeichernJetzt()
       return this.laufendesSpeichern
     },
-    // Die Zuständigkeit als Optionen der Auswahlliste (F119) — in derselben
+    // Die Zuständigkeit als Optionen der Auswahlliste (F119), in derselben
     // Form wie in der Geschäfteliste, damit dieselbe Komponente dieselben Daten
     // bekommt und gleich aussieht.
     zustaendigOptionenFuer(vorstoss) {
@@ -742,16 +759,14 @@ export default {
       const b = vorstoss.beschluss || ''
       return b ? { label: b, value: b } : null
     },
-    // Datum kurz für die Tabellenzeile (F119) — wie in der Geschäfteliste.
+    // F119: Kurzdatum der Tabellenzeile wie in der Geschäftsliste.
     formatieredatumKurz(wert) {
-      const roh = String(wert || '').slice(0, 10)
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(roh)) return ''
-      const [jahr, monat, tag] = roh.split('-')
-      return `${tag}.${monat}.${jahr.slice(2)}`
+      if (!/^\d{4}-\d{2}-\d{2}/.test(String(wert || ''))) return ''
+      return formatiereDatum(wert, { day: '2-digit', month: '2-digit', year: '2-digit' })
     },
     /**
      * Ein Klick in die Zeile öffnet den Vorstoss. Ein Klick auf ein Bedienelement
-     * gehört diesem Element — geprüft am Ziel des Klicks, weil fremde Komponenten
+     * gehört diesem Element. Geprüft wird das Klickziel, weil andere Komponenten
      * @click.stop auf ihrem Wurzelelement setzen und ein Klick auf ein Kindelement
      * darin die Zeile trotzdem erreicht.
      */
@@ -760,8 +775,7 @@ export default {
       this.bearbeiten(vorstoss)
     },
     /**
-     * Ein in der Übersicht geändertes Feld wird sofort gespeichert — wie in der
-     * Geschäfteliste, ohne die Maske zu öffnen.
+     * Speichert ein in der Übersicht geändertes Feld ohne Öffnen der Maske.
      */
     async feldDirektSpeichern(vorstoss, feld, wert) {
       const geaendert = { ...vorstoss, [feld]: wert }
@@ -773,26 +787,43 @@ export default {
         const i = this.vorstoesse.findIndex(v => v.id === (data?.id ?? vorstoss.id))
         if (i >= 0) this.vorstoesse.splice(i, 1, data || geaendert)
       } catch (e) {
-        showError('Vorstoss konnte nicht gespeichert werden: ' + (e?.response?.data?.fehler || e?.message || ''))
+        showError('Der Vorstoss konnte nicht gespeichert werden: ' + (e?.response?.data?.fehler || e?.message || ''))
       }
+    },
+    aktionenNachSchreiben(aktuell = [], geliefert = []) {
+      const bestand = new Map(aktuell.map(a => [a.id, a]))
+      for (const a of geliefert) {
+        if (a.aktionTyp !== 'notiz' && !bestand.has(a.id)) bestand.set(a.id, a)
+      }
+      return [...bestand.values()]
     },
     async feldSpeichernJetzt() {
       if (!this.bearbeitung?.id) return
       if (!(this.bearbeitung.titel || '').trim()) return
+      const bearbeitung = this.bearbeitung
+      const id = bearbeitung.id
+      const nummer = (this.schreibNummern.get(id) || 0) + 1
+      this.schreibNummern.set(id, nummer)
       try {
         const { data } = await axios.put(
-          generateUrl(`/apps/parlwin/vorstoesse/${this.bearbeitung.id}`),
+          generateUrl(`/apps/parlwin/vorstoesse/${id}`),
           { ...this.bearbeitung }
         )
-        // Karte in der Übersicht direkt aktualisieren — kein Neuladen der Liste.
+        // Die Karte und ihre Aktionen direkt in der Übersicht aktualisieren.
+        const offen = this.bearbeitung?.id === id ? this.bearbeitung : bearbeitung
+        if (Array.isArray(data?.aktionen)) offen.aktionen = this.aktionenNachSchreiben(offen.aktionen, data.aktionen)
         const i = this.vorstoesse.findIndex(v => v.id === data?.id)
-        if (i >= 0) this.vorstoesse.splice(i, 1, data)
+        if (i >= 0) {
+          const felder = this.schreibNummern.get(id) === nummer ? data : this.vorstoesse[i]
+          const aktionen = this.aktionenNachSchreiben(offen.aktionen, this.vorstoesse[i].aktionen)
+          this.vorstoesse.splice(i, 1, { ...felder, aktionen })
+        }
         // Ein benannter Vorstoss ist kein Entwurf mehr: der Dialog heisst ab
         // jetzt «Vorstoss bearbeiten» und wird beim Schliessen nicht verworfen.
-        this.istEntwurf = false
+        if (this.bearbeitung?.id === id) this.istEntwurf = false
         showSuccess('Gespeichert')
       } catch (e) {
-        showError('Vorstoss konnte nicht gespeichert werden: ' + (e?.response?.data?.fehler || e?.message || ''))
+        showError('Der Vorstoss konnte nicht gespeichert werden: ' + (e?.response?.data?.fehler || e?.message || ''))
       }
     },
   },
@@ -800,5 +831,5 @@ export default {
 </script>
 
 <!-- Übersicht (Karten), Modal, Inputs, Badges, Status, das Nebeneinander im
-     Dialog und die Aktionen der Karte kommen aus der globalen style.scss —
+     Dialog und die Aktionen der Karte kommen aus der globalen style.scss;
      dieselben Elemente wie bei den Geschäften und in der Fragestunde. -->

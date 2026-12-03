@@ -235,3 +235,141 @@ test.describe('Stadtratsbeschlüsse', () => {
     await expect(wieder.getByText(text), 'die Notiz hat das Neuladen nicht überlebt').toBeVisible()
   })
 })
+
+test.describe('Stadtratsbeschlusskarten: Beschriftungen und Druck', () => {
+  async function karteMitDokumenten(page) {
+    const jsFehler = []
+    page.on('pageerror', fehler => jsFehler.push(fehler.message))
+    await login(page, USER)
+    await ansichtOeffnen(page)
+    const bestand = await apiGet(page, '/stadtratsbeschluesse')
+    const index = bestand.findIndex(b => b.dokumente?.length)
+    expect(index, 'Die gelesenen Beschlüsse enthalten kein Dokument').toBeGreaterThanOrEqual(0)
+    await expect(page.locator('.pw-srb-karte')).toHaveCount(bestand.length)
+    const beschluss = bestand[index]
+    const karte = page.locator('.pw-srb-karte').nth(index)
+    await expect(karte.locator('.pw-nr')).toHaveText(beschluss.nummer)
+    return { beschluss, karte, jsFehler }
+  }
+
+  async function eigeneNotizSpeichern(page, karte, beschluss, text, eigeneIds) {
+    await karte.getByRole('button', { name: '+ Neue Notiz', exact: true }).click()
+    const editor = karte.locator('.ProseMirror').first()
+    await editor.fill(text)
+    const [antwort] = await Promise.all([
+      page.waitForResponse(res => res.request().method() === 'POST'
+        && new URL(res.url()).pathname.endsWith(`/stadtratsbeschluesse/${beschluss.id}/notizen`)),
+      karte.locator('.pw-notiz-bearbeiten-aktionen button[title="Speichern"]').click(),
+    ])
+    expect(antwort.ok(), `Notiz anlegen: HTTP ${antwort.status()}`).toBe(true)
+    const gespeichert = await antwort.json()
+    eigeneIds.push(gespeichert.id)
+    expect(Number(gespeichert.id)).toBeGreaterThan(0)
+    await expect(karte.locator('.pw-notiz-inhalt', { hasText: text })).toBeVisible()
+    return gespeichert
+  }
+
+  async function eigeneNotizenEntfernen(page, beschluss, ids) {
+    const token = await page.evaluate(() => window.OC?.requestToken || '')
+    for (const id of ids) {
+      const antwort = await page.request.delete(`${BASE_URL}/index.php/apps/parlwin/stadtratsbeschluesse/${beschluss.id}/notizen/${id}`, {
+        headers: { requesttoken: token, 'OCS-APIRequest': 'true' },
+      })
+      expect(antwort.ok(), `Eigene Testnotiz ${id} entfernen: HTTP ${antwort.status()}`).toBe(true)
+    }
+  }
+
+  test('Dokumente und Notizen verwenden die Feldbeschriftung und erhalten Mengen und Bedienung (F144, F146)', async ({ page }) => {
+    const { beschluss, karte, jsFehler } = await karteMitDokumenten(page)
+    const ids = []
+    const kopf = karte.locator('.pw-srb-notizen-kopf')
+    const anzahl = (beschluss.aktionen || []).filter(n => !n.geloescht).length
+    const eigenschaften = element => {
+      const stil = getComputedStyle(element)
+      return Object.fromEntries(['color', 'fontSize', 'fontWeight', 'textTransform', 'letterSpacing'].map(name => [name, stil[name]]))
+    }
+    try {
+      await expect(kopf).toHaveAttribute('aria-expanded', 'false')
+      await expect(kopf).toContainText(`Notizen (${anzahl}):`)
+      await expect(karte.locator('.pw-srb-dokumente')).toContainText(`Dokumente (${beschluss.dokumente.length}):`)
+      const vorbild = await karte.locator('.pw-data-pair > span').first().evaluate(eigenschaften)
+      expect(await karte.locator('.pw-srb-dokumente').locator(':scope > :first-child').evaluate(eigenschaften)).toEqual(vorbild)
+      expect(await kopf.locator(':scope > :first-child').evaluate(eigenschaften)).toEqual(vorbild)
+      await expect(karte.locator('.pw-srb-dokumente a')).toHaveCount(beschluss.dokumente.length)
+      for (let i = 0; i < beschluss.dokumente.length; i++) {
+        const link = karte.locator('.pw-srb-dokumente a').nth(i)
+        await expect(link).toHaveText(beschluss.dokumente[i].titel)
+        await expect(link).toHaveAttribute('href', beschluss.dokumente[i].url)
+      }
+      const abruf = await page.request.get(await karte.locator('.pw-srb-dokumente a').first().getAttribute('href'))
+      expect(abruf.ok(), `Dokumentabruf: HTTP ${abruf.status()}`).toBe(true)
+      await kopf.click()
+      await expect(kopf).toHaveAttribute('aria-expanded', 'true')
+      const text = `Beschriftungsprüfung ${Date.now()}`
+      const notiz = await eigeneNotizSpeichern(page, karte, beschluss, text, ids)
+      await expect(kopf).toContainText(`Notizen (${anzahl + 1}):`)
+      await kopf.click()
+      await expect(karte.locator('.pw-notizen-liste')).toHaveCount(0)
+      await kopf.click()
+      await expect(karte.locator('.pw-notiz-inhalt', { hasText: text })).toBeVisible()
+      await page.reload()
+      await page.waitForSelector('.pw-srb-karte', { timeout: 60_000 })
+      await kopf.click()
+      await expect(karte.locator('.pw-notiz-inhalt', { hasText: text })).toBeVisible()
+      const gespeichert = await apiGet(page, `/stadtratsbeschluesse/${beschluss.id}/notizen`)
+      expect(gespeichert.find(n => n.id === notiz.id)?.text).toBe(text)
+    } finally {
+      await eigeneNotizenEntfernen(page, beschluss, ids)
+      expect(jsFehler, jsFehler.join('\n')).toEqual([])
+    }
+  })
+
+  test('Druck entfernt den geschlossenen Notizenbereich und erhält offene gespeicherte Notizen (F144, F146)', async ({ page }) => {
+    const { beschluss, karte, jsFehler } = await karteMitDokumenten(page)
+    const ids = []
+    const kopf = karte.locator('.pw-srb-notizen-kopf')
+    const bereich = karte.locator('.pw-srb-notizen')
+    try {
+      await kopf.click()
+      const text = `Gedruckte Beschlussnotiz ${Date.now()}`
+      await eigeneNotizSpeichern(page, karte, beschluss, text, ids)
+      await page.emulateMedia({ media: 'print' })
+      await page.evaluate(() => window.dispatchEvent(new Event('beforeprint')))
+      expect(await kopf.evaluate(element => element.getClientRects().length)).toBe(0)
+      const beschriftung = kopf.locator(':scope > :first-child')
+      await expect(beschriftung).toBeVisible()
+      const anzahl = (beschluss.aktionen || []).filter(n => !n.geloescht).length + 1
+      await expect(beschriftung).toHaveText(`Notizen (${anzahl}):`)
+      await expect(kopf.locator('.pw-toggle')).toBeHidden()
+      await expect(bereich.locator('.pw-notiz-inhalt', { hasText: text })).toBeVisible()
+      await expect(karte.locator('.pw-srb-dokumente a')).toHaveCount(beschluss.dokumente.length)
+      await expect(karte.locator('.pw-srb-dokumente a').first()).toBeVisible()
+      await page.evaluate(() => window.dispatchEvent(new Event('afterprint')))
+      await page.emulateMedia({ media: 'screen' })
+      await expect(kopf).toHaveAttribute('aria-expanded', 'true')
+      await kopf.click()
+      await expect(kopf).toHaveAttribute('aria-expanded', 'false')
+      await page.emulateMedia({ media: 'print' })
+      await page.evaluate(() => window.dispatchEvent(new Event('beforeprint')))
+      const leerbereich = await bereich.evaluate(element => ({
+        display: getComputedStyle(element).display,
+        hoehe: element.getBoundingClientRect().height,
+        rechtecke: element.getClientRects().length,
+      }))
+      expect(leerbereich).toEqual({ display: 'none', hoehe: 0, rechtecke: 0 })
+      await expect(karte.locator('h3')).toHaveText(beschluss.titel)
+      await expect(karte.locator('.pw-srb-dokumente a').first()).toBeVisible()
+      await page.evaluate(() => window.dispatchEvent(new Event('afterprint')))
+      await page.emulateMedia({ media: 'screen' })
+      await expect(kopf).toBeVisible()
+      await expect(kopf).toHaveAttribute('aria-expanded', 'false')
+      await kopf.click()
+      await expect(bereich.locator('.pw-notiz-inhalt', { hasText: text })).toBeVisible()
+    } finally {
+      await page.evaluate(() => window.dispatchEvent(new Event('afterprint')))
+      await page.emulateMedia({ media: 'screen' })
+      await eigeneNotizenEntfernen(page, beschluss, ids)
+      expect(jsFehler, jsFehler.join('\n')).toEqual([])
+    }
+  })
+})

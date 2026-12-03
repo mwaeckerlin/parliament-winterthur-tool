@@ -2,8 +2,8 @@
  * Ein Testlauf lässt keinen Container zurück, auch wenn er abgebrochen wird.
  *
  * Die Maschinen-Warteschlange beendet einen Lauf, der seine angemeldete Zeit
- * überschreitet, und ein Lauf mit höherer Priorität beendet den laufenden
- * sofort. Das Skript erreicht dann seine letzte Zeile nie. Gemessen am
+ * überschreitet. Das Skript erreicht bei einem Abbruch seine letzte Zeile
+ * möglicherweise nie. Gemessen am
  * 29.10.2026: vier Container parlwin-php-test-php-pdf-* standen mit Exit 143
  * bis zu zwei Tage auf dem Rechner und zählten zu den 18 Containern, die den
  * Speicher des Arbeitsplatzes füllten.
@@ -42,7 +42,7 @@ describe('Testläufe lassen keine Container zurück', () => {
   it('entfernt den Container im Aufräumschritt', () => {
     const rumpf = skript.match(/^aufraeumen\(\)\s*\{([\s\S]*?)^\}/m)
     expect(rumpf, 'die Funktion aufraeumen fehlt').not.toBeNull()
-    expect(rumpf[1]).toMatch(/docker rm -f "\$CONTAINER"/)
+    expect(rumpf[1]).toMatch(/if \[\[ "\$CONTAINER_ERZEUGT" == 1 \]\] && ! docker rm -f "\$\{CONTAINER_ID:-\$CONTAINER\}"/)
   })
 
   it('endet bei einem Signal mit dessen Code statt weiterzulaufen', () => {
@@ -53,15 +53,15 @@ describe('Testläufe lassen keine Container zurück', () => {
 
   it('setzt den trap, bevor der Container startet', () => {
     const trap = zeileMit(/^trap\s/)
-    const start = zeileMit(/^docker run /)
+    const start = zeileMit(/^\s*docker (?:create|run) /)
     expect(trap, 'es gibt keinen trap').toBeGreaterThan(-1)
-    expect(start, 'es gibt keinen docker run').toBeGreaterThan(-1)
+    expect(start, 'es gibt keinen Containerstart').toBeGreaterThan(-1)
     expect(trap, 'der trap steht nach dem Start: ein Abbruch im Fenster dazwischen lässt den Container stehen')
       .toBeLessThan(start)
   })
 
   it('der Container läuft mit --init und einem eindeutigen Namen', () => {
     expect(skript).toMatch(/docker run --init --name "\$CONTAINER"/)
-    expect(skript).toMatch(/^CONTAINER="parlwin-php-test-\$\{NAME\}-\$\$"$/m)
+    expect(skript).toMatch(/^CONTAINER="\$\{PARLWIN_TEST_CONTAINER_PREFIX:-parlwin-php-test-\}\$\{NAME\}-\$\$"$/m)
   })
 })

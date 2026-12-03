@@ -4,9 +4,8 @@ declare(strict_types=1);
 use OCA\ParliamentWinterthur\Service\RichText;
 
 /**
- * Druckansicht «Budgetanträge der Fraktion» — gleiche Technik wie votum_pdf.php
- * (eigenständige A4-Seite, öffnet den Druck-Dialog automatisch, «Als PDF
- * speichern»). Kein serverseitiges PDF.
+ * Druckansicht «Budgetanträge der Fraktion» als eigenständige HTML-Seite.
+ * Wie votum_pdf.php öffnet sie den Browserdruck für einen Ausdruck oder PDF-Export.
  *
  * @var array{
  *     jahr: int,
@@ -53,6 +52,7 @@ $aufteilungLabel = static function (array $t) use ($fr): string {
     $wert = isset($t['betrag']) ? $fr($t['betrag']) : (isset($t['prozent']) ? ($t['prozent'] . '%') : '');
     return $ort . ($wert !== '' ? ' (' . $wert . ')' : '');
 };
+$ausgedrucktAm = (new \DateTimeImmutable('now', new \DateTimeZone('UTC')))->format(DATE_ATOM);
 ?><!DOCTYPE html>
 <html lang="de">
 <head>
@@ -153,7 +153,7 @@ $aufteilungLabel = static function (array $t) use ($fr): string {
     </header>
 
     <?php if (empty($eintraege)): ?>
-        <p class="leer">— Keine Anträge erfasst —</p>
+        <p class="leer">Keine Anträge in dieser Auswahl.</p>
     <?php else: ?>
         <?php foreach ($nachDepartement as $dep => $liste): ?>
             <h2 class="departement"><?php p($dep !== '' ? $dep : 'Ohne Zuordnung'); ?></h2>
@@ -175,8 +175,7 @@ $aufteilungLabel = static function (array $t) use ($fr): string {
                     ?>
                     <tr>
                         <td><?php p((string) ($e['produktegruppe'] ?? '')); ?><?php
-                            // F129: die Seite im Budgetbuch, für alle, die in der
-                            // Debatte mit dem Buch arbeiten.
+                            // F129: Verweis auf die zugehörige Budgetbuchseite.
                             $seite = (int) ($e['buchseite'] ?? 0);
                         ?><?php if ($seite > 0): ?><br><span class="seite">Buch S. <?php p((string) $seite); ?></span><?php endif; ?></td>
                         <td><?php p($bereichLabel[(string) ($a['bereich'] ?? '')] ?? (string) ($a['bereich'] ?? '')); ?></td>
@@ -184,9 +183,8 @@ $aufteilungLabel = static function (array $t) use ($fr): string {
                             // F137: Ein Antrag auf das Bewilligungsorgan trägt
                             // keinen Betrag, sondern den neuen Wert.
                             $neuerWert = trim((string) ($a['neuerWert'] ?? ''));
-                            // F109: Ein Antrag auf Zielwerte trägt auch keinen
-                            // Betrag — dort steht der geänderte Zielwert, wie in
-                            // der Antragsübersicht am Schirm.
+                            // F109: Zielwertanträge ohne Betragsänderung zeigen
+                            // in dieser Spalte die geänderten Zielwerte.
                             $zielwerte = is_array($a['zielAenderungen'] ?? null) ? $a['zielAenderungen'] : [];
                             if ((string) ($a['bereich'] ?? '') === 'bewilligungsorgan' && $neuerWert !== '') {
                                 p('→ ' . $neuerWert);
@@ -208,9 +206,7 @@ $aufteilungLabel = static function (array $t) use ($fr): string {
                         <td class="betrag"><?php p((string) ((float) ($a['stellenDelta'] ?? 0) !== 0.0 ? ($a['stellenDelta'] ?? '') : '')); ?></td>
                         <td><?php p((string) ($a['antragsteller'] ?? '')); ?><?php if ($auto): ?> <span class="auto">(automatisch)</span><?php endif; ?></td>
                         <td><?php
-                            // Die Begründung ist formatierter Text (F132): Auf dem
-                            // Papier steht sie mit ihrer Formatierung, gesäubert
-                            // durch denselben Weg wie jede Notiz.
+                            // F132: RichText wandelt die Begründung in bereinigtes HTML um.
                             print(RichText::alsHtml((string) ($a['begruendung'] ?? '')));
                         ?><?php
                             // Die Zielwerte stehen in der Betragsspalte; sie
@@ -234,29 +230,14 @@ $aufteilungLabel = static function (array $t) use ($fr): string {
     <?php endif; ?>
 
     <footer class="fuss">
-        Parliament Winterthur · Budgetanträge <?php p((string) $jahr); ?> · ausgedruckt am <?php p((new \DateTimeImmutable())->format('d.m.Y H:i')); ?>
+        Parliament Winterthur · Budgetanträge <?php p((string) $jahr); ?> · ausgedruckt am <span data-parlwin-zeitpunkt="<?php p($ausgedrucktAm); ?>"><?php p($ausgedrucktAm); ?></span>
     </footer>
 
 <?php
-// CSP-Nonce für das Inline-Script (gleiches Muster wie votum_pdf.php/main.php).
+// Das Druckscript verwendet den CSP-Nonce der Antwort.
 $nonce = \OCP\Server::get(\OC\Security\CSP\ContentSecurityPolicyNonceManager::class)->getNonce();
+$druckScript = \OCP\Server::get(\OCP\IURLGenerator::class)->linkTo('parlwin', 'js/druck.js');
 ?>
-    <script nonce="<?php p($nonce); ?>">
-        window.addEventListener('load', function () {
-            var gedruckt = false;
-            function drucken() {
-                if (gedruckt) { return; }
-                gedruckt = true;
-                window.print();
-            }
-            if (document.fonts && document.fonts.ready) {
-                document.fonts.ready.then(drucken);
-            }
-            setTimeout(drucken, 500);
-        });
-        document.getElementById('druck-knopf').addEventListener('click', function () {
-            window.print();
-        });
-    </script>
+    <script nonce="<?php p($nonce); ?>" src="<?php p($druckScript); ?>"></script>
 </body>
 </html>

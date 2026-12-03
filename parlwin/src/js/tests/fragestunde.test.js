@@ -171,7 +171,7 @@ describe('Fragestunde — die Fraktion sammelt ihre Fragen', () => {
     const meldung = wrapper.find('[data-mehrfach]')
     expect(meldung.exists(), 'Hinweis auf die doppelte Zuteilung fehlt').toBe(true)
     expect(meldung.text()).toContain('Bob Meier')
-    expect(meldung.text()).toContain('jedes Mitglied reicht nur eine Frage ein')
+    expect(meldung.text()).toContain('Jedes Mitglied reicht nur eine Frage ein')
   })
 
   it('verlinkt das Geschäft des Parlaments, sobald es abgerufen ist', async () => {

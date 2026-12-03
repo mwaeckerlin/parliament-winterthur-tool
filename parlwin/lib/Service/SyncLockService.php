@@ -129,6 +129,36 @@ class SyncLockService {
         return !$acquired;
     }
 
+    /** Kurze Zustandsänderungen teilen eine eigene prozessübergreifende Sperre. */
+    public static function mitZustand(self $sperre, callable $aktion): mixed {
+        static $gehalten = [];
+        $pfad = ($sperre->lockFile ?? self::DEFAULT_LOCK_FILE) . '.zustand';
+        $handle = @fopen($pfad, 'c');
+        if ($handle === false) throw new \RuntimeException('Synchronisationszustand kann nicht gesperrt werden');
+        $stat = fstat($handle);
+        if ($stat === false) {
+            fclose($handle);
+            throw new \RuntimeException('Synchronisationssperre kann nicht gelesen werden');
+        }
+        $id = $stat['dev'] . ':' . $stat['ino'];
+        if (isset($gehalten[$id])) {
+            fclose($handle);
+            return $aktion();
+        }
+        if (!flock($handle, LOCK_EX)) {
+            fclose($handle);
+            throw new \RuntimeException('Synchronisationszustand kann nicht gesperrt werden');
+        }
+        $gehalten[$id] = true;
+        try {
+            return $aktion();
+        } finally {
+            unset($gehalten[$id]);
+            flock($handle, LOCK_UN);
+            fclose($handle);
+        }
+    }
+
     public function __destruct() {
         $this->release();
     }

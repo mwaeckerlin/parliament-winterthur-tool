@@ -27,7 +27,7 @@ FROM mwaeckerlin/very-base
 # Keine Versionsnummer: Die Pakete heissen «php-…», die Fassung kommt aus dem
 # Paketmanager der Basis.
 ARG PHP_MODULES="php-apcu php-bcmath php-ctype php-curl php-dom php-exif php-fileinfo php-gd php-gmp php-iconv php-intl php-json php-ldap php-mbstring php-mysqli php-openssl php-pdo_mysql php-posix php-session php-simplexml php-sodium php-xml php-xmlreader php-xmlwriter php-zip"
-RUN ${PKG_INSTALL} php ${PHP_MODULES} php-tokenizer php-phar php-zlib
+RUN ${PKG_INSTALL} php ${PHP_MODULES} php-tokenizer php-phar php-zlib php-pcntl
 # Ohne opcache: Alpine führt das Paket nur für die vorige PHP-Fassung
 # («php-opcache» zieht php84 herein, neben dem installierten php85, ohne
 # Wirkung), und für die laufende Fassung gibt es keines. Ein Testlauf braucht

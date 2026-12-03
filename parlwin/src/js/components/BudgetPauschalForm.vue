@@ -32,8 +32,7 @@
         @update:model-value="l => { ausnahmenSetzen(l); autoSpeichern() }"
       />
     </div>
-    <!-- Dieselbe mehrzeilige, formatierbare Begründung wie beim Einzelantrag
-         (Auftrag von Marc am 24.10.2026). -->
+    <!-- Die Begründung verwendet denselben Textbereich wie der Einzelantrag. -->
     <div class="pw-pauschal-begruendung">
       <label class="pw-pauschal-begruendung-label">Begründung</label>
       <PwWysiwyg
@@ -54,9 +53,8 @@ import PwMultiSelect from './PwMultiSelect.vue'
 import PwWysiwyg from './PwWysiwyg.vue'
 import PwLoeschen from './PwLoeschen.vue'
 
-// Ziel-Typ eines Pauschalantrags (F84/F85/F100): «Einsparungen» ist relativ
-// (beliebig oft), die drei absoluten Ziele legen ein Gesamtergebnis fest (davon
-// darf nur eines aktiv sein — das setzt der Server durch).
+// F84/F85/F100: Mehrere relative Einsparungen sind zulässig. Von den drei
+// absoluten Zielen lässt der Server je Budgetjahr höchstens eines zu.
 const ZIEL_TYPEN = [
   { value: 'einsparungen', label: 'Einsparungen' },
   { value: 'schwarze_null', label: 'Schwarze Null' },
@@ -118,12 +116,8 @@ export default {
     },
   },
   watch: {
-    // F101: derselbe Pauschalantrag wird auch anderswo geändert — über den
-    // Ausnahme-Schalter an der Produktegruppe, in einer parallelen Sitzung. Der
-    // neue Stand kommt als Prop und wird hier übernommen, sonst zeigt der Editor
-    // weiter den Stand vom Öffnen und schreibt ihn beim nächsten Speichern zurück.
-    // Eine noch nicht gespeicherte Eingabe hat Vorrang: solange der Entprell-Timer
-    // läuft, bleibt stehen, was gerade getippt wird.
+    // F101: Übernimmt Änderungen von aussen, etwa eine Ausnahme an einer
+    // Produktegruppe. Eine noch ausstehende eigene Speicherung hat Vorrang.
     pauschal: {
       deep: true,
       handler() { this.uebernehmen() },
@@ -136,8 +130,7 @@ export default {
     if (this.speichernTimer) { clearTimeout(this.speichernTimer) }
   },
   methods: {
-    // Den Stand von aussen übernehmen. Eine noch nicht gespeicherte Eingabe hat
-    // Vorrang: solange der Entprell-Timer läuft, bleibt stehen, was getippt wird.
+    // Während der Timer läuft, bleibt die eigene Eingabe erhalten.
     uebernehmen() {
       if (this.speichernTimer) { return }
       Object.assign(this, felderAus(this.pauschal, this.eigeneFraktion))
@@ -145,16 +138,13 @@ export default {
     ausnahmenSetzen(liste) {
       this.ausnahmen = (Array.isArray(liste) ? liste : []).map(o => (o && o.value) || o)
     },
-    // Auto-Save: kurz nach der letzten Änderung übernehmen, entprellt (0,6 s), damit
-    // Tippen im Betrags-/Begründungsfeld nicht pro Tastendruck speichert.
+    // Speichert 0,6s nach der letzten Änderung.
     autoSpeichern() {
       if (this.speichernTimer) { clearTimeout(this.speichernTimer) }
       this.speichernTimer = setTimeout(() => this.speichern(), 600)
     },
     speichern() {
-      // Der Timer ist abgelaufen: ab jetzt hat wieder der Stand von aussen Vorrang.
-      // Bleibt er stehen, blockiert er «uebernehmen» für immer — dann kommt eine
-      // Ausnahme, die unten an der Produktegruppe gesetzt wird, oben nie an.
+      // Nach Ablauf des Timers dürfen Änderungen von aussen wieder übernommen werden.
       this.speichernTimer = null
       const felder = {
         zielModus: this.zielTyp,

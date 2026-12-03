@@ -3,6 +3,7 @@ import { shallowMount, flushPromises } from '@vue/test-utils'
 import axios from '@nextcloud/axios'
 import Sitzungsliste from '../components/Sitzungsliste.vue'
 import { BUENDEL_MS, FENSTER, ereignisseBuendeln, listeAbgleichen, fensterKennungAnhaengen, FENSTER_HEADER } from '../nachladen'
+import { BESTAND_SCHLUESSEL, erzeugeBestand } from '../geschaefte-bestand.js'
 
 vi.mock('@nextcloud/auth', () => ({ getCurrentUser: () => ({ uid: 'u', displayName: 'U' }) }))
 
@@ -30,7 +31,10 @@ function antworten(url) {
 
 async function offeneSitzung(global = {}) {
   axios.get.mockReset().mockImplementation(antworten)
-  const w = shallowMount(Sitzungsliste, { props: { mitglieder: [], fraktionen: [], kommissionen: [] }, global })
+  // Wie in der App stellt App.vue die geteilte Liste der Geschäfte bereit und
+  // gibt ihr die Ereignisse; die Sitzungen laden nur, was sie selbst zeigen.
+  const provide = { [BESTAND_SCHLUESSEL]: erzeugeBestand() }
+  const w = shallowMount(Sitzungsliste, { props: { mitglieder: [], fraktionen: [], kommissionen: [] }, global: { provide, ...global } })
   await flushPromises()
   w.vm.offeneSitzungen.push(5)
   await w.vm.ladeTraktandenFuerSitzung(5)
@@ -71,6 +75,81 @@ describe('Nachladen während der Sitzung', () => {
     expect(w.vm.traktanden[5], 'die Tabelle wurde ersetzt statt angeglichen').toBe(vorher)
     expect(vorher[0].titel).toBe('Neu benannt')
     expect(w.vm.ladenTraktanden[5]).toBeFalsy()
+  })
+
+  it('erhält die jüngste Traktandenantwort trotz später eintreffender älterer Antwort derselben Sitzung (F147)', async () => {
+    const w = await offeneSitzung()
+    const offen = []
+    axios.get.mockImplementation(url => String(url).endsWith('/sitzungen/5/traktanden')
+      ? new Promise(resolve => offen.push(resolve)) : antworten(url))
+    try {
+      const erste = w.vm.ladeTraktandenFuerSitzung(5, true, true)
+      const zweite = w.vm.ladeTraktandenFuerSitzung(5, true, true)
+      offen[1]({ data: [{ ...TRAKTANDEN[0], titel: 'Jüngstes Traktandum' }] })
+      await zweite
+      offen[0]({ data: [{ ...TRAKTANDEN[0], titel: 'Überholtes Traktandum' }] })
+      await erste
+      expect(w.vm.traktanden[5][0].titel).toBe('Jüngstes Traktandum')
+      expect(w.find('tr[aria-label="Traktandum 1 öffnen"]').text()).toContain('Jüngstes Traktandum')
+    } finally { w.unmount() }
+  })
+
+  it('verwirft eine laufende Traktandenantwort nach Zuklappen und tatsächlicher Cache-Verwerfung ohne TypeError (F147)', async () => {
+    const w = await offeneSitzung()
+    let freigeben
+    axios.get.mockImplementation(url => String(url).endsWith('/sitzungen/5/traktanden')
+      ? new Promise(resolve => { freigeben = resolve }) : antworten(url))
+    const protokoll = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const laufend = w.vm.ladeTraktandenFuerSitzung(5, true, true)
+      await w.find('#pw-sitzung-5 .pw-sitzung-kopf').trigger('click')
+      await ereignis(w, 'traktanden.updated', { id: 11, sitzungId: 5 })
+      expect(w.vm.traktanden[5]).toBeUndefined()
+      freigeben({ data: TRAKTANDEN })
+      await laufend
+      expect(protokoll, 'die ungültige alte Antwort führt noch listeAbgleichen(undefined, …) aus').not.toHaveBeenCalled()
+      expect(w.vm.traktanden[5]).toBeUndefined()
+      expect(w.vm.offeneSitzungen).not.toContain(5)
+    } finally { protokoll.mockRestore(); w.unmount() }
+  })
+
+  it('erhält nach Verwerfen und erneutem Öffnen die neue Traktandenliste trotz alter Antwort (F147)', async () => {
+    const w = await offeneSitzung()
+    const offen = []
+    axios.get.mockImplementation(url => String(url).endsWith('/sitzungen/5/traktanden')
+      ? new Promise(resolve => offen.push(resolve)) : antworten(url))
+    try {
+      const erste = w.vm.ladeTraktandenFuerSitzung(5, true, true)
+      await w.find('#pw-sitzung-5 .pw-sitzung-kopf').trigger('click')
+      await ereignis(w, 'traktanden.updated', { id: 11, sitzungId: 5 })
+      await w.find('#pw-sitzung-5 .pw-sitzung-kopf').trigger('click')
+      await flushPromises()
+      expect(offen).toHaveLength(2)
+      offen[1]({ data: [{ ...TRAKTANDEN[0], titel: 'Nach erneutem Öffnen' }] })
+      await flushPromises()
+      offen[0]({ data: [{ ...TRAKTANDEN[0], titel: 'Vor dem Zuklappen' }] })
+      await erste
+      expect(w.vm.traktanden[5][0].titel).toBe('Nach erneutem Öffnen')
+    } finally { w.unmount() }
+  })
+
+  it('beendet eine überholte erste Traktandenantwort nicht die neuere Erstladung derselben Sitzung (F147)', async () => {
+    const w = await offeneSitzung()
+    const offen = []
+    axios.get.mockImplementation(url => String(url).endsWith('/sitzungen/5/traktanden')
+      ? new Promise(resolve => offen.push(resolve)) : antworten(url))
+    try {
+      w.vm.offeneSitzungen = []
+      w.vm.ereignisseVerarbeiten([{ type: 'traktanden.updated', payload: { sitzungId: 5 } }])
+      const erste = w.vm.ladeTraktandenFuerSitzung(5)
+      const zweite = w.vm.ladeTraktandenFuerSitzung(5, true)
+      offen[0]({ data: TRAKTANDEN })
+      await erste
+      expect(w.vm.ladenTraktanden[5]).toBe(true)
+      offen[1]({ data: TRAKTANDEN })
+      await zweite
+      expect(w.vm.ladenTraktanden[5]).toBe(false)
+    } finally { w.unmount() }
   })
 
   it('lädt für eine Notiz an einem Traktandum genau dessen Notizen', async () => {
@@ -340,6 +419,8 @@ describe('Eigene Änderungen in der Sitzung', () => {
 })
 
 describe('Kommissionen nach einer Datenaktualisierung', () => {
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
   it('lassen die Liste stehen, solange im Hintergrund nachgeladen wird', async () => {
     const Kommissionsliste = (await import('../components/Kommissionsliste.vue')).default
     axios.get.mockReset().mockImplementation((url) => Promise.resolve({
@@ -354,12 +435,14 @@ describe('Kommissionen nach einer Datenaktualisierung', () => {
       : Promise.resolve({ data: [] })))
 
     w.vm.handleRealtimeEvent({ type: 'sync.completed', payload: {} })
+    await vi.advanceTimersByTimeAsync(BUENDEL_MS)
     await flushPromises()
     expect(w.vm.laden, 'die Kommissionen weichen dem Lade-Zustand').toBe(false)
     freigeben()
     await flushPromises()
     expect(w.vm.kommissionen[0], 'die Kommission wurde ersetzt statt angeglichen').toBe(vorher)
     expect(vorher.name).toBe('Aufsichtskommission neu')
+    w.unmount()
   })
 })
 

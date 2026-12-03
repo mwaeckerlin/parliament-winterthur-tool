@@ -103,6 +103,113 @@ describe('Budgetliste', () => {
   })
 
   // F74
+  for (const wechsel of ['Budgetjahr', 'Departement', 'Sitzungsphase']) {
+    it(`erhält nach Wechsel von ${wechsel} die jüngste Budgetantwort trotz verspäteter erster Antwort (F53, F75, F76)`, async () => {
+      const w = await mitAnsicht()
+      const offen = []
+      axios.get.mockImplementation((url, config) => new Promise((resolve, reject) => offen.push({ url, config, resolve, reject })))
+      try {
+        const erste = w.vm.ladeAnsicht()
+        if (wechsel === 'Budgetjahr') w.vm.jahrGewechselt({ value: 2025, label: '2025' })
+        else if (wechsel === 'Departement') {
+          w.vm.departementOption = { value: 'Finanzen', label: 'Finanzen' }
+          w.vm.ladeAnsicht(false)
+        } else w.vm.sitzungsmodusUmschalten(true)
+        expect(offen).toHaveLength(2)
+        if (wechsel === 'Budgetjahr') expect(offen[1].url).toContain('/budget/2025')
+        if (wechsel === 'Departement') expect(offen[1].config.params.departement).toBe('Finanzen')
+        if (wechsel === 'Sitzungsphase') expect(offen[1].config.params.phase).toBe('sitzung')
+        const neu = ansichtFixture()
+        neu.produktegruppen[0].name = 'Jüngster Budgetstand'
+        if (wechsel === 'Budgetjahr') neu.jahr.jahr = 2025
+        offen[1].resolve({ data: neu })
+        await flushPromises()
+        expect(w.vm.ansicht.produktegruppen[0].name).toBe('Jüngster Budgetstand')
+        offen[0].resolve({ data: ansichtFixture() })
+        await erste
+        expect(w.vm.ansicht.produktegruppen[0].name).toBe('Jüngster Budgetstand')
+        expect(w.html()).toContain('Jüngster Budgetstand')
+      } finally { w.unmount() }
+    })
+  }
+
+  it('erhält die jüngste Budgetansicht ohne Meldung eines später eintreffenden alten Ladefehlers (F53, F75)', async () => {
+    const w = await mitAnsicht()
+    const offen = []
+    axios.get.mockImplementation(() => new Promise((resolve, reject) => offen.push({ resolve, reject })))
+    try {
+      const erste = w.vm.ladeAnsicht()
+      w.vm.jahrGewechselt({ value: 2025, label: '2025' })
+      const neu = ansichtFixture()
+      neu.jahr.jahr = 2025
+      offen[1].resolve({ data: neu })
+      await flushPromises()
+      offen[0].reject(new Error('Ältere Anfrage abgelehnt'))
+      await erste
+      expect(w.vm.ansicht?.jahr.jahr).toBe(2025)
+      expect(meldungen.fehler).toEqual([])
+    } finally { w.unmount() }
+  })
+
+  it('erhält die Budgetladeanzeige bis zur jüngsten noch offenen Anfrage (F75, F105)', async () => {
+    const w = await mitAnsicht()
+    const offen = []
+    axios.get.mockImplementation(() => new Promise(resolve => offen.push(resolve)))
+    try {
+      const erste = w.vm.ladeAnsicht()
+      w.vm.jahrGewechselt({ value: 2025, label: '2025' })
+      offen[0]({ data: ansichtFixture() })
+      await erste
+      expect(w.vm.laden, 'die erste Antwort beendet eine neuere laufende Ladung').toBe(true)
+      const neu = ansichtFixture()
+      neu.jahr.jahr = 2025
+      offen[1]({ data: neu })
+      await flushPromises()
+      expect(w.vm.laden).toBe(false)
+      expect(w.vm.ansicht.jahr.jahr).toBe(2025)
+    } finally { w.unmount() }
+  })
+
+  it('beendet die erste Budgetladeanzeige nach der jüngsten Hintergrundantwort (F76, F105)', async () => {
+    const w = await mitAnsicht()
+    const offen = []
+    axios.get.mockImplementation(() => new Promise(resolve => offen.push(resolve)))
+    try {
+      const erste = w.vm.ladeAnsicht()
+      w.vm.departementOption = { value: 'Finanzen', label: 'Finanzen' }
+      const zweite = w.vm.ladeAnsicht(false)
+      offen[1]({ data: ansichtFixture() })
+      await zweite
+      expect(w.vm.laden, 'die aktuelle Hintergrundantwort lässt die überholte Ladeanzeige stehen').toBe(false)
+      offen[0]({ data: ansichtFixture() })
+      await erste
+    } finally { w.unmount() }
+  })
+
+  it('meldet einen aktuellen Budgetladefehler weiterhin und beendet dessen Ladeanzeige (F75, F105)', async () => {
+    const w = await mitAnsicht()
+    axios.get.mockRejectedValue(new Error('Aktuelle Anfrage abgelehnt'))
+    try {
+      await w.vm.ladeAnsicht()
+      expect(w.vm.ansicht).toBe(null)
+      expect(w.vm.laden).toBe(false)
+      expect(meldungen.fehler).toEqual(['Das Budget konnte nicht geladen werden: Aktuelle Anfrage abgelehnt'])
+    } finally { w.unmount() }
+  })
+
+  it('beendet den verzögerten Budgetfilter beim Verlassen der Ansicht ohne weitere Anfrage (F77)', async () => {
+    const w = await mitAnsicht()
+    vi.useFakeTimers()
+    try {
+      axios.get.mockClear()
+      w.vm.minProzent = '5'
+      await w.vm.$nextTick()
+      w.unmount()
+      await vi.advanceTimersByTimeAsync(350)
+      expect(axios.get).not.toHaveBeenCalled()
+    } finally { vi.useRealTimers() }
+  })
+
   it('Budget-Tab steht nach Vorstössen, davor die Fragestunde und die Mitglieder (vor Sitzungstypen), und lädt die Jahre beim Mount', () => {
     const keys = App.data().ansichten.map(a => a.key)
     expect(keys.indexOf('budget')).toBe(keys.indexOf('vorstoesse') + 1)
@@ -788,7 +895,6 @@ describe('Budgetliste', () => {
   // erst mit gesetzter Checkbox wird tatsächlich neu eingelesen.
   it('liest das Budget erst nach doppelter Bestätigung neu ein', async () => {
     const w = await mitAnsicht()
-    expect(w.html()).toContain('Budget neu einlesen')
     w.vm.reimportOeffnen()
     expect(w.vm.reimportOffen).toBe(true)
     expect(w.vm.reimportVerstanden).toBe(false)

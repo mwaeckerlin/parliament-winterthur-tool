@@ -1,8 +1,8 @@
 const EVENT_NAME = 'parlwin:realtime-event'
 
 function defaultWsUrl() {
-  // Same-origin WebSocket via the /ws/<appid>/ reverse-proxy convention
-  // shipped by mwaeckerlin/nextcloud:nginx.
+  // Der Reverse-Proxy von mwaeckerlin/nextcloud:nginx stellt den WebSocket
+  // unter derselben Herkunft und dem Pfad /ws/parlwin/ bereit.
   const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws'
   const host = window.location.host || 'localhost'
   const webroot = String(window.PARLWIN_CONFIG?.webroot || '').replace(/\/$/, '')
@@ -55,7 +55,7 @@ export function startRealtimeBridge() {
       const parsed = JSON.parse(raw.data)
       window.dispatchEvent(new CustomEvent(EVENT_NAME, { detail: parsed }))
     } catch (error) {
-      console.error('Realtime-Nachricht konnte nicht geparst werden', error)
+      console.error('Die Echtzeitnachricht konnte nicht verarbeitet werden', error)
     }
   }
 
@@ -71,7 +71,7 @@ export function startRealtimeBridge() {
       socket.addEventListener('close', scheduleReconnect)
       socket.addEventListener('error', scheduleReconnect)
     } catch (error) {
-      console.error('Realtime-Verbindung konnte nicht aufgebaut werden', error)
+      console.error('Die Echtzeitverbindung konnte nicht aufgebaut werden', error)
       scheduleReconnect()
     }
   }

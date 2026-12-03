@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { shallowMount, flushPromises } from '@vue/test-utils'
-import { BESTAND_SCHLUESSEL } from '../geschaefte-bestand.js'
+import { BESTAND_SCHLUESSEL, erzeugeBestand } from '../geschaefte-bestand.js'
+import axios from '@nextcloud/axios'
 import { titelAehnlichkeit } from '../utils'
 import GeschaeftVerknuepfenDialog from '../components/GeschaeftVerknuepfenDialog.vue'
 
@@ -63,4 +64,89 @@ describe('Dialog «Mit Geschäft verknüpfen» bei einem grossen Bestand', () =>
     await w.vm.$nextTick()
     expect(w.vm.aehnliche).toHaveLength(500)
   })
+})
+
+describe('Offener Verknüpfen-Dialog und geteilter Bestand (F33, F70, F150)', () => {
+  it('übernimmt neue und entfernte Geschäfte aus dem tatsächlichen Bestand bei unveränderter Suche', async () => {
+    axios.get.mockReset().mockResolvedValue({ data: [{ id: 1, titel: 'Ziel A' }] })
+    const bestand = erzeugeBestand()
+    const w = shallowMount(GeschaeftVerknuepfenDialog, {
+      global: { provide: { [BESTAND_SCHLUESSEL]: bestand }, stubs: { teleport: true } },
+    })
+    try {
+      await flushPromises()
+      w.vm.suche = 'Ziel'
+      await w.vm.$nextTick()
+      expect(w.findAll('.pw-verknuepfen-eintrag').map(k => k.text())).toEqual(['— Ziel A'])
+      axios.get.mockResolvedValue({ data: [{ id: 2, titel: 'Ziel B' }] })
+      await bestand.laden({ neu: true })
+      await flushPromises()
+      expect(w.findAll('.pw-verknuepfen-eintrag').map(k => k.text())).toEqual(['— Ziel B'])
+      expect(w.vm.suche).toBe('Ziel')
+      await w.find('.pw-verknuepfen-eintrag').trigger('click')
+      expect(w.emitted('verknuepfen')[0][0].id).toBe(2)
+    } finally {
+      w.unmount()
+      bestand.abbrechen()
+    }
+  })
+})
+
+describe('Ladefehler im Dialog «Mit Geschäft verknüpfen» (F33, F70)', () => {
+  it('lädt nach einem Fehler auch einen früher geladenen Bestand erneut und verwendet einen fehlerfreien Cache ohne weitere Anfrage', async () => {
+    const protokoll = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const bestand = erzeugeBestand()
+    const komponenten = []
+    axios.get.mockReset().mockResolvedValue({ data: [{ id: 1, titel: 'Vorher' }] })
+    try {
+      await bestand.laden()
+      axios.get.mockRejectedValue(new Error('Verbindung unterbrochen'))
+      await bestand.laden({ neu: true })
+      expect(bestand.zustand.geladen).toBe(true)
+      expect(bestand.zustand.fehler).toBe('Die Geschäfte liessen sich nicht laden.')
+      axios.get.mockResolvedValue({ data: [{ id: 1, titel: 'Wieder erreichbar' }] })
+      for (let i = 0; i < 2; i++) {
+        const w = shallowMount(GeschaeftVerknuepfenDialog, {
+          global: { provide: { [BESTAND_SCHLUESSEL]: bestand }, stubs: { teleport: true } },
+        })
+        komponenten.push(w)
+        await flushPromises()
+        expect(w.find('.pw-verknuepfen-eintrag').text()).toContain('Wieder erreichbar')
+        expect(w.find('[role="alert"]').exists()).toBe(false)
+        expect(axios.get).toHaveBeenCalledTimes(3)
+        await w.find('.pw-btn-schliessen').trigger('click')
+        expect(w.emitted('schliessen')).toHaveLength(1)
+      }
+    } finally {
+      komponenten.forEach(w => w.unmount())
+      bestand.abbrechen()
+      protokoll.mockRestore()
+    }
+  })
+
+  for (const geteilt of [false, true]) {
+    it(`zeigt ${geteilt ? 'mit geteiltem Bestand' : 'beim eigenen Laden'} den Ladezustand und den wirklichen Ladefehler mit Rückweg`, async () => {
+      let ablehnen
+      axios.get.mockImplementation(() => new Promise((resolve, reject) => { ablehnen = reject }))
+      const protokoll = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const bestand = geteilt ? erzeugeBestand() : null
+      const w = shallowMount(GeschaeftVerknuepfenDialog, {
+        global: { provide: bestand ? { [BESTAND_SCHLUESSEL]: bestand } : {}, stubs: { teleport: true } },
+      })
+      try {
+        expect(w.find('[role="status"]').text()).toContain('Geschäfte werden geladen')
+        ablehnen(new Error('Verbindung unterbrochen'))
+        await flushPromises()
+        expect(w.find('[role="alert"]').text()).toContain('Die Geschäfte liessen sich nicht laden.')
+        expect(w.find('[role="alert"]').text()).toContain('Schliesse den Dialog und versuche es erneut.')
+        expect(w.text()).not.toContain('Keine Geschäfte gefunden.')
+        await w.find('.pw-btn-schliessen').trigger('click')
+        expect(w.emitted('schliessen')).toHaveLength(1)
+      } finally {
+        w.unmount()
+        bestand?.abbrechen()
+        protokoll.mockRestore()
+      }
+    })
+  }
 })

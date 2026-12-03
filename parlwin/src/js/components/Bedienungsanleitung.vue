@@ -5,18 +5,39 @@
     </header>
     <!-- Das README des Projekts, als formatiertes Markdown gerendert — damit die
          Anleitung direkt im Tool auffindbar ist. -->
-    <div class="pw-data-card pw-anleitung-inhalt" v-html="html" />
+    <div ref="inhalt" class="pw-data-card pw-anleitung-inhalt" @click="verweisAnklicken" v-html="html" />
   </section>
 </template>
 
 <script>
 import readmeText from '@readme'
-import { markdownZuHtml } from '../utils'
+import { imagePath } from '@nextcloud/router'
+import { readmeZuHtml } from '../utils'
 
 export default {
   name: 'Bedienungsanleitung',
   data() {
-    return { html: markdownZuHtml(String(readmeText)) }
+    return { html: readmeZuHtml(String(readmeText), { bildUrl: (name) => imagePath('parlwin', name) }) }
+  },
+  methods: {
+    // Ein Verweis auf eine Überschrift des README springt dorthin, ohne die
+    // Adresse der App zu ändern.
+    verweisAnklicken(ereignis) {
+      const verweis = ereignis.target.closest?.('a[href^="#"]')
+      if (!verweis) return
+      // markdown-it kodiert den Anker («%C3%BC» für «ü»); die Kennung der
+      // Überschrift trägt das Zeichen selbst.
+      let kennung = verweis.getAttribute('href').slice(1)
+      try {
+        kennung = decodeURIComponent(kennung)
+      } catch {
+        // Ein ungültig kodierter Anker bleibt, wie er ist, und trifft keine Überschrift.
+      }
+      const ziel = [...this.$refs.inhalt.querySelectorAll('[id]')].find((e) => e.id === kennung)
+      if (!ziel) return
+      ereignis.preventDefault()
+      ziel.scrollIntoView?.()
+    },
   },
 }
 </script>

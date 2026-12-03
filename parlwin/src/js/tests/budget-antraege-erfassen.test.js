@@ -131,12 +131,12 @@ describe('Tabelle übernehmen', () => {
     const zeilen = csvLesen('Position;Betrag\n999;1000\n')
     const [erste] = zeilenPruefen(zeilen, POSITIONEN)
     expect(erste.antrag).toBeUndefined()
-    expect(erste.fehler).toBe('Unbekannte Position')
+    expect(erste.fehler).toBe('Die Position wurde nicht gefunden')
   })
 
   it('nennt einen Betrag ohne Zahl als Befund', () => {
     const zeilen = csvLesen('Position;Betrag\n121;viel\n')
-    expect(zeilenPruefen(zeilen, POSITIONEN)[0].fehler).toBe('Betrag ist keine Zahl')
+    expect(zeilenPruefen(zeilen, POSITIONEN)[0].fehler).toBe('Der Betrag muss eine Zahl sein')
   })
 
   it('zählt die Zeile der Datei mit, damit ein Befund auffindbar ist', () => {

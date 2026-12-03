@@ -32,6 +32,7 @@ class DiRegistrierungTest extends TestCase
         return [
             [\OCA\ParliamentWinterthur\Service\FraktionsarbeitService::class],
             [\OCA\ParliamentWinterthur\Service\GeschaeftService::class],
+            [\OCA\ParliamentWinterthur\Command\SyncCommand::class],
         ];
     }
 

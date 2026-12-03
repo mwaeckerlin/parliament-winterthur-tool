@@ -129,6 +129,11 @@ class TraktandumController extends Controller
     public function index(int $sitzungId): DataResponse
     {
         $traktanden = $this->service->traktanden($sitzungId);
+        $ids = array_values(array_unique(array_filter(array_map(
+            static fn ($t): int => (int) $t->getGeschaeftId(),
+            $traktanden
+        ))));
+        $geschaefte = $this->geschaefteFuerTraktanden($ids);
         $result = [];
         foreach ($traktanden as $t) {
             $eintrag = $t->jsonSerialize();
@@ -136,24 +141,37 @@ class TraktandumController extends Controller
             // zum Protokoll der Sitzung, die es protokolliert.
             $eintrag['protokoll'] = $this->service->protokollFuerTraktandum($t);
             $geschaeftId = (int) ($eintrag['geschaeftId'] ?? 0);
-            $eintrag['geschaeft'] = null;
-            if ($geschaeftId > 0) {
-                try {
-                    $eintrag['geschaeft'] = $this->fraktionsarbeitService->angereichertesGeschaeft($geschaeftId);
-                } catch (\OCP\AppFramework\Db\DoesNotExistException) {
-                    // Verwaistes Traktandum (Geschäft gelöscht) – ohne Anreicherung zurückgeben.
-                    $eintrag['geschaeft'] = null;
-                } catch (\Throwable $e) {
-                    $this->logger->warning('parlwin: Anreichern Geschäft {id} fehlgeschlagen: {msg}', [
-                        'id' => $geschaeftId,
-                        'msg' => $e->getMessage(),
-                    ]);
-                    $eintrag['geschaeft'] = null;
-                }
-            }
+            $eintrag['geschaeft'] = $geschaefte[$geschaeftId] ?? null;
             $result[] = $eintrag;
         }
         return new DataResponse($result);
+    }
+
+    private function geschaefteFuerTraktanden(array $ids): array
+    {
+        if ($ids === []) {
+            return [];
+        }
+        try {
+            $geschaefte = $this->fraktionsarbeitService->angereicherteGeschaefteNachIds($ids, true);
+        } catch (\Throwable $e) {
+            $this->logger->warning('parlwin: Gemeinsames Anreichern der Geschäfte fehlgeschlagen: {msg}', [
+                'msg' => $e->getMessage(),
+                'exception' => $e,
+            ]);
+            $geschaefte = [];
+            foreach ($ids as $id) {
+                try {
+                    $geschaefte = array_merge($geschaefte, $this->fraktionsarbeitService->angereicherteGeschaefteNachIds([$id], true));
+                } catch (\Throwable $e) {
+                    $this->logger->warning('parlwin: Anreichern Geschäft {id} fehlgeschlagen: {msg}', [
+                        'id' => $id,
+                        'msg' => $e->getMessage(),
+                    ]);
+                }
+            }
+        }
+        return array_column($geschaefte, null, 'id');
     }
 
     /**
@@ -205,7 +223,7 @@ class TraktandumController extends Controller
         $user = $this->userSession->getUser();
         $aktUid = $user?->getUID() ?? '';
         $aktName = $user?->getDisplayName() ?? $aktUid;
-        $jetzt = (new \DateTime())->format('d.m.Y H:i');
+        $jetzt = (new \DateTimeImmutable('now', new \DateTimeZone('UTC')))->format('Y-m-d H:i:s');
         $ergebnis = [];
         foreach ($arr as $eintrag) {
             if (!is_array($eintrag)) {

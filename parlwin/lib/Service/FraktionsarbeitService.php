@@ -141,6 +141,7 @@ class FraktionsarbeitService
                 $aktiveZustaendigkeiten
             );
             $eintrag['erlaubteBeschluesse'] = $this->ermittleErlaubteBeschluesse($geschaeft);
+            $eintrag['stadtratsantrag'] = GeschaeftWorkflow::istStadtratsantrag((string) $geschaeft->getTyp());
             $this->fuelleFraktionsstatus($eintrag, $geschaeft, $letzterBeschluss);
 
             if ($filterLetzterBeschluss !== '') {
@@ -161,6 +162,13 @@ class FraktionsarbeitService
         }
 
         return $result;
+    }
+
+    public function angereicherteGeschaefteNachIds(array $ids, bool $inklusiveGeloescht = false): array
+    {
+        return $ids === [] ? [] : $this->angereicherteGeschaefte(
+            $this->geschaeftMapper->findByIds($ids, $inklusiveGeloescht)
+        );
     }
 
     /**
@@ -197,13 +205,11 @@ class FraktionsarbeitService
         $daten['aktuellesVotum'] = $aktuellesVotum !== null ? $this->mapAktion($aktuellesVotum) : null;
         $daten['istNutzerZustaendig'] = $this->istNutzerZustaendig($geschaeftId, $zustaendigkeiten);
         $daten['erlaubteBeschluesse'] = $this->ermittleErlaubteBeschluesse($geschaeft);
+        $daten['stadtratsantrag'] = GeschaeftWorkflow::istStadtratsantrag((string) $geschaeft->getTyp());
         $daten['fraktionssitzung'] = $this->fraktionssitzungKontext();
-        // Im geöffneten Geschäft steht der gelesene Inhalt der amtlichen
-        // Dokumente: Wer das Geschäft liest, liest den Vorstoss und die Antwort
-        // des Stadtrats, ohne ein PDF herunterzuladen.
         $daten['amtlicheDokumente'] = array_map(
-            static fn (GeschaeftDokument $d): array => $d->jsonSerialize(),
-            $this->dokumentService?->zuGeschaeft($geschaeftId) ?? []
+            fn (array $kopf): array => $this->dokumentKopf($kopf['dokument'], $kopf['hatInhalt']),
+            ($this->dokumentService?->koepfeZuGeschaeften([$geschaeftId]) ?? [])[$geschaeftId] ?? []
         );
         $this->fuelleFraktionsstatus($daten, $geschaeft, $letzterBeschluss);
 
@@ -389,6 +395,8 @@ class FraktionsarbeitService
      */
     public function votumHinzufuegen(int $geschaeftId, string $votum): array
     {
+        $this->pruefeVotumSchreibrecht($geschaeftId);
+
         $votum = trim($votum);
         if ($votum === '') {
             throw new \InvalidArgumentException('Votum darf nicht leer sein');
@@ -1443,13 +1451,13 @@ class FraktionsarbeitService
     }
 
     /**
-     * Hält eine Änderung an den Angaben eines Geschäfts in der Aktionszeitleiste
+     * Hält eine Änderung an den Angaben eines Geschäfts oder Vorstosses in der Aktionszeitleiste
      * fest. Grundsatz: keine Änderung ohne Spur — was sich ändert, muss später
      * nachvollziehbar sein, wer es wann geändert hat.
      *
      * @param array<string, array{0: string, 1: string}> $aenderungen Bezeichnung => [vorher, nachher]
      */
-    public function protokolliereAenderung(int $geschaeftId, array $aenderungen): ?GeschaeftAktion
+    public function protokolliereAenderung(int $geschaeftId, array $aenderungen, string $objektTyp = 'geschaeft'): ?GeschaeftAktion
     {
         $teile = [];
         foreach ($aenderungen as $bezeichnung => [$vorher, $nachher]) {
@@ -1474,6 +1482,7 @@ class FraktionsarbeitService
             'Angaben geändert',
             implode('; ', $teile),
             false,
+            $objektTyp,
         );
     }
 
@@ -1484,11 +1493,17 @@ class FraktionsarbeitService
         string $titel,
         string $text,
         bool $entscheidGueltig,
+        string $objektTyp = 'geschaeft',
     ): GeschaeftAktion {
-        try {
-            $this->geschaeftMapper->find($geschaeftId);
-        } catch (DoesNotExistException) {
-            throw new \InvalidArgumentException('Geschäft nicht gefunden');
+        if (!in_array($objektTyp, ['geschaeft', 'vorstoss'], true)) {
+            throw new \InvalidArgumentException('Unbekannte Objektart für die Aktionszeitleiste');
+        }
+        if ($objektTyp === 'geschaeft') {
+            try {
+                $this->geschaeftMapper->find($geschaeftId);
+            } catch (DoesNotExistException) {
+                throw new \InvalidArgumentException('Geschäft nicht gefunden');
+            }
         }
 
         $user = $this->userSession->getUser();
@@ -1499,6 +1514,8 @@ class FraktionsarbeitService
         }
 
         $aktion = new GeschaeftAktion();
+        $aktion->setObjektTyp($objektTyp);
+        $aktion->setObjektSchluessel('');
         $aktion->setGeschaeftId($geschaeftId);
         $aktion->setAktionTyp($aktionTyp);
         $aktion->setAktionCode($aktionCode);

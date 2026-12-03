@@ -13,12 +13,19 @@
 # PARLWIN_JUNIT_DIR ab (Standard tests/.junit). Der Exit-Code ist 0 nur, wenn
 # jede gewählte Gruppe grün ist; eine rote Gruppe hält die übrigen nicht auf.
 set -uo pipefail
+export COMPOSE_DISABLE_ENV_FILE=1
+
+if [[ "${PARLWIN_REGRESSION_INTERN:-0}" != 1 && "${1:-}" != --list ]]; then
+  exec node "$(dirname "$0")/regression/direkt.mjs" "$@"
+fi
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Die Compose-Projekte und Images der Gruppen gehören dem Checkout (tests/stack.sh).
+source "${ROOT}/tests/stack.sh"
 JUNIT_DIR="${PARLWIN_JUNIT_DIR:-${ROOT}/tests/.junit}"
 mkdir -p "$JUNIT_DIR"
 
-GRUPPEN=(php-unit php-pdf js php-live compose image quelle lint audit composer-audit e2e)
+GRUPPEN=(php-unit php-pdf js php-live compose image quelle lint audit realtime-audit composer-audit e2e)
 
 GEWAEHLT=()
 WERKZEUG=()
@@ -106,7 +113,7 @@ gruppe_php-unit() {
   rm -f "${JUNIT_DIR}/php-unit.xml"
   bash "$PHP_SUITE" php-unit "${JUNIT_DIR}/php-unit.xml" -- "${PHPUNIT_FLAGS[@]}" \
     --exclude-group live --exclude-group pdf --exclude-group generate \
-    --exclude-group pruefung --exclude-group messung "${WERKZEUG[@]}" tests
+    --exclude-group pruefung --exclude-group messung --testsuite unit,live "${WERKZEUG[@]}"
   local rc=$?
   ensure_junit "php-unit" "${JUNIT_DIR}/php-unit.xml" "$rc"
   return "$rc"
@@ -124,7 +131,7 @@ gruppe_php-pdf() {
   # demselben Rechner, 56 Minuten und 731 MB.
   rm -f "${JUNIT_DIR}/php-pdf.xml"
   bash "$PHP_SUITE" php-pdf "${JUNIT_DIR}/php-pdf.xml" -- "${PHPUNIT_FLAGS[@]}" \
-    --group pdf "${WERKZEUG[@]}" tests
+    --group pdf --testsuite unit,live "${WERKZEUG[@]}"
   local rc=$?
   ensure_junit "php-pdf" "${JUNIT_DIR}/php-pdf.xml" "$rc"
   return "$rc"
@@ -135,7 +142,7 @@ gruppe_js() {
   # Höchstens zwei Worker (vitest.config.js): Die Prozesse laufen in der
   # Speichergrenze der Entwicklungsumgebung.
   rm -f "${JUNIT_DIR}/js.xml"
-  ( cd "${ROOT}" && npx vitest run --reporter=default --reporter=junit \
+  ( cd "${ROOT}" && node "${ROOT}/tests/regression/vitest.mjs" --reporter=default --reporter=junit \
       --outputFile.junit="${JUNIT_DIR}/js.xml" "${WERKZEUG[@]}" )
   local rc=$?
   ensure_junit "js" "${JUNIT_DIR}/js.xml" "$rc"
@@ -147,7 +154,7 @@ gruppe_php-live() {
   php_vorhanden || return 1
   rm -f "${JUNIT_DIR}/php-live.xml"
   bash "$PHP_SUITE" php-live "${JUNIT_DIR}/php-live.xml" -- "${PHPUNIT_FLAGS[@]}" \
-    --group live "${WERKZEUG[@]}" tests/Service/ScraperLiveEndpointTest.php
+    --group live --testsuite live "${WERKZEUG[@]}"
   local rc=$?
   ensure_junit "php-live" "${JUNIT_DIR}/php-live.xml" "$rc"
   return "$rc"
@@ -171,8 +178,12 @@ gruppe_image() {
     ( cd "${ROOT}" && bash tests/image-contract.sh "${WERKZEUG[@]}" )
     rc=$?
   else
-    ( cd "${ROOT}" && npm run test:image )
+    ( cd "${ROOT}" && docker compose build nextcloud-nginx nextcloud-php-fpm parlwin-realtime )
     rc=$?
+    if [[ "$rc" -eq 0 ]]; then
+      ( cd "${ROOT}" && bash tests/image-contract.sh mwaeckerlin/parliament-winterthur-tool:nginx mwaeckerlin/parliament-winterthur-tool:php-fpm mwaeckerlin/parliament-winterthur-tool:realtime )
+      rc=$?
+    fi
   fi
   ein_fall "${JUNIT_DIR}/image-contract.xml" image images-ohne-shell "$rc"
   return "$rc"
@@ -207,6 +218,14 @@ gruppe_audit() {
   return "$rc"
 }
 
+gruppe_realtime-audit() {
+  section "Abhängigkeiten des ausgelieferten WebSocket-Dienstes"
+  npm --prefix "${ROOT}/realtime-server" audit --omit=dev
+  local rc=$?
+  ein_fall "${JUNIT_DIR}/realtime-audit.xml" realtime-audit npm-audit-realtime-ausgeliefert "$rc"
+  return "$rc"
+}
+
 gruppe_composer-audit() {
   section "Abhängigkeiten (composer audit, ausgelieferter Teil)"
   # Geprüft wird die composer.lock der App ohne die Werkzeuge der Entwicklung.
@@ -220,9 +239,34 @@ gruppe_composer-audit() {
   ( cd "${ROOT}" && docker compose --file "$datei" build composer-audit )
   rc=$?
   if [[ "$rc" -eq 0 ]]; then
-    ( cd "${ROOT}" && docker compose --file "$datei" run --rm composer-audit )
-    rc=$?
+    if [[ -n "${PACTA_LOCK_HOLDER_MACHINE:-}" ]]; then
+      local gerendert spec image
+      gerendert=$(cd "$ROOT" && docker compose --file "$datei" config --format json)
+      rc=$?
+      if [[ "$rc" -eq 0 ]]; then
+        spec=$(printf '%s' "$gerendert" | node "${ROOT}/tests/regression/php-container.mjs" --service-from-json composer-audit)
+        rc=$?
+      fi
+      if [[ "$rc" -eq 0 ]]; then
+        image=$(PARLWIN_TEST_SERVICE_SPEC="$spec" node "${ROOT}/tests/regression/php-container.mjs" --service-image)
+        rc=$?
+      fi
+      if [[ "$rc" -eq 0 ]]; then
+        PARLWIN_TEST_IMAGE="$image" PARLWIN_TEST_SERVICE_SPEC="$spec" PARLWIN_TEST_ENTRYPOINT="" PARLWIN_TEST_WORKDIR="" PARLWIN_TEST_ENV_JSON="" PARLWIN_TEST_NETWORK_MODE="" PARLWIN_TEST_INHERIT_COMMAND=0 PARLWIN_PHP_TEST_GEBAUT=1 PARLWIN_PHP_AUSWAHL_DATEI="" \
+          bash "$PHP_SUITE" composer-audit "" --
+        rc=$?
+      fi
+    else
+      ( cd "${ROOT}" && docker compose --file "$datei" run --rm composer-audit )
+      rc=$?
+      # Der Lauf legt das Netz des Projekts an. Es fällt nur, wenn es diesem
+      # Checkout gehört, und ein Abbau, der fehlschlägt, färbt die Gruppe rot.
+      # Der Projektname gilt nur für diesen Abbau und bleibt nicht für die folgenden Gruppen.
+      if ! ( export COMPOSE_PROJECT_NAME="parlwin-composer-audit-${E2E_OWNER}"; COMPOSE=(docker compose --project-directory "${ROOT}" --file "${ROOT}/${datei}"); stack_down ) && [[ "$rc" -eq 0 ]]; then rc=1; fi
+    fi
   fi
+  # Das Image dieser Gruppe bleibt in einer Kopie oder einem Worktree nicht zurück; im Haupt-Checkout bleibt es als Cache.
+  if stack_ist_kopie && ! stack_image_rm "parlwin-composer-audit:${STACK_EIGENTUEMER}" && [[ "$rc" -eq 0 ]]; then rc=1; fi
   ein_fall "${JUNIT_DIR}/composer-audit.xml" composer-audit composer-audit-ausgeliefert "$rc"
   return "$rc"
 }

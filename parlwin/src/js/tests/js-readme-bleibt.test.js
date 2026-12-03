@@ -5,14 +5,17 @@
  * `output.clean.keep` lässt die Beschreibung und `.gitkeep` stehen und sonst
  * nichts.
  */
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const WURZEL = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..')
+// Die Nextcloud-Grundkonfiguration liest den Paketnamen, den `npm run build:app` setzt.
+vi.stubEnv('npm_package_name', '@mwaeckerlin/parliament-winterthur-tool')
 const konfiguration = createRequire(import.meta.url)(path.join(WURZEL, 'parlwin', 'webpack.js'))
+vi.unstubAllEnvs()
 
 describe('parlwin/js: die Beschreibung des gebauten Verzeichnisses bleibt', () => {
   it('die Datei steht im Verzeichnis', () => {

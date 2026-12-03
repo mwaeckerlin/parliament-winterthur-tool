@@ -1,8 +1,8 @@
 <template>
   <!-- Vollbild-Detail eines Investitionsprojekts (F87): oben die Jahresreihe vom
        bereits Investierten bis in die Planjahre, darunter die einzelnen Konten mit
-       ihrem bewilligten Kredit und dem Datum der Bewilligung. Rein informativ —
-       Anträge stellt man im Antragsformular der Karte. -->
+       ihrem bewilligten Kredit und dem Datum der Bewilligung. Anträge werden
+       separat im Antragsformular der Karte erfasst. -->
   <div class="pw-pg-detail">
     <header class="pw-pg-detail-kopf">
       <p class="pw-data-card-kicker">{{ projekt.departement }}<template v-if="projekt.cluster"> · {{ projekt.cluster }}</template></p>
@@ -41,11 +41,8 @@
       <p v-if="projekt.planungskosten" class="pw-inv-planung">
         Davon Planung: <strong>{{ fr(projekt.planungskosten) }}</strong>
       </p>
-      <!-- Zwei verschiedene Zahlen, zwei verschiedene Namen: Die Summe der
-           Jahre sagt, was das Vorhaben bis zum letzten Planjahr kostet; der
-           bewilligte Kredit sagt, was das Parlament dafür freigegeben hat. Ein
-           Fraktionsmitglied fand am 19.10.2026 beide unter dem Namen
-           «Gesamtkosten» und hielt sie für widersprüchlich. -->
+      <!-- Die Summe der ausgewiesenen Jahresbeträge und der bewilligte Kredit
+           sind unterschiedliche Angaben und behalten ihre eigenen Beschriftungen. -->
       <p v-if="projekt.gesamtkosten" class="pw-inv-kredit">
         Bewilligter Kredit: <strong>{{ fr(projekt.gesamtkosten) }}</strong>
       </p>
@@ -73,10 +70,7 @@
               <td>{{ k.bewilligt || '—' }}</td>
             </tr>
           </tbody>
-          <!-- Die Summe macht den bewilligten Kredit nachvollziehbar: Er ist
-               die Summe dieser Konten. Ohne sie war der Überblick nur im PDF
-               des Budgetbuchs zu holen (Rückmeldung eines Fraktionsmitglieds
-               vom 19.10.2026). -->
+          <!-- Die Fusszeile summiert die ausgewiesenen Kontobeträge und Kredite. -->
           <tfoot>
             <tr class="pw-inv-konten-summe">
               <td />
@@ -89,7 +83,7 @@
         </table>
       </div>
     </section>
-    <p v-else class="pw-hinweis">Für dieses Projekt führt das Budgetbuch keine einzelnen Kredite auf.</p>
+    <p v-else class="pw-hinweis">Für dieses Projekt sind keine Einzelkredite hinterlegt.</p>
   </div>
 </template>
 
@@ -98,8 +92,8 @@ import { frankenFormat } from '../utils'
 
 /**
  * Detail eines Investitionsprojekts (F87). Zeigt, was vor dem Budgetjahr
- * investiert wurde, was in den Planjahren folgt, was das Projekt insgesamt
- * kostet, und die einzelnen Konten aus dem Anhang «Kontrolle der
+ * investiert wurde, was in den Planjahren folgt, den bewilligten Kredit
+ * und die einzelnen Konten aus dem Anhang «Kontrolle der
  * Investitionskredite» mit ihrem Bewilligungsdatum.
  */
 export default {
@@ -122,7 +116,7 @@ export default {
     summeBetrag() {
       return this.konten.reduce((summe, k) => summe + (Number(k.betrag) || 0), 0)
     },
-    /** Was an diesen Konten bewilligt ist — der bewilligte Kredit des Projekts. */
+    /** Summe der an den ausgewiesenen Konten bewilligten Kredite. */
     summeKredit() {
       return this.konten.reduce((summe, k) => summe + (Number(k.kredit) || 0), 0)
     },
@@ -134,8 +128,7 @@ export default {
 </script>
 
 <style scoped lang="scss">
-/* Die Bezeichnung eines Kontos ist die einzige Textspalte — sie bekommt den
-   Platz, die Zahlenspalten bleiben schmal und rechtsbündig. */
+/* Kontobezeichnungen werden linksbündig ausgerichtet. */
 .pw-inv-konto-name { text-align: start; }
 .pw-inv-planung { margin-block-start: 0.5rem; }
 /* Die Summe steht als Abschluss der Tabelle und trägt deshalb die obere Linie

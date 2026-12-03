@@ -6,10 +6,8 @@
 import NcButton from '@nextcloud/vue/components/NcButton'
 
 /**
- * Einheitlicher Löschen-Knopf für die ganze App: überall dasselbe Aussehen (ein
- * tertiäres «✕», kein Papierkorb, kein Text) und — wo möglich — dieselbe Stelle
- * (oben rechts am Element bzw. am Ende einer Zeile). Einheitlichkeit im Layout ist
- * oberstes Gebot; darum gibt es genau EINEN Löschen-Knopf und nicht viele Varianten.
+ * Gemeinsamer tertiärer Löschknopf mit dem Symbol «✕». Die übergebene
+ * Beschriftung dient als Titel und als Name für Hilfstechnologien.
  */
 export default {
   name: 'PwLoeschen',

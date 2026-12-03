@@ -8,7 +8,7 @@
         </div>
         <div class="pw-modal-body">
           <NcTextField v-model="suche" label="Suche" placeholder="Nr. oder Titel" />
-          <small class="pw-hinweis">Ähnlichste zum Titel zuerst, sonst neueste.</small>
+          <small class="pw-hinweis">Die neuesten 500 Treffer erscheinen nach Titelähnlichkeit, bei gleicher Ähnlichkeit nach Datum.</small>
           <ul class="pw-verknuepfen-liste">
             <li v-for="g in aehnliche" :key="g.id">
               <button type="button" class="button pw-verknuepfen-eintrag" @click="$emit('verknuepfen', g)">
@@ -16,7 +16,9 @@
               </button>
             </li>
           </ul>
-          <div v-if="!aehnliche.length" class="pw-hinweis">Keine Geschäfte gefunden.</div>
+          <div v-if="laden" class="pw-laden" role="status">Geschäfte werden geladen&nbsp;…</div>
+          <div v-else-if="fehler" class="pw-fehler" role="alert">{{ fehler }} Schliesse den Dialog und versuche es erneut.</div>
+          <div v-else-if="!aehnliche.length" class="pw-hinweis">Keine Geschäfte gefunden.</div>
         </div>
       </div>
     </div>
@@ -35,12 +37,9 @@ const ANZEIGE = 500
 const neuesteZuerst = (a, b) => String(b.datum || '').localeCompare(String(a.datum || ''))
 
 /**
- * Geteilter «Mit Geschäft verknüpfen»-Dialog — EIN Ort für die Auswahl eines
- * Geschäfts per Titel-Ähnlichkeit, genutzt von Vorstoss→Geschäft UND von
- * eigenes→offizielles Geschäft (kein Copy-Paste). Nimmt die geteilte Liste der
- * Geschäfte und lädt nur ohne sie selbst, zeigt von den Treffern die neuesten
- * 500, die ähnlichsten zum übergebenen Titel zuoberst, und meldet die Auswahl
- * über `verknuepfen`.
+ * Gemeinsame Geschäftsauswahl zum Verknüpfen von Vorstössen und eigenen
+ * Geschäften. Unter den verfügbaren Treffern werden die neuesten 500 nach
+ * Titelähnlichkeit sortiert. Die Auswahl wird über verknuepfen gemeldet.
  */
 export default {
   name: 'GeschaeftVerknuepfenDialog',
@@ -60,33 +59,42 @@ export default {
   inject: { geteilterBestand: { from: BESTAND_SCHLUESSEL, default: null } },
   emits: ['verknuepfen', 'schliessen'],
   data() {
-    return { suche: '', geschaefte: [] }
+    return { suche: '', geschaefte: [], laden: true, fehler: '' }
   },
   async mounted() {
-    // In der App steht die Liste der Geschäfte schon bereit (F150); der Dialog
-    // nimmt sie und fragt den Server nicht noch einmal.
-    if (this.geteilterBestand) {
-      const alle = await this.geteilterBestand.laden()
-      this.geschaefte = alle.filter(g => this.inklusiveErledigt || !istErledigt(g))
-      return
-    }
+    // F150: Die geteilte Liste verwenden, bei einem Ladefehler erneut anfragen.
     try {
+      if (this.geteilterBestand) {
+        const alle = await this.geteilterBestand.laden({ neu: !!this.geteilterBestand.zustand?.fehler })
+        this.fehler = this.geteilterBestand.zustand?.fehler || ''
+        this.geschaefte = alle.filter(g => this.inklusiveErledigt || !istErledigt(g))
+        return
+      }
       const params = { limit: 500 }
       if (this.inklusiveErledigt) params.show_erledigt = 1
       const { data } = await axios.get(generateUrl('/apps/parlwin/geschaefte'), { params })
       this.geschaefte = Array.isArray(data) ? data : []
     } catch (e) {
       this.geschaefte = []
+      this.fehler = 'Die Geschäfte liessen sich nicht laden.'
+    } finally {
+      this.laden = false
     }
   },
   computed: {
+    verfuegbareGeschaefte() {
+      const geteilt = this.geteilterBestand?.zustand?.geschaefte
+      return Array.isArray(geteilt)
+        ? geteilt.filter(g => this.inklusiveErledigt || !istErledigt(g))
+        : this.geschaefte
+    },
     // Die Ähnlichkeit hängt nur am Titel, also je Geschäft einmal und nicht bei jedem Tastendruck.
     aehnlichkeit() {
-      return new Map(this.geschaefte.map(g => [g.id, titelAehnlichkeit(this.titel, g.titel || '')]))
+      return new Map(this.verfuegbareGeschaefte.map(g => [g.id, titelAehnlichkeit(this.titel, g.titel || '')]))
     },
     aehnliche() {
       const suche = (this.suche || '').toLowerCase().trim()
-      let liste = this.geschaefte.filter(g => !g.geloescht && g.id !== this.ausschlussId)
+      let liste = this.verfuegbareGeschaefte.filter(g => !g.geloescht && g.id !== this.ausschlussId)
       if (this.nurOffizielle) {
         liste = liste.filter(g => !String(g.externId || '').startsWith('eigen:'))
       }

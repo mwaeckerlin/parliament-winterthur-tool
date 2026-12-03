@@ -8,6 +8,7 @@ use OCA\ParliamentWinterthur\AppInfo\Application;
 use OCA\ParliamentWinterthur\Command\SyncCommand;
 use OCA\ParliamentWinterthur\Db\FraktionMapper;
 use OCA\ParliamentWinterthur\Db\Mitglied;
+use OCA\ParliamentWinterthur\Service\EinstellungsQuelle;
 use OCA\ParliamentWinterthur\Service\FraktionsarbeitService;
 use OCA\ParliamentWinterthur\Service\FraktionsraumService;
 use OCA\ParliamentWinterthur\Service\MitgliedService;
@@ -59,6 +60,8 @@ class SettingsController extends Controller
         'nextcloud_gruppe' => '',
         'absender_email' => '',
         'absender_name' => 'Parlament Winterthur Tool',
+        // Tage, die das Protokoll Ereignisse aufbewahrt; leer heisst unbefristet.
+        'protokoll_aufbewahrung_tage' => '',
     ];
 
     public function __construct(
@@ -74,6 +77,7 @@ class SettingsController extends Controller
         private readonly IUserManager $userManager,
         private readonly FraktionsraumService $fraktionsraumService,
         private readonly SyncCommand $syncCommand,
+        private readonly \OCA\ParliamentWinterthur\Service\EreignisService $ereignisse,
         private readonly ?IUserSession $userSession = null,
     ) {
         parent::__construct(Application::APP_ID, $request);
@@ -90,6 +94,8 @@ class SettingsController extends Controller
             $daten[$schluessel] = $this->config->getAppValue(Application::APP_ID, $schluessel, $standard);
         }
         $daten['letzte_synchronisation'] = $this->config->getAppValue(Application::APP_ID, 'letzte_synchronisation', '');
+        $daten['einstellungen_gesperrt'] = EinstellungsQuelle::dialogAus();
+        $daten['protokoll_aufbewahrung_tage_wirksam'] = $this->ereignisse->aufbewahrungTage();
         $daten['fraktionssitzung'] = $this->fraktionsarbeitService->fraktionssitzungKontext();
         $daten['optionen'] = [
             'fraktionen' => $this->fraktionsOptionen(),
@@ -103,6 +109,11 @@ class SettingsController extends Controller
     #[AuthorizedAdminSetting(settings: \OCA\ParliamentWinterthur\Settings\AdminSettings::class)]
     public function set(): DataResponse
     {
+        if (EinstellungsQuelle::dialogAus()) {
+            return new DataResponse([
+                'fehler' => 'Die Einstellungen sind abgeschaltet (' . EinstellungsQuelle::AUS_VARIABLE . '); es gelten nur die Umgebungsvariablen.',
+            ], Http::STATUS_FORBIDDEN);
+        }
         $fraktionsOptionen = $this->fraktionsOptionen();
         $sentinel = new \stdClass();
         $zuSpeichern = [];
@@ -115,6 +126,11 @@ class SettingsController extends Controller
             if ($schluessel === 'fraktion' && $wert !== '' && !$this->istGueltigeFraktion($wert, $fraktionsOptionen)) {
                 return new DataResponse([
                     'fehler' => 'Bitte eine vorhandene Fraktion aus der Liste wählen.',
+                ], Http::STATUS_BAD_REQUEST);
+            }
+            if ($schluessel === 'protokoll_aufbewahrung_tage' && $wert !== '' && EinstellungsQuelle::positiveZahl($wert) === null) {
+                return new DataResponse([
+                    'fehler' => 'Die Aufbewahrung des Protokolls braucht eine ganze Zahl von Tagen ab 1; leer heisst unbefristet.',
                 ], Http::STATUS_BAD_REQUEST);
             }
             $zuSpeichern[$schluessel] = $wert;
@@ -350,6 +366,65 @@ class SettingsController extends Controller
     #[AuthorizedAdminSetting(settings: \OCA\ParliamentWinterthur\Settings\AdminSettings::class)]
     public function run(): DataResponse
     {
+        $vorbereitung = SyncLockService::mitZustand($this->syncLockService, fn () => $this->runGeschuetzt());
+        if ($vorbereitung instanceof DataResponse) return $vorbereitung;
+        $status = $vorbereitung;
+        try {
+            if (!$this->starteSyncImHintergrund((string) $status['laufId'])) {
+                throw new \RuntimeException('Konnte Sync-Worker nicht starten');
+            }
+            return new DataResponse([
+                'erfolg' => true,
+                'asynchron' => true,
+                'zeitpunkt' => (new \DateTime())->format('Y-m-d H:i:s'),
+            ], Http::STATUS_ACCEPTED);
+        } catch (\Throwable $e) {
+            return SyncLockService::mitZustand($this->syncLockService, function () use ($status, $e): DataResponse {
+                $stand = $this->ereignisse->syncStand();
+                $lauf = $stand['lauf'] ?? [];
+                if (($lauf['id'] ?? $status['laufId']) !== $status['laufId']) {
+                    return new DataResponse(['fehler' => 'Synchronisation fehlgeschlagen: ' . $e->getMessage()], Http::STATUS_INTERNAL_SERVER_ERROR);
+                }
+                $aktuell = $stand['fortschritt'] ?? [];
+                $ende = $stand['ereignis'] ?? null;
+                if ($ende instanceof \OCA\ParliamentWinterthur\Db\Ereignis
+                    && $ende->getLaufId() === $status['laufId']
+                    && in_array($ende->getLaufPhase(), ['abgeschlossen', 'abgebrochen', 'fehler'], true)) {
+                    $this->uebernehmeProtokolliertesLaufende($aktuell !== [] ? $aktuell : $status, $ende);
+                    return new DataResponse(['fehler' => 'Synchronisation fehlgeschlagen: ' . $e->getMessage()], Http::STATUS_INTERNAL_SERVER_ERROR);
+                }
+                if (($aktuell['laufId'] ?? '') === $status['laufId'] && ($aktuell['running'] ?? true) === false
+                    && in_array($aktuell['phase'] ?? '', ['abgeschlossen', 'abgebrochen', 'fehler'], true)) {
+                    return new DataResponse(['fehler' => 'Synchronisation fehlgeschlagen: ' . $e->getMessage()], Http::STATUS_INTERNAL_SERVER_ERROR);
+                }
+                $status['running'] = false;
+                $status['finishedAt'] = (new \DateTimeImmutable())->format(DATE_ATOM);
+                $status['updatedAt'] = $status['finishedAt'];
+                $status['error'] = 'Synchronisation fehlgeschlagen: ' . $e->getMessage();
+                $status['elapsed'] = '00:00:00';
+                $status['phase'] = 'fehler';
+                $status['phaseLabel'] = 'Fehler';
+                $status['current'] = [
+                    'scope' => 'fehler',
+                    'label' => 'Fehler',
+                    'db' => '-',
+                    'processed' => 0,
+                    'total' => 0,
+                    'cursor' => '',
+                ];
+                $status['eta'] = '--:--:--';
+                $this->setSyncProgress($status);
+
+                return new DataResponse(
+                    ['fehler' => 'Synchronisation fehlgeschlagen: ' . $e->getMessage()],
+                    Http::STATUS_INTERNAL_SERVER_ERROR
+                );
+            });
+        }
+    }
+
+    private function runGeschuetzt(): DataResponse|array
+    {
         $vorherigerStatus = $this->getSyncProgress();
         $warStaleAbbruch = false;
 
@@ -403,10 +478,15 @@ class SettingsController extends Controller
         }
 
         $jetztIso = (new \DateTimeImmutable())->format(DATE_ATOM);
+        $laufId = bin2hex(random_bytes(16));
+        $this->config->setAppValue(Application::APP_ID, 'sync_lauf', json_encode([
+            'id' => $laufId, 'source' => 'admin-ui', 'ausgeloestVon' => (string) $this->userSession?->getUser()?->getUID(),
+        ], JSON_THROW_ON_ERROR));
         $this->setCancelRequested(false);
         $status = [
             'running' => true,
             'phase' => 'queued',
+            'laufId' => $laufId,
             'phaseLabel' => $hatResume ? 'Synchronisation wird fortgesetzt' : 'Synchronisation gestartet',
             'startedAt' => $jetztIso,
             'finishedAt' => null,
@@ -427,39 +507,7 @@ class SettingsController extends Controller
         ];
         $this->setSyncProgress($status);
 
-        try {
-            if (!$this->starteSyncImHintergrund()) {
-                throw new \RuntimeException('Konnte Sync-Worker nicht starten');
-            }
-            return new DataResponse([
-                'erfolg' => true,
-                'asynchron' => true,
-                'zeitpunkt' => (new \DateTime())->format('Y-m-d H:i:s'),
-            ], Http::STATUS_ACCEPTED);
-        } catch (\Throwable $e) {
-            $status['running'] = false;
-            $status['finishedAt'] = (new \DateTimeImmutable())->format(DATE_ATOM);
-            $status['updatedAt'] = $status['finishedAt'];
-            $status['error'] = 'Synchronisation fehlgeschlagen: ' . $e->getMessage();
-            $status['elapsed'] = '00:00:00';
-            $status['phase'] = 'fehler';
-            $status['phaseLabel'] = 'Fehler';
-            $status['current'] = [
-                'scope' => 'fehler',
-                'label' => 'Fehler',
-                'db' => '-',
-                'processed' => 0,
-                'total' => 0,
-                'cursor' => '',
-            ];
-            $status['eta'] = '--:--:--';
-            $this->setSyncProgress($status);
-
-            return new DataResponse(
-                ['fehler' => 'Synchronisation fehlgeschlagen: ' . $e->getMessage()],
-                Http::STATUS_INTERNAL_SERVER_ERROR
-            );
-        }
+        return $status;
     }
 
     /**
@@ -468,7 +516,42 @@ class SettingsController extends Controller
     #[AuthorizedAdminSetting(settings: \OCA\ParliamentWinterthur\Settings\AdminSettings::class)]
     public function cancelSync(): DataResponse
     {
-        $status = $this->getSyncProgress();
+        $vorbereitung = SyncLockService::mitZustand($this->syncLockService, fn () => $this->bereiteAbbruchVor());
+        if ($vorbereitung instanceof DataResponse) return $vorbereitung;
+        [$status, $lauf, $workerPid] = $vorbereitung;
+        $stopResult = $this->syncProcessService->ensureStopped(
+            $workerPid,
+            fn(): bool => $this->syncLockService->isLocked() && ($workerPid === null || $this->getCurrentWorkerPid() === $workerPid),
+            self::SYNC_CANCEL_GRACE_MS,
+            self::SYNC_CANCEL_TERM_WAIT_MS,
+            self::SYNC_CANCEL_KILL_WAIT_MS,
+            self::SYNC_CANCEL_STEP_MS,
+        );
+
+        return SyncLockService::mitZustand($this->syncLockService,
+            fn () => $this->beendeAbbruch($status, $lauf, $workerPid, $stopResult));
+    }
+
+    private function bereiteAbbruchVor(): DataResponse|array
+    {
+        $stand = $this->ereignisse->syncStand();
+        $status = ($stand['fortschritt'] ?? []) ?: $this->getSyncProgress();
+        $lauf = $stand['lauf'] ?? [];
+        if (($stand['ereignis'] ?? null) instanceof \OCA\ParliamentWinterthur\Db\Ereignis) {
+            // Die neue Prozessnummer kann schon stehen, bevor der neue Worker
+            // seine Laufkennung geschrieben hat. Der vorige Abschluss beendet ihn nicht.
+            if (isset($lauf['pid']) && $this->getCurrentWorkerPid() !== null && $this->syncLockService->isLocked()
+                && (int) $lauf['pid'] !== (int) $this->getCurrentWorkerPid()) {
+                $this->setCancelRequested(true);
+                return new DataResponse(['erfolg' => true, 'abbruch_angefragt' => true, 'zeitpunkt' => (new \DateTime())->format('Y-m-d H:i:s')]);
+            }
+            if (!$this->istWorkerProzessLebendig()) {
+                $this->setCancelRequested(false);
+                $this->setCurrentWorkerPid(null);
+            }
+            $this->uebernehmeProtokolliertesLaufende($status, $stand['ereignis']);
+            return $this->antwortLaufBeendet($stand['ereignis']);
+        }
         // Ob eine Synchronisation läuft, sagen die Sperre und der Worker, nicht der
         // Fortschritt: Er ist eine Notiz, die ein hart beendeter Lauf stehen lässt.
         // Ein solcher Eintrag hielt sich selbst am Leben — der Abbruch räumte nur
@@ -480,10 +563,22 @@ class SettingsController extends Controller
             $this->setCancelRequested(false);
             $this->setCurrentWorkerPid(null);
             if (($status['running'] ?? false) === true) {
+                $wartend = ($status['phase'] ?? '') === 'queued';
                 $status = $this->markiereSyncAlsAbgebrochen(
                     $status,
                     'Die Synchronisation ist beendet; ihr Fortschritt war stehengeblieben'
                 );
+                $id = (string) ($lauf['id'] ?? $status['laufId'] ?? '');
+                if ($wartend && $id !== '') {
+                    $quelle = (string) ($lauf['source'] ?? 'admin-ui');
+                    $this->ereignisse->protokolliere('sync', '', false,
+                        ($quelle === 'background-job' ? 'Automatische Synchronisation ' : 'Synchronisation ') . 'abgebrochen',
+                        'Synchronisation wurde vor dem Prozessstart abgebrochen', (string) ($lauf['ausgeloestVon'] ?? ''), $id, 'abgebrochen');
+                    $this->realtimePublisher->publish('sync.cancelled', [
+                        'quelle' => 'admin-ui', 'zeitpunkt' => (new \DateTime())->format('Y-m-d H:i:s'),
+                        'forced' => false, 'signalled' => false, 'geschaeftIds' => [],
+                    ]);
+                }
             }
             return new DataResponse([
                 'erfolg' => true,
@@ -492,7 +587,6 @@ class SettingsController extends Controller
             ]);
         }
 
-        $this->setCancelRequested(true);
         $status['running'] = true;
         $status['phase'] = 'abbruch_angefragt';
         $status['phaseLabel'] = 'Abbruch angefragt';
@@ -509,19 +603,38 @@ class SettingsController extends Controller
             ];
         }
         $this->setSyncProgress($status);
+        $this->setCancelRequested(true);
         $this->realtimePublisher->publish('sync.cancel.requested', [
             'quelle' => 'admin-ui',
             'zeitpunkt' => (new \DateTime())->format('Y-m-d H:i:s'),
         ]);
 
-        $stopResult = $this->syncProcessService->ensureStopped(
-            $this->getCurrentWorkerPid(),
-            fn(): bool => $this->syncLockService->isLocked(),
-            self::SYNC_CANCEL_GRACE_MS,
-            self::SYNC_CANCEL_TERM_WAIT_MS,
-            self::SYNC_CANCEL_KILL_WAIT_MS,
-            self::SYNC_CANCEL_STEP_MS,
-        );
+        $workerPid = $this->getCurrentWorkerPid();
+        if (isset($lauf['pid']) && $workerPid !== null && (int) $lauf['pid'] !== $workerPid) {
+            return new DataResponse(['erfolg' => true, 'abbruch_angefragt' => true, 'zeitpunkt' => (new \DateTime())->format('Y-m-d H:i:s')]);
+        }
+        return [$status, $lauf, $workerPid];
+    }
+
+    private function beendeAbbruch(array $status, array $lauf, ?int $workerPid, array $stopResult): DataResponse
+    {
+        $jetzt = $this->ereignisse->syncStand();
+        $gleicherLauf = ($lauf['id'] ?? '') === ($jetzt['lauf']['id'] ?? '');
+        if (!$gleicherLauf) {
+            return $this->antwortLaufBeendet(null, $stopResult);
+        }
+        if (($jetzt['fortschritt'] ?? []) !== []) $status = $jetzt['fortschritt'];
+        if (($jetzt['ereignis'] ?? null) instanceof \OCA\ParliamentWinterthur\Db\Ereignis) {
+            if (($stopResult['signalled'] ?? false) || !$this->istWorkerProzessLebendig()) {
+                $this->setCancelRequested(false);
+                $this->setCurrentWorkerPid(null);
+            }
+            $this->uebernehmeProtokolliertesLaufende($status, $jetzt['ereignis']);
+            return $this->antwortLaufBeendet($jetzt['ereignis'], $stopResult);
+        }
+        if (($status['running'] ?? true) === false && in_array($status['phase'] ?? '', ['abgeschlossen', 'fehler'], true)) {
+            return $this->antwortLaufBeendet(null, $stopResult);
+        }
 
         if (($stopResult['stopped'] ?? false) === true) {
             // Das Signal und die Prozessnummer bleiben stehen, solange der Worker
@@ -550,6 +663,16 @@ class SettingsController extends Controller
                 ? 'Synchronisation wurde manuell abgebrochen (hart beendet)'
                 : 'Synchronisation wurde manuell abgebrochen'
             );
+            $id = (string) ($lauf['id'] ?? $status['laufId'] ?? '');
+            if ($id === '') $id = hash('sha256', (string) ($status['startedAt'] ?? '') . ':' . (string) ($status['pid'] ?? ''));
+            $quelle = (string) ($lauf['source'] ?? $status['source'] ?? 'admin-ui');
+            $eintrag = $this->ereignisse->protokolliere('sync', '', false,
+                ($quelle === 'background-job' ? 'Automatische Synchronisation ' : 'Synchronisation ') . 'abgebrochen',
+                (string) $status['error'], (string) ($lauf['ausgeloestVon'] ?? $this->userSession?->getUser()?->getUID() ?? ''), $id, 'abgebrochen');
+            $this->uebernehmeProtokolliertesLaufende($status, $eintrag);
+            if ($eintrag->getLaufPhase() !== null && $eintrag->getLaufPhase() !== 'abgebrochen') {
+                return $this->antwortLaufBeendet($eintrag, $stopResult);
+            }
             $this->realtimePublisher->publish('sync.cancelled', [
                 'quelle' => 'admin-ui',
                 'zeitpunkt' => (new \DateTime())->format('Y-m-d H:i:s'),
@@ -581,12 +704,20 @@ class SettingsController extends Controller
     #[AuthorizedAdminSetting(settings: \OCA\ParliamentWinterthur\Settings\AdminSettings::class)]
     public function syncStatus(): DataResponse
     {
+        return SyncLockService::mitZustand($this->syncLockService, fn () => $this->syncStatusGeschuetzt());
+    }
+
+    private function syncStatusGeschuetzt(): DataResponse
+    {
         $status = $this->getSyncProgress();
         $lockAktiv = $this->syncLockService->isLocked();
         $workerLebt = $this->istWorkerProzessLebendig();
         $syncAktiv = $lockAktiv || $workerLebt;
 
-        if (($status['running'] ?? false) !== true && $syncAktiv) {
+        $workerPid = $this->getCurrentWorkerPid();
+        $gleicherLauf = isset($status['pid'])
+            && ($workerPid === null || (int) $status['pid'] === $workerPid);
+        if (($status['running'] ?? false) !== true && $syncAktiv && !$gleicherLauf) {
             $status['running'] = true;
             $status['phase'] = 'running';
             $status['phaseLabel'] = 'Synchronisation läuft';
@@ -1325,12 +1456,39 @@ class SettingsController extends Controller
         return array_values($gruppen);
     }
 
-    /**
-     * @return array<string, mixed>
-     */
+    private function antwortLaufBeendet(?\OCA\ParliamentWinterthur\Db\Ereignis $eintrag = null, array $stopp = []): DataResponse {
+        $daten = ['erfolg' => true, 'bereits_beendet' => true, 'zeitpunkt' => (new \DateTime())->format('Y-m-d H:i:s')];
+        if ($eintrag?->getLaufPhase() === 'abgebrochen') $daten['abgebrochen'] = true;
+        if ($stopp !== []) {
+            $daten['forced'] = (bool) ($stopp['forced'] ?? false);
+            $daten['signalled'] = (bool) ($stopp['signalled'] ?? false);
+        }
+        return new DataResponse($daten);
+    }
+
+    private function uebernehmeProtokolliertesLaufende(array $status, \OCA\ParliamentWinterthur\Db\Ereignis $eintrag): void {
+        $phase = (string) $eintrag->getLaufPhase();
+        if (!in_array($phase, ['abgebrochen', 'abgeschlossen', 'fehler'], true)) return;
+        if (($status['phase'] ?? '') === $phase && ($status['running'] ?? true) === false) return;
+        $vorher = $status;
+        $status['running'] = false;
+        $status['phase'] = $phase;
+        $status['phaseLabel'] = match ($phase) {
+            'abgebrochen' => 'Synchronisation abgebrochen', 'abgeschlossen' => 'Synchronisation abgeschlossen',
+            default => 'Synchronisation fehlgeschlagen',
+        };
+        $status['error'] = $phase === 'abgeschlossen' ? null : (string) $eintrag->getMeldung();
+        $status['finishedAt'] = (new \DateTimeImmutable())->setTimestamp((int) $eintrag->getZeitpunkt())->format(DATE_ATOM);
+        $status['updatedAt'] = $status['finishedAt'];
+        $this->ereignisse->ersetzeSyncFortschritt($vorher, $status);
+    }
+
+    /** @return array<string, mixed> */
     private function getSyncProgress(): array
     {
-        $raw = trim((string) $this->config->getAppValue(Application::APP_ID, self::SYNC_PROGRESS_KEY, ''));
+        $frisch = $this->ereignisse->syncStand()['fortschritt'] ?? [];
+        $raw = $frisch !== [] ? json_encode($frisch, JSON_THROW_ON_ERROR)
+            : trim((string) $this->config->getAppValue(Application::APP_ID, self::SYNC_PROGRESS_KEY, ''));
         if ($raw === '') {
             return [
                 'running' => false,
@@ -1379,7 +1537,7 @@ class SettingsController extends Controller
         $this->config->setAppValue(Application::APP_ID, self::SYNC_PROGRESS_KEY, $json);
     }
 
-    private function starteSyncImHintergrund(): bool
+    private function starteSyncImHintergrund(string $laufId): bool
     {
         // Die Synchronisation MUSS in einem eigenständigen Prozess laufen: Ein im
         // Arbeitsprozess von FPM weiterlaufender Abgleich (fastcgi_finish_request und
@@ -1391,7 +1549,7 @@ class SettingsController extends Controller
         // Arbeitsprozesse in FPM unabhängig; seine Ausgaben gehen über php://fd/{1,2}
         // trotzdem in die Logs von Docker. Dass es nur einen gibt, garantiert der
         // SyncLockService.
-        if ($this->starteSyncUeberOccProzess()) {
+        if ($this->starteSyncUeberOccProzess($laufId)) {
             return true;
         }
 
@@ -1400,20 +1558,20 @@ class SettingsController extends Controller
             . 'Rückfall auf den FPM-Worker; lange Synchronisationen können dort von PHP-FPM abgebrochen werden'
         );
 
-        return $this->starteSyncImFpmWorker();
+        return $this->starteSyncImFpmWorker($laufId);
     }
 
     /**
      * Notnagel, falls kein eigener Prozess gestartet werden kann (z.B. proc_open gesperrt).
      * Unzuverlässig für lange Läufe — siehe starteSyncImHintergrund().
      */
-    private function starteSyncImFpmWorker(): bool
+    private function starteSyncImFpmWorker(string $laufId): bool
     {
         @ignore_user_abort(true);
         @set_time_limit(0);
 
         try {
-            register_shutdown_function(function (): void {
+            register_shutdown_function(function () use ($laufId): void {
                 if (session_status() === PHP_SESSION_ACTIVE) {
                     @session_write_close();
                 }
@@ -1425,7 +1583,7 @@ class SettingsController extends Controller
                 $pid = getmypid() ?: 0;
                 error_log('[parlwin] sync-worker gestartet (FPM-Worker PID=' . $pid . ', Quelle=admin-ui)');
                 try {
-                    $this->fuehreSynchronisationAus();
+                    $this->fuehreSynchronisationAus($laufId);
                     error_log('[parlwin] sync-worker beendet (FPM-Worker PID=' . $pid . ')');
                 } catch (\Throwable $e) {
                     error_log('[parlwin] sync-worker Fehler (PID=' . $pid . '): ' . $e->getMessage());
@@ -1437,7 +1595,7 @@ class SettingsController extends Controller
         }
     }
 
-    private function starteSyncUeberOccProzess(): bool
+    private function starteSyncUeberOccProzess(string $laufId): bool
     {
         if (!$this->funktionVerfuegbar('proc_open')) {
             return false;
@@ -1460,7 +1618,7 @@ class SettingsController extends Controller
         // zurückkehrt, lassen wir das Process-Handle bewusst fallen (kein proc_close),
         // damit der Sync-Prozess nach Beenden des FPM-Workers von init (PID 1) adoptiert
         // wird und im Hintergrund weiterläuft.
-        $kommando = $this->syncKommando($phpBinary, $occPfad);
+        $kommando = $this->syncKommando($phpBinary, $occPfad, $laufId);
         $stdoutResource = @fopen('php://fd/1', 'w');
         $stderrResource = @fopen('php://fd/2', 'w');
         $descriptors = [
@@ -1496,7 +1654,13 @@ class SettingsController extends Controller
         $status = @proc_get_status($handle);
         $pid = is_array($status) ? (int) ($status['pid'] ?? 0) : 0;
         if ($pid > 1) {
-            $this->setCurrentWorkerPid($pid);
+            SyncLockService::mitZustand($this->syncLockService, function () use ($pid, $laufId): void {
+                $stand = $this->ereignisse->syncStand();
+                if (($stand['lauf']['id'] ?? '') === $laufId && ($stand['ereignis'] ?? null) === null
+                    && ($stand['fortschritt']['running'] ?? false) === true) {
+                    $this->setCurrentWorkerPid($pid);
+                }
+            });
         }
 
         // Detach: Handle bewusst nicht via proc_close abwarten.
@@ -1511,7 +1675,7 @@ class SettingsController extends Controller
      *
      * @return list<string>
      */
-    private function syncKommando(string $phpBinary, string $occPfad): array
+    private function syncKommando(string $phpBinary, string $occPfad, string $laufId = ''): array
     {
         $kommando = [
             $phpBinary,
@@ -1524,6 +1688,7 @@ class SettingsController extends Controller
             '--no-ansi',
             '--no-interaction',
         ];
+        if ($laufId !== '') $kommando[] = '--lauf-id=' . $laufId;
         $uid = (string) $this->userSession?->getUser()?->getUID();
         if ($uid !== '') {
             $kommando[] = '--ausgeloest-von=' . $uid;
@@ -1614,9 +1779,10 @@ class SettingsController extends Controller
      * Der Ausweichweg ohne eigenen Prozess: derselbe Lauf wie `occ parlwin:sync`,
      * im Arbeitsprozess von FPM.
      */
-    private function fuehreSynchronisationAus(): void
+    private function fuehreSynchronisationAus(string $laufId = ''): void
     {
         $argumente = ['--update-progress' => true, '--source' => 'admin-ui'];
+        if ($laufId !== '') $argumente['--lauf-id'] = $laufId;
         $uid = (string) $this->userSession?->getUser()?->getUID();
         if ($uid !== '') {
             $argumente['--ausgeloest-von'] = $uid;

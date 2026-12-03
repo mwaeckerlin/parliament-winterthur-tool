@@ -30,6 +30,7 @@ class BudgetReimportCommandTest extends TestCase {
 
     public function testPurgeLoeschtAntraegeUndVerteilungen(): void {
         $import = $this->createStub(BudgetImportService::class);
+        $import->method('importiereJahr')->willReturnCallback(static function (int $jahr, bool $mitNovemberbrief = false, ?callable $vorSchreiben = null): void { if ($vorSchreiben !== null) { $vorSchreiben(); } });
         $antraege = $this->createMock(BudgetAntragMapper::class);
         $antraege->expects(self::once())->method('deleteByJahr')->with(2026);
         $verteilungen = $this->createMock(BudgetVerteilungMapper::class);
@@ -61,5 +62,16 @@ class BudgetReimportCommandTest extends TestCase {
             $this->createStub(EreignisService::class),
         );
         self::assertSame(1, $cmd->reimportiere(2026, false));
+    }
+
+    public function testPurgeBeiFehlendemBudgetbuchLaesstBestehendeDatenErhalten(): void {
+        $import = $this->createStub(BudgetImportService::class);
+        $import->method('importiereJahr')->willThrowException(new \RuntimeException('kein Teil B'));
+        $antraege = $this->createMock(BudgetAntragMapper::class);
+        $antraege->expects(self::never())->method('deleteByJahr');
+        $verteilungen = $this->createMock(BudgetVerteilungMapper::class);
+        $verteilungen->expects(self::never())->method('deleteByJahr');
+        $cmd = new BudgetReimportCommand($import, $antraege, $verteilungen, $this->createStub(EreignisService::class));
+        self::assertSame(1, $cmd->reimportiere(2026, true));
     }
 }

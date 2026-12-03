@@ -44,6 +44,18 @@ class VorstossMapper extends QBMapper
         return $this->findEntity($qb);
     }
 
+    /** Speichert den Vorstoss und seine Änderungsaktionen zusammen. */
+    public function transaktion(callable $aktion): void {
+        $this->db->beginTransaction();
+        try {
+            $aktion();
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+    }
+
     /**
      * Findet einen Vorstoss anhand des Dokument-Pfads (für die automatische
      * Übernahme aus dem Ordner «40_Vorstösse» – verhindert Duplikate).

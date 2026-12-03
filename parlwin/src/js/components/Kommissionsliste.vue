@@ -1,6 +1,6 @@
 <template>
   <Teleport v-if="filterReady" to="#pw-search-slot">
-    <NcTextField v-model="suche" label="Suche" placeholder="Name oder Beschreibung" trailing-button-icon="close" :show-trailing-button="!!suche" @trailing-button-click="suche = ''" />
+    <NcTextField v-model="suche" label="Suche" placeholder="Kommission, Mitglieder, Geschäfte" trailing-button-icon="close" :show-trailing-button="!!suche" @trailing-button-click="suche = ''" />
   </Teleport>
   <Teleport v-if="filterReady" to="#pw-filter-slot">
     <FilterPanel @reset="filterZuruecksetzen">
@@ -18,9 +18,13 @@
         <h2 class="pw-view-title">Kommissionen</h2>
         <span class="pw-view-count">{{ gefilterteKommissionen.length }}</span>
       </header>
+      <div v-if="bestand?.zustand.fehler" class="pw-fehler" role="alert">
+        <p>{{ bestand.zustand.fehler }}</p>
+        <button type="button" class="button" :disabled="bestand.zustand.laden" :aria-busy="bestand.zustand.laden" @click="geschaefteErneutLaden">Erneut versuchen</button>
+      </div>
       <div v-if="laden" class="pw-laden"><NcLoadingIcon :size="32" /></div>
 
-      <div v-else class="pw-card-grid">
+      <div v-else v-card-grid class="pw-card-grid">
         <div
           v-for="k in gefilterteKommissionen"
           :key="k.id"
@@ -29,15 +33,12 @@
         >
         <div class="pw-kommission-kopf">
           <div>
-            <!-- Der Name ist deutsch, auch wenn Nextcloud eine andere Sprache
-                 eingestellt hat; nur so trennt der Browser ein langes Wort. -->
+            <!-- Der Name behält seine Sprache unabhängig von der Nextcloud-Einstellung. -->
             <h3 lang="de">{{ kuerze(k.name) }}</h3>
             <p class="pw-kommission-status">{{ istAktiv(k) ? 'Aktiv' : 'Aufgelöst oder inaktiv' }}</p>
           </div>
-          <!-- F141: Derselbe Dialog wie «+ Eigenes Geschäft» in der Ansicht
-               «Geschäfte», mit dieser Kommission als Vorauswahl. Der Weg über
-               die andere Ansicht und die Auswahl von Hand war zu umständlich.
-               Eine inaktive Kommission nimmt keine neuen Geschäfte an. -->
+          <!-- F141: Aktive Kommissionen öffnen die gemeinsame Geschäftsmaske
+               mit dieser Kommission als Vorauswahl. -->
           <NcButton
             v-if="istAktiv(k)"
             type="secondary"
@@ -66,6 +67,10 @@
               </li>
             </ul>
           </div>
+          <p v-else class="pw-hinweis pw-kommission-geschaefte-leer">
+            Keine Geschäfte mit Status ‹Bei {{ kuerze(k.name) }} pendent›
+            und keines, das dieser Kommission zugewiesen ist.
+          </p>
           <div v-if="sichtbareMitglieder(k).length" class="pw-kommission-mitglieder">
             <!-- Die Mitglieder füllen die Karte und stehen darum eingeklappt;
                  ihre Zahl ist auch zugeklappt zu lesen (F118). -->
@@ -98,11 +103,7 @@
               </article>
             </div>
           </div>
-          <p v-else class="pw-hinweis">Keine Mitglieder synchronisiert.</p>
-          <p v-if="!geschaefteFuer(k).length" class="pw-hinweis">
-            Keine Geschäfte mit Status «Bei Kommission {{ kuerze(k.name) }} pendent»
-            und keines, das dieser Kommission zugewiesen ist.
-          </p>
+          <p v-else class="pw-hinweis">Keine Mitglieder für diese Auswahl vorhanden.</p>
           <div v-if="!istAktiv(k)" class="pw-inline-note">
             Diese Kommission erscheint nur, weil historische Daten vorhanden sind.
           </div>
@@ -129,9 +130,10 @@ import { generateUrl } from '@nextcloud/router'
 import { getCurrentUser } from '@nextcloud/auth'
 import axios from '@nextcloud/axios'
 import { kuerze } from '../utils'
+import { geschaeftSuchtexte, enthaeltBegriff } from '../geschaeft-filter.js'
 import { subscribeRealtime } from '../realtime'
-import { listeAbgleichen } from '../nachladen'
-import { BESTAND_SCHLUESSEL, bestandAnbinden } from '../geschaefte-bestand.js'
+import { ereignisseBuendeln, listeAbgleichen } from '../nachladen'
+import { BESTAND_SCHLUESSEL, bestandAnbinden, istErledigt } from '../geschaefte-bestand.js'
 import GeschaeftMaske from './GeschaeftMaske.vue'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import NcTextField from '@nextcloud/vue/components/NcTextField'
@@ -139,9 +141,11 @@ import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwit
 import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent'
 import FilterPanel from './FilterPanel.vue'
+import cardGrid from './card-grid'
 
 export default {
   name: 'Kommissionsliste',
+  directives: { cardGrid },
   components: { GeschaeftMaske, NcButton, NcTextField, NcCheckboxRadioSwitch, NcLoadingIcon, NcEmptyContent, FilterPanel },
   inject: { geteilterBestand: { from: BESTAND_SCHLUESSEL, default: null } },
   props: {
@@ -154,6 +158,7 @@ export default {
       kommissionen: [],
       geschaefte: [],
       laden: true,
+      ladeNummer: 0,
       suche: '',
       nurAktive: true,
       nurAktiveMitglieder: true,
@@ -191,13 +196,8 @@ export default {
           (m.email || '').toLowerCase().includes(s) ||
           (m.funktion || '').toLowerCase().includes(s),
         )) return true
-        // Pendente Geschäfte: Nr (GGR-Nr) und Titel.
-        const geschaefte = this.geschaefteFuer(k)
-        if (geschaefte.some(g =>
-          (g.nummer || '').toLowerCase().includes(s) ||
-          (g.titel || '').toLowerCase().includes(s),
-        )) return true
-        return false
+        // Pendente Geschäfte: dieselben Angaben wie in der Ansicht «Geschäfte».
+        return this.geschaefteFuer(k).some(g => enthaeltBegriff(geschaeftSuchtexte(g), s))
       })
     },
     ausgewaehltesGeschaeft() {
@@ -223,9 +223,8 @@ export default {
       this.aktualisiereMitgliederArrays()
     },
     suche(neu) {
-      // Die Geschäfte stehen ohnehin offen; aufzuklappen sind allein die
-      // Mitglieder, und auch nur dort, wo einer von ihnen der Treffer ist —
-      // sonst öffnete eine Suche nach einem Geschäft überall die Mitglieder.
+      // Bei Treffern in den Mitgliederdaten deren Listen öffnen. Eine Suche
+      // ausschliesslich nach Geschäftsdaten öffnet keine weiteren Mitgliederlisten.
       const term = (neu || '').trim().toLowerCase()
       if (!term) return
       const trifftMitglied = (k) => {
@@ -254,15 +253,16 @@ export default {
     this.$nextTick(() => { this.filterReady = true })
     this.ladeKommissionen()
     this.ladeGeschaefte()
+    this.kommissionenNachladen = ereignisseBuendeln(() => this.ladeKommissionen(true))
     this.unsubRealtime = subscribeRealtime(this.handleRealtimeEvent)
-    // Eine eingeklappte Mitgliederliste steht gar nicht im Dokument, also
-    // kann kein Stylesheet sie auf das Papier holen: Auf dem Ausdruck stand
-    // «Mitglieder (12):» und darunter nichts. Vor dem Druck klappen alle auf,
-    // danach steht wieder der Zustand des Anwenders da.
+    // Eingeklappte Mitgliederlisten werden vor dem Druck in den DOM eingefügt.
+    // Danach wird die zuvor offene Auswahl wiederhergestellt.
     window.addEventListener('beforeprint', this.vorDemDruck)
     window.addEventListener('afterprint', this.nachDemDruck)
   },
   beforeUnmount() {
+    this.ladeNummer++
+    this.kommissionenNachladen?.abbrechen()
     window.removeEventListener('beforeprint', this.vorDemDruck)
     window.removeEventListener('afterprint', this.nachDemDruck)
     if (this.eigenerBestand) { this.bestand.abbrechen() }
@@ -294,9 +294,11 @@ export default {
      * ersten Laden erscheint der Lade-Zustand.
      */
     async ladeKommissionen(hintergrund = false) {
+      const nummer = ++this.ladeNummer
       if (!hintergrund) this.laden = true
       try {
         const { data } = await axios.get(generateUrl('/apps/parlwin/kommissionen'))
+        if (nummer !== this.ladeNummer) return
         const neu = (Array.isArray(data) ? data : []).map(k => ({
           ...k,
           mitgliederArray: this.parseMitglieder(k.mitglieder),
@@ -307,9 +309,10 @@ export default {
           this.kommissionen = neu
         }
       } catch (e) {
+        if (nummer !== this.ladeNummer) return
         console.error('Fehler beim Laden der Kommissionen:', e)
       } finally {
-        if (!hintergrund) this.laden = false
+        if (nummer === this.ladeNummer) this.laden = false
       }
     },
     aktualisiereMitgliederArrays() {
@@ -319,12 +322,14 @@ export default {
       }))
     },
     /**
-     * ALLE Geschäfte, seitenweise, aus der Liste, die die Ansichten teilen
-     * (F150). Ein fester Deckel (früher 1000) liess bei einem gewachsenen
-     * Bestand pendente Geschäfte einer Kommission stillschweigend verschwinden.
+     * F150: Übernimmt den seitenweise geladenen gemeinsamen Geschäftsbestand.
      */
     async ladeGeschaefte() {
       await this.bestand.laden()
+      this.geschaefteUebernehmen()
+    },
+    async geschaefteErneutLaden() {
+      await this.bestand.laden({ neu: true })
       this.geschaefteUebernehmen()
     },
     geschaefteUebernehmen() {
@@ -448,9 +453,9 @@ export default {
      *   1. Status muss überhaupt ein "*kommission*"-Wort enthalten.
      *   2. Alle "*kommission*"-Wörter werden auf beiden Seiten entfernt
      *      (also "Sachkommission", "Spezialkommission", "Kommission", ...).
-     *   3. Bleiben Tokens vom Kommissionsnamen übrig (z.B. "Soziales",
-     *      "Sicherheit"), müssen alle im strippten Status vorkommen.
-     *   4. Bleibt nach dem Strip nichts vom Namen übrig (z.B. nur
+     *   3. Verbleibende Wörter des Kommissionsnamens, etwa «Soziales» und
+     *      «Sicherheit», müssen alle im bereinigten Status vorkommen.
+     *   4. Bleibt nach der Bereinigung nichts vom Namen übrig (z.B. nur
      *      "Aufsichtskommission"), wird das Ursprungs-Wort direkt im
      *      Status gesucht.
      */
@@ -472,6 +477,7 @@ export default {
       const knameRaw = (kommission.name || '').toLowerCase().trim()
       const knameTokens = tokenize(kommission.name)
       return this.geschaefte.filter(g => {
+        if (istErledigt(g)) return false
         if ((g.kommission || '').toLowerCase().trim() === knameRaw) return true
         const s = (g.status || '').toLowerCase()
         if (!/\S*kommission\S*/.test(s)) return false
@@ -489,7 +495,7 @@ export default {
       // Die geteilte Liste der Geschäfte bekommt ihre Ereignisse von App.vue.
       if (this.eigenerBestand) { this.bestand.ereignis(event) }
       if (type === 'sync.completed') {
-        this.ladeKommissionen(true)
+        this.kommissionenNachladen(event)
       }
     },
     toggleMitglieder(id) {

@@ -151,11 +151,7 @@ class ScraperLiveEndpointTest extends TestCase {
         if (function_exists('curl_init')) {
             $ch = curl_init($url);
             if ($ch === false) {
-                $fixtureHtml = $this->ladeFixtureHtmlFuerUrl($url);
-                if ($fixtureHtml !== null) {
-                    return $fixtureHtml;
-                }
-                $this->fail("curl_init fehlgeschlagen fuer {$url}");
+                $this->fail("curl_init fehlgeschlagen für {$url}");
             }
 
             curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
@@ -177,20 +173,14 @@ class ScraperLiveEndpointTest extends TestCase {
             // Verwerfung sieben Mal (16.10.2026). Das Handle gibt der
             // Speicherbereiniger frei.
 
-            if (!is_string($body) || $body === '') {
-                $detail = trim($error !== '' ? $error : "curl errno {$curlErrNo}");
-                $fixtureHtml = $this->ladeFixtureHtmlFuerUrl($url);
-                if ($fixtureHtml !== null) {
-                    return $fixtureHtml;
-                }
-                $this->fail("Leere oder ungueltige Antwort von {$url}" . ($detail !== '' ? " ({$detail})" : ''));
+            if ($body === false || $curlErrNo !== 0) {
+                $this->fail("HTTP-Laden fehlgeschlagen für {$url}: cURL-Fehler {$curlErrNo}: {$error}");
             }
             if ($httpCode >= 400) {
-                $fixtureHtml = $this->ladeFixtureHtmlFuerUrl($url);
-                if ($fixtureHtml !== null) {
-                    return $fixtureHtml;
-                }
                 $this->fail("HTTP {$httpCode} von {$url}");
+            }
+            if (!is_string($body) || trim($body) === '') {
+                $this->fail("Leere HTTP-Antwort (HTTP {$httpCode}) von {$url}");
             }
             return $body;
         }
@@ -198,6 +188,7 @@ class ScraperLiveEndpointTest extends TestCase {
         $kontext = stream_context_create([
             'http' => [
                 'method' => 'GET',
+                'ignore_errors' => true,
                 'timeout' => self::TIMEOUT_SEKUNDEN,
                 'header' => implode("\r\n", [
                     'User-Agent: ParliamentWinterthurLiveTest/1.0',
@@ -207,15 +198,25 @@ class ScraperLiveEndpointTest extends TestCase {
             ],
         ]);
 
+        error_clear_last();
+        http_clear_last_response_headers();
         $body = @file_get_contents($url, false, $kontext);
-        if (!is_string($body) || $body === '') {
-            $fixtureHtml = $this->ladeFixtureHtmlFuerUrl($url);
-            if ($fixtureHtml !== null) {
-                return $fixtureHtml;
-            }
+        if ($body === false) {
             $fehler = error_get_last();
             $detail = is_array($fehler) && isset($fehler['message']) ? $fehler['message'] : 'unbekannter Fehler';
-            $this->fail("HTTP-Laden fehlgeschlagen fuer {$url}: {$detail}");
+            $this->fail("HTTP-Laden fehlgeschlagen für {$url}: {$detail}");
+        }
+        $httpCode = 0;
+        foreach (http_get_last_response_headers() ?? [] as $header) {
+            if (preg_match('#^HTTP/\S+\s+(\d{3})\b#', $header, $treffer) === 1) {
+                $httpCode = (int) $treffer[1];
+            }
+        }
+        if ($httpCode >= 400) {
+            $this->fail("HTTP {$httpCode} von {$url}");
+        }
+        if (!is_string($body) || trim($body) === '') {
+            $this->fail("Leere HTTP-Antwort (HTTP {$httpCode}) von {$url}");
         }
         return $body;
     }

@@ -39,10 +39,9 @@ import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import { subscribeRealtime } from '../realtime'
 
 /**
- * Spiegelt die offiziellen Budget-Sitzungsanträge (phase=sitzung) eines
- * Budgetjahres in die Sitzungsansicht (F93). Dieselben Elemente wie in der
- * Budget-Ansicht: Antrag mit Betrag, Antragsteller, Begründung und Live-
- * Entscheid (angenommen/abgelehnt/offen), cross-session per Realtime.
+ * F93: Zeigt die Sitzungsanträge zum Globalbudget eines Jahres nach Departement
+ * und Produktegruppe. Änderungen am Entscheid werden gespeichert; Ereignisse
+ * vom Typ budget.updated laden die Ansicht sitzungsübergreifend neu.
  */
 export default {
   name: 'BudgetSitzungsantraege',
@@ -84,7 +83,7 @@ export default {
         const { data } = await axios.get(generateUrl('/apps/parlwin/budget/' + this.jahr), { params: { phase: 'sitzung' } })
         this.ansicht = data
       } catch (f) {
-        console.error('Budget-Sitzungsanträge laden fehlgeschlagen', f)
+        console.error('Die Budget-Sitzungsanträge konnten nicht geladen werden', f)
         this.ansicht = null
       } finally {
         this.laden = false
@@ -103,14 +102,14 @@ export default {
     fr(v) {
       const n = Math.round(Number(v) || 0)
       const vz = n < 0 ? '−' : ''
-      return vz + 'CHF ' + Math.abs(n).toLocaleString('de-CH').replace(/ /g, '’').replace(/'/g, '’')
+      return vz + 'CHF ' + Math.abs(n).toLocaleString('de-CH').replace(/\u00a0/g, '’').replace(/'/g, '’')
     },
     async entscheidSetzen(id, status) {
       try {
         await axios.put(generateUrl('/apps/parlwin/budget/antraege/' + id + '/entscheid'), { status })
         await this.laean()
       } catch (f) {
-        console.error('Entscheid setzen fehlgeschlagen', f)
+        console.error('Der Entscheid konnte nicht gespeichert werden', f)
       }
     },
   },

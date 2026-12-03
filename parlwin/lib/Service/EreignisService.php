@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace OCA\ParliamentWinterthur\Service;
 
+use OCA\ParliamentWinterthur\AppInfo\Application;
 use OCA\ParliamentWinterthur\Db\Ereignis;
 use OCA\ParliamentWinterthur\Db\EreignisMapper;
 use OCP\AppFramework\Utility\ITimeFactory;
+use OCP\IConfig;
 use OCP\IUserSession;
 
 /**
@@ -16,14 +18,34 @@ use OCP\IUserSession;
  * neu eingelesen oder geändert wurde und wo ein Import scheiterte.
  */
 class EreignisService {
-    /** Ereignisse älter als so viele Tage werden beim Protokollieren entfernt. */
-    private const AUFBEWAHRUNG_TAGE = 180;
+    /** Schlüssel der Einstellung und Name der Variable für die Aufbewahrung in Tagen. */
+    public const AUFBEWAHRUNG_EINSTELLUNG = 'protokoll_aufbewahrung_tage';
+    public const AUFBEWAHRUNG_VARIABLE = 'PARLWIN_PROTOKOLL_AUFBEWAHRUNG_TAGE';
 
     public function __construct(
         private readonly EreignisMapper $ereignisse,
         private readonly ITimeFactory $time,
         private readonly IUserSession $userSession,
+        private readonly IConfig $config,
     ) {
+    }
+
+    /**
+     * Wie viele Tage das Protokoll Ereignisse aufbewahrt, oder null für
+     * unbefristet: Dann wird nichts gelöscht. Die Einstellung der Verwaltung hat
+     * Vorrang vor der Variable; ist der Dialog abgeschaltet, gilt nur die Variable.
+     */
+    public function aufbewahrungTage(): ?int
+    {
+        if (!EinstellungsQuelle::dialogAus()) {
+            $eingestellt = EinstellungsQuelle::positiveZahl(
+                $this->config->getAppValue(Application::APP_ID, self::AUFBEWAHRUNG_EINSTELLUNG, ''),
+            );
+            if ($eingestellt !== null) {
+                return $eingestellt;
+            }
+        }
+        return EinstellungsQuelle::positiveZahlAusVariable(self::AUFBEWAHRUNG_VARIABLE);
     }
 
     /**
@@ -37,6 +59,8 @@ class EreignisService {
         string $titel,
         string $meldung = '',
         string $ausgeloestVon = '',
+        ?string $laufId = null,
+        ?string $laufPhase = null,
     ): Ereignis {
         $e = new Ereignis();
         $e->setZeitpunkt($this->time->getTime());
@@ -46,9 +70,27 @@ class EreignisService {
         $e->setTitel(mb_substr($titel, 0, 255));
         $e->setMeldung($meldung !== '' ? $meldung : null);
         $e->setAusgeloestVon($ausgeloestVon !== '' ? $ausgeloestVon : $this->aktuellerNutzer());
-        $gespeichert = $this->ereignisse->insert($e);
-        $this->ereignisse->loescheAelterAls($this->time->getTime() - self::AUFBEWAHRUNG_TAGE * 86400);
+        if ($laufId !== null && $laufId !== '') {
+            $e->setLaufId($laufId);
+            $e->setLaufPhase($laufPhase);
+        }
+        $gespeichert = $laufId !== null && $laufId !== '' ? $this->ereignisse->insertEinmalig($e) : $this->ereignisse->insert($e);
+        $tage = $this->aufbewahrungTage();
+        if ($tage !== null) {
+            $this->ereignisse->loescheAelterAls($this->time->getTime() - $tage * 86400);
+        }
         return $gespeichert;
+    }
+
+    public function ersetzeSyncFortschritt(array $vorher, array $nachher): bool {
+        return $this->ereignisse->ersetzeSyncFortschritt($vorher, $nachher);
+    }
+
+    public function syncStand(): array {
+        $stand = $this->ereignisse->syncStand();
+        $id = (string) ($stand['lauf']['id'] ?? $stand['fortschritt']['laufId'] ?? '');
+        $stand['ereignis'] = $id !== '' ? $this->ereignisse->findByLaufId($id) : null;
+        return $stand;
     }
 
     /**

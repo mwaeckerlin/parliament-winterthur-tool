@@ -143,6 +143,7 @@ class SettingsControllerTest extends TestCase {
                 $this->createStub(IUserManager::class),
                 $this->createStub(FraktionsraumService::class),
                 $this->createStub(SyncCommand::class),
+                $this->createStub(\OCA\ParliamentWinterthur\Service\EreignisService::class),
             );
 
             $antwort = $controller->cancelSync();
@@ -190,8 +191,13 @@ class SettingsControllerTest extends TestCase {
         $config->method('getAppValue')->willReturnCallback(
             static fn(string $_app, string $key, string $default = ''): string => $stand[$key] ?? $default
         );
+        $sperrdatei = '/tmp/parlwin-sync-startfenster-test-' . uniqid('', true) . '.lock';
+        $lock = new SyncLockService($sperrdatei);
         $config->method('setAppValue')->willReturnCallback(
-            static function (string $_app, string $key, string $value) use (&$stand): void {
+            static function (string $_app, string $key, string $value) use (&$stand, $lock): void {
+                if ($key === 'sync_progress' && (json_decode($value, true)['phase'] ?? '') === 'abbruch_angefragt') {
+                    self::assertFalse($lock->abbruchAngefordert(), 'Der Worker darf erst nach dem Speichern des Abbruchwunschs abbrechen');
+                }
                 $stand[$key] = $value;
             }
         );
@@ -201,8 +207,6 @@ class SettingsControllerTest extends TestCase {
         $prozesse = $this->createStub(SyncProcessService::class);
         $prozesse->method('ensureStopped')->willReturn(['stopped' => true, 'forced' => false, 'signalled' => false]);
 
-        $sperrdatei = '/tmp/parlwin-sync-startfenster-test-' . uniqid('', true) . '.lock';
-        $lock = new SyncLockService($sperrdatei);
         try {
             $controller = new SettingsController(
                 $request,
@@ -217,6 +221,7 @@ class SettingsControllerTest extends TestCase {
                 $this->createStub(IUserManager::class),
                 $this->createStub(FraktionsraumService::class),
                 $this->createStub(SyncCommand::class),
+                $this->createStub(\OCA\ParliamentWinterthur\Service\EreignisService::class),
             );
 
             // Der Worker lebt: Als seine Nummer dient die des Testprozesses.
@@ -305,6 +310,7 @@ class SettingsControllerTest extends TestCase {
                 $this->createStub(IUserManager::class),
                 $this->createStub(FraktionsraumService::class),
                 $this->createStub(SyncCommand::class),
+                $this->createStub(\OCA\ParliamentWinterthur\Service\EreignisService::class),
             );
 
             (new \ReflectionMethod(SettingsController::class, 'setCurrentWorkerPid'))
@@ -348,6 +354,7 @@ class SettingsControllerTest extends TestCase {
             $this->createStub(IUserManager::class),
             $this->createStub(FraktionsraumService::class),
             $this->createStub(SyncCommand::class),
+            $this->createStub(\OCA\ParliamentWinterthur\Service\EreignisService::class),
         );
     }
 
@@ -393,6 +400,7 @@ class SettingsControllerTest extends TestCase {
             $this->createStub(IUserManager::class),
             $this->createStub(FraktionsraumService::class),
             $this->createStub(SyncCommand::class),
+            $this->createStub(\OCA\ParliamentWinterthur\Service\EreignisService::class),
         );
 
         $response = $controller->run();
@@ -447,6 +455,7 @@ class SettingsControllerTest extends TestCase {
             $this->createStub(IUserManager::class),
             $this->createStub(FraktionsraumService::class),
             $this->createStub(SyncCommand::class),
+            $this->createStub(\OCA\ParliamentWinterthur\Service\EreignisService::class),
         );
 
         $response = $controller->syncStatus();
@@ -457,6 +466,59 @@ class SettingsControllerTest extends TestCase {
         self::assertSame('running', (string) ($data['phase'] ?? ''));
         self::assertSame('Synchronisation läuft', (string) ($data['phaseLabel'] ?? ''));
         self::assertSame('Synchronisation läuft', (string) (($data['current']['label'] ?? '')));
+    }
+
+    public function testBeendeterLaufBleibtBeiEigenerGehaltenerSperreBeendet(): void {
+        $sperrdatei = sys_get_temp_dir() . '/parlwin-status-' . uniqid('', true);
+        $lock = new SyncLockService($sperrdatei);
+        self::assertTrue($lock->acquire());
+        $lock->pidSetzen(getmypid());
+        try {
+            foreach (['abgebrochen', 'abgeschlossen', 'fehler'] as $phase) {
+                $lock->pidSetzen(getmypid());
+                $controller = $this->minimalController([
+                    'sync_progress' => json_encode([
+                        'running' => false,
+                        'phase' => $phase,
+                        'pid' => getmypid(),
+                    ]),
+                ], $lock);
+                $stand = $controller->syncStatus()->getData();
+                self::assertFalse($stand['running'], $phase);
+                self::assertSame($phase, $stand['phase']);
+                $lock->pidSetzen(null);
+                $stand = $controller->syncStatus()->getData();
+                self::assertFalse($stand['running'], $phase . ' nach dem Entfernen der Prozessnummer');
+                self::assertSame($phase, $stand['phase']);
+            }
+        } finally {
+            $lock->pidSetzen(null);
+            $lock->release();
+            @unlink($sperrdatei);
+        }
+    }
+
+    public function testAktuellerWorkerUebernimmtDenBeendetenStandEinesAnderenLaufs(): void {
+        $sperrdatei = sys_get_temp_dir() . '/parlwin-status-' . uniqid('', true);
+        $lock = new SyncLockService($sperrdatei);
+        self::assertTrue($lock->acquire());
+        $lock->pidSetzen(getmypid());
+        try {
+            $controller = $this->minimalController([
+                'sync_progress' => json_encode([
+                    'running' => false,
+                    'phase' => 'abgebrochen',
+                    'pid' => getmypid() + 1,
+                ]),
+            ], $lock);
+            $stand = $controller->syncStatus()->getData();
+            self::assertTrue($stand['running']);
+            self::assertSame('running', $stand['phase']);
+        } finally {
+            $lock->pidSetzen(null);
+            $lock->release();
+            @unlink($sperrdatei);
+        }
     }
 
     public function testSetLehntUnbekannteFraktionAb(): void {
@@ -533,6 +595,50 @@ class SettingsControllerTest extends TestCase {
         self::assertSame(['BPW', 'MPW'], $data['optionen']['fraktionen'] ?? []);
     }
 
+    /** @return list<array{string}> */
+    public static function ungueltigeAufbewahrung(): array {
+        return [['abc'], ['0'], ['-3'], ['1.5']];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('ungueltigeAufbewahrung')]
+    public function testSetLehntEineUngueltigeAufbewahrungDesProtokollsAb(string $wert): void {
+        [$controller, $config, $publisher] = $this->buildController(['protokoll_aufbewahrung_tage' => $wert], ['MPW'], []);
+        $config->expects(self::never())->method('setAppValue');
+        $publisher->expects(self::never())->method('publish');
+
+        $response = $controller->set();
+        self::assertSame(Http::STATUS_BAD_REQUEST, $response->getStatus());
+        self::assertStringContainsString('Tagen', (string) ($response->getData()['fehler'] ?? ''));
+    }
+
+    public function testSetSpeichertDieAufbewahrungDesProtokollsUndLeerBedeutetUnbefristet(): void {
+        foreach (['90' => '90', '' => ''] as $eingabe => $gespeichert) {
+            [$controller, $config] = $this->buildController(['protokoll_aufbewahrung_tage' => (string) $eingabe], ['MPW'], []);
+            $writes = [];
+            $config->method('setAppValue')->willReturnCallback(static function (string $_app, string $key, string $value) use (&$writes): void {
+                $writes[$key] = $value;
+            });
+            $response = $controller->set();
+            self::assertSame(Http::STATUS_OK, $response->getStatus());
+            self::assertSame($gespeichert, $writes['protokoll_aufbewahrung_tage'] ?? null);
+        }
+    }
+
+    public function testBeiAbgeschaltetemDialogNimmtSetNichtsAn(): void {
+        putenv('PARLWIN_EINSTELLUNGEN_AUS=1');
+        try {
+            [$controller, $config, $publisher] = $this->buildController(['protokoll_aufbewahrung_tage' => '90'], ['MPW'], []);
+            $config->expects(self::never())->method('setAppValue');
+            $publisher->expects(self::never())->method('publish');
+            $response = $controller->set();
+            self::assertSame(Http::STATUS_FORBIDDEN, $response->getStatus());
+            self::assertStringContainsString('PARLWIN_EINSTELLUNGEN_AUS', (string) ($response->getData()['fehler'] ?? ''));
+            self::assertTrue($controller->get()->getData()['einstellungen_gesperrt']);
+        } finally {
+            putenv('PARLWIN_EINSTELLUNGEN_AUS');
+        }
+    }
+
     public function testFraktionMitgliederLiefertUsernameUndLokaleGruppen(): void
     {
         $request = $this->createStub(IRequest::class);
@@ -592,6 +698,7 @@ class SettingsControllerTest extends TestCase {
             $userManager,
             $this->createStub(FraktionsraumService::class),
             $this->createStub(SyncCommand::class),
+            $this->createStub(\OCA\ParliamentWinterthur\Service\EreignisService::class),
         );
 
         $response = $controller->fraktionMitglieder();
@@ -689,6 +796,7 @@ class SettingsControllerTest extends TestCase {
             $userManager,
             $this->createStub(FraktionsraumService::class),
             $this->createStub(SyncCommand::class),
+            $this->createStub(\OCA\ParliamentWinterthur\Service\EreignisService::class),
         );
 
         $response = $controller->provisionFraktionMitglieder();
@@ -778,6 +886,7 @@ class SettingsControllerTest extends TestCase {
             $userManager,
             $this->createStub(FraktionsraumService::class),
             $this->createStub(SyncCommand::class),
+            $this->createStub(\OCA\ParliamentWinterthur\Service\EreignisService::class),
         );
 
         $data = $controller->fraktionMitglieder()->getData();
@@ -856,6 +965,7 @@ class SettingsControllerTest extends TestCase {
             $userManager,
             $this->createStub(FraktionsraumService::class),
             $this->createStub(SyncCommand::class),
+            $this->createStub(\OCA\ParliamentWinterthur\Service\EreignisService::class),
         );
 
         $data = $controller->provisionFraktionMitglieder()->getData();
@@ -943,6 +1053,7 @@ class SettingsControllerTest extends TestCase {
             $this->createStub(IUserManager::class),
             $this->createStub(FraktionsraumService::class),
             $this->createStub(SyncCommand::class),
+            $this->createStub(\OCA\ParliamentWinterthur\Service\EreignisService::class),
         );
     }
 
@@ -1013,6 +1124,7 @@ class SettingsControllerTest extends TestCase {
             $userManager,
             $this->createStub(FraktionsraumService::class),
             $this->createStub(SyncCommand::class),
+            $this->createStub(\OCA\ParliamentWinterthur\Service\EreignisService::class),
         );
 
         return [$controller, $config, $publisher];

@@ -1,5 +1,30 @@
+# Jeder Dienst, jedes Volume und jedes Netz des Teststacks trägt das Label
+# parlwin.e2e-owner mit dem Hash des Checkouts (tests/stack.sh). Der Abbau
+# entfernt den Stack nur, wenn alle seine Ressourcen dieses Label tragen.
+x-eigentuemer: &eigentuemer
+  parlwin.e2e-owner: "${E2E_OWNER:-}"
+
 services:
+  talk-media:
+    labels: *eigentuemer
+    image: mwaeckerlin/nextcloud:talk-media-test
+    profiles: ["tools"]
+    user: pwuser
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:mode=1777
+    mem_limit: 1g
+    pids_limit: 256
+    entrypoint: ["python3", "-c", "import time; time.sleep(2147483)"]
+    networks:
+      - nginx-php
+      - signaling-janus
+      - talk-turn
+
   nextcloud-nginx:
+    labels: *eigentuemer
     ports: !reset []
 
   # Die Datenbank meldet selbst, wann sie Verbindungen annimmt. Ohne diese
@@ -8,6 +33,7 @@ services:
   # deshalb in die Wartegrenze («Nextcloud wurde nicht rechtzeitig
   # initialisiert»), während die Installation danach noch fertig wurde.
   nextcloud-db:
+    labels: *eigentuemer
     healthcheck:
       test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
       interval: 3s
@@ -20,6 +46,7 @@ services:
   # Detailseiten von der echten Webseite der Stadt — auf dem GitHub-Runner nach
   # 34 Minuten nicht fertig, und jeder Push schickte diese Last an die Stadt.
   parlwin-quelle:
+    labels: *eigentuemer
     build:
       context: .
       dockerfile: Dockerfile.quelle
@@ -28,10 +55,12 @@ services:
       - nginx-php
 
   nextcloud-php-fpm:
+    labels: *eigentuemer
     environment:
       # Kurzer Cron-Tick für den E2E-Test (Produktion: 300s Default im Watcher),
       # damit der automatische Background-Job-Lauf im Test zügig greift.
       PARLWIN_CRON_INTERVAL: "5"
+      TURN_HOST: coturn
       PARLWIN_QUELLE_BASE_URL: "http://parlwin-quelle:8080"
       # Die Stadtratsbeschlüsse kommen im Lauf von derselben Gegenstelle, die
       # auch die Seiten der Stadt unter ihren Adressen ausliefert.
@@ -45,7 +74,34 @@ services:
         condition: service_started
 
   parlwin-realtime:
+    labels: *eigentuemer
     ports: !reset []
+
+  janus:
+    labels: *eigentuemer
+    ports: !reset []
+    environment:
+      JANUS_PUBLIC_IP: ""
+
+  coturn:
+    labels: *eigentuemer
+    ports: !reset []
+
+  # Die übrigen Dienste von docker-compose.yml, nur mit dem Label des Eigentümers.
+  notify-push:
+    labels: *eigentuemer
+  redis:
+    labels: *eigentuemer
+  signaling:
+    labels: *eigentuemer
+  nats:
+    labels: *eigentuemer
+  smtp-relay:
+    labels: *eigentuemer
+  collabora:
+    labels: *eigentuemer
+  access-fix:
+    labels: *eigentuemer
 
   # Browser-basierter Multi-User-E2E-Test. Läuft im selben Compose-Netz und
   # erreicht Nextcloud daher über den internen Hostnamen nextcloud-nginx:8080.
@@ -53,6 +109,7 @@ services:
   # gestartet; der volle Lauf (`tests/regression/stack.mjs`) startet den Dienst
   # mit `--profile tools up` (Profil verhindert Autostart bei `docker compose up`).
   playwright:
+    labels: *eigentuemer
     # Eigenes Image: @playwright/test und die Testdateien sind eingebacken, damit
     # der Testlauf ohne npm, ohne npm-Registry und ohne Zugriff auf das Arbeits-
     # verzeichnis des Hosts auskommt (siehe Dockerfile.playwright).
@@ -67,12 +124,16 @@ services:
     # Hostname nextcloud-nginx:8080 nicht auflösbar.
     networks:
       - nginx-php
+      - signaling-janus
+      - talk-turn
     # KEINE Bind-Mounts: Testdateien kommen per COPY ins Image, der JUnit-Report
     # wird nach dem Lauf per `docker cp` herausgeholt (run-compose-e2e.sh). Ein
     # gemountetes Repo würde den Lauf an lokale Arbeitsstände koppeln und dem
     # Container Schreibzugriff auf die Arbeitskopie geben.
     environment:
       PARLWIN_BASE_URL: "http://nextcloud-nginx:8080"
+      PARLWIN_REALTIME_PUBLISH_URL: "${PARLWIN_REALTIME_PUBLISH_URL:-}"
+      PARLWIN_REALTIME_SECRET: "${PARLWIN_REALTIME_SECRET:-}"
       PW_U1: "${PW_U1:-parlwin_praesidium}"
       PW_P1: "${PW_P1:-}"
       PW_U2: "${PW_U2:-parlwin_protokoll}"
@@ -86,3 +147,49 @@ services:
     # Kein `npm ci` mehr: @playwright/test steckt im Image (NODE_PATH), die Tests
     # ebenso. Der Lauf ist damit unabhängig von der npm-Registry. Das Kommando
     # kommt aus dem Dockerfile (CMD).
+
+volumes:
+  redis:
+    labels: *eigentuemer
+  data:
+    labels: *eigentuemer
+  config:
+    labels: *eigentuemer
+  apps:
+    labels: *eigentuemer
+  db:
+    labels: *eigentuemer
+  mails:
+    labels: *eigentuemer
+
+networks:
+  # Das Netz, in das Compose einen Dienst ohne eigene Netze legt. Es trägt dasselbe Label wie die
+  # übrigen, damit der geprüfte Abbau (tests/stack.sh, tests/regression/stack.mjs) es als eigenes erkennt.
+  default:
+    labels: *eigentuemer
+  nginx-php:
+    labels: *eigentuemer
+  php-db:
+    labels: *eigentuemer
+  php-smtp:
+    labels: *eigentuemer
+  nginx-collabora:
+    labels: *eigentuemer
+  php-collabora:
+    labels: *eigentuemer
+  php-realtime:
+    labels: *eigentuemer
+  nginx-realtime:
+    labels: *eigentuemer
+  php-redis:
+    labels: *eigentuemer
+  nginx-push:
+    labels: *eigentuemer
+  nginx-signaling:
+    labels: *eigentuemer
+  signaling-nats:
+    labels: *eigentuemer
+  signaling-janus:
+    labels: *eigentuemer
+  talk-turn:
+    labels: *eigentuemer

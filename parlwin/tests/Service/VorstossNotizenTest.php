@@ -89,6 +89,7 @@ class VorstossNotizenTest extends TestCase
             $vorstossMapper,
             $this->createStub(GeschaeftService::class),
             new NotizService($aktionMapper, $revisionMapper, $userSession),
+            $this->createStub(\OCA\ParliamentWinterthur\Service\FraktionsarbeitService::class),
         );
     }
 

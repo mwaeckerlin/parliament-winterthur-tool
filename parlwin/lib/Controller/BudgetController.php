@@ -406,8 +406,7 @@ class BudgetController extends Controller {
     #[NoAdminRequired]
     public function reimport(int $jahr): DataResponse {
         try {
-            $this->service->budgetFraktionsdatenLeeren($jahr);
-            $this->import->importiereJahr($jahr);
+            $this->import->importiereJahr($jahr, false, fn () => $this->service->budgetFraktionsdatenLeeren($jahr));
             $this->service->automatikNeuBerechnen($jahr);
             $ansicht = $this->service->ansicht($jahr);
             $this->ereignisse->protokolliere('budget_reimport', 'budget', true,
@@ -580,7 +579,7 @@ class BudgetController extends Controller {
 
     /** @return array<string, mixed> */
     private function pauschalDaten(): array {
-        $felder = ['betrag', 'prozent', 'haltung', 'herkunft', 'antragsteller', 'begruendung', 'ausnahmen'];
+        $felder = ['betrag', 'prozent', 'haltung', 'herkunft', 'antragsteller', 'begruendung', 'ausnahmen', 'zielModus', 'zielBetrag'];
         $daten = [];
         foreach ($felder as $f) {
             $wert = $this->request->getParam($f);

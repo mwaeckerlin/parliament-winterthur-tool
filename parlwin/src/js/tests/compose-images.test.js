@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { spawnSync } from 'node:child_process'
 import { readFileSync, existsSync } from 'node:fs'
 import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -52,7 +53,7 @@ function version() {
 
 /** Die Marke ohne ihren Versionsteil: «nginx-v1.9.10» → «nginx». */
 function ohneVersion(marke) {
-  return marke.replace(/-v\d+(?:\.\d+)*$/, '')
+  return marke.replace(/-nc\d+(?=-v|$)/, '').replace(/-v\d+(?:\.\d+)*$/, '')
 }
 
 const DATEIEN = ['docker-compose.yml', 'example/docker-compose.yml']
@@ -81,10 +82,15 @@ describe('Images der Compose-Dateien', () => {
   it('die Auslieferung bindet jeden Dienst auf die Version dieses Projekts', () => {
     const dev = imageer('docker-compose.yml')
     const auslieferung = imageer('example/docker-compose.yml')
+    const linie = spawnSync('python3', [resolve(wurzel, 'scripts/sync-example-images.py'), '--print-suffix'], { cwd: wurzel, encoding: 'utf8', timeout: 60_000 })
+    expect(linie.status, linie.stdout + linie.stderr).toBe(0)
+    expect(linie.stderr).toBe('')
+    const zusatz = linie.stdout.trim()
+    expect(zusatz).toMatch(/^(?:-nc\d+)?$/)
     const erwartet = {}
     for (const dienst of DIENSTE) {
       const marke = ohneVersion((dev[dienst] || '').split(':')[1] || '')
-      erwartet[dienst] = `${NAMENSRAUM}:${marke}-v${version()}`
+      erwartet[dienst] = `${NAMENSRAUM}:${marke}${zusatz}-v${version()}`
     }
     const gefunden = Object.fromEntries(DIENSTE.map(d => [d, auslieferung[d]]))
 
@@ -100,7 +106,8 @@ describe('Images der Compose-Dateien', () => {
     const skript = readFileSync(resolve(wurzel, 'tests/php-suite.sh'), 'utf8')
     expect(skript).toMatch(/^docker compose --file tests\/docker-compose\.php-test\.yml build php-test /m)
     expect(skript, 'tests/php-suite.sh baut ein Image an docker compose vorbei').not.toMatch(/^\s*docker build\b/m)
-    const name = skript.match(/^IMAGE="([^"]+)"$/m)
+    // Der Standard trägt den Hash des Checkouts: parlwin-php-test:${E2E_OWNER}
+    const name = skript.match(/^IMAGE="\$\{PARLWIN_TEST_IMAGE:-(.+)\}"$/m)
     expect(name, 'tests/php-suite.sh nennt kein IMAGE').not.toBeNull()
     const compose = readFileSync(resolve(wurzel, 'tests/docker-compose.php-test.yml'), 'utf8')
     expect(compose).toMatch(/^\s+dockerfile: Dockerfile\.php-test$/m)

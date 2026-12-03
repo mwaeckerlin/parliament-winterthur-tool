@@ -33,14 +33,73 @@ class StadtratsbeschlussServiceTest extends TestCase
     /** @var int[] Wie oft insert gerufen wurde */
     private array $eingefuegt = [];
 
-    private function mapper(): StadtratsbeschlussMapper
+    public function testUeberlappendeListenseitenSchreibenJedenBeschlussGenauEinmal(): void
+    {
+        putenv('PARLWIN_SRB_SEITEN=2');
+        $fixtures = __DIR__ . '/../Fixtures/html/';
+        $html = (string) file_get_contents($fixtures . 'stadtratsbeschluesse-list.html');
+        $zweiteSeite = str_replace('/20261279', '/20991279', $html);
+        $liste = $this->createStub(IResponse::class);
+        $liste->method('getBody')->willReturn($html);
+        $client = $this->createStub(IClient::class);
+        $client->method('get')->willReturn($liste);
+        $clientService = $this->createStub(IClientService::class);
+        $clientService->method('newClient')->willReturn($client);
+        $scraper = new ScraperServiceMitFixtures($clientService, $this->createStub(LoggerInterface::class));
+        $detail = (string) file_get_contents($fixtures . 'stadtratsbeschluss-detail-20261279.html');
+        $scraper->setzeResolver(static fn (string $url): string => str_contains($url, '?page=') ? $zweiteSeite : $detail);
+        $dienst = new StadtratsbeschlussService(
+            $this->mapper(), $scraper, $this->createStub(LoggerInterface::class),
+            $this->createStub(RealtimePublisherService::class), $this->createStub(NotizService::class),
+        );
+        $statistik = $dienst->synchronisieren();
+        self::assertSame(13, $statistik['gelesen']);
+        self::assertSame(13, $statistik['neu']);
+        self::assertSame(0, $statistik['aktualisiert'], 'Beschlüsse auf überlappenden Seiten wurden mehrfach geschrieben');
+        self::assertCount(13, $this->tabelle);
+        self::assertArrayHasKey('20261279', $this->tabelle);
+        self::assertArrayHasKey('20991279', $this->tabelle);
+    }
+
+    public function testFortsetzenSchreibtNurBeschluesseNachDemGespeichertenCursor(): void
+    {
+        $daten = $this->quelldaten();
+        $daten[] = array_replace($daten[0], ['externId' => '20261280', 'nummer' => '2026/1280']);
+        $daten[] = array_replace($daten[0], ['externId' => '20261281', 'nummer' => '2026/1281']);
+        $mapper = $this->mapper();
+        $this->dienst(array_slice($daten, 0, 2), $mapper)->synchronisieren();
+        $vorher = $this->tabelle['20261279']->getTitel();
+        $daten[0]['titel'] = 'Darf beim Fortsetzen nicht geschrieben werden';
+        $meldungen = [];
+        $statistik = $this->dienst($daten, $mapper)->synchronisierenMitFehlerInStatistik(
+            static function (array $event) use (&$meldungen): void { $meldungen[] = $event; },
+            ['resume_cursor' => '20261280'],
+        );
+        self::assertSame(1, $statistik['neu']);
+        self::assertSame(0, $statistik['aktualisiert']);
+        self::assertSame(3, $statistik['gelesen']);
+        self::assertCount(3, $this->eingefuegt);
+        self::assertSame($vorher, $this->tabelle['20261279']->getTitel());
+        self::assertSame('20261281', $meldungen[count($meldungen) - 2]['cursor']);
+        self::assertTrue($meldungen[count($meldungen) - 1]['final']);
+    }
+
+    public function testUnbekannterFortsetzungspunktLaesstKeinenBeschlussAus(): void
+    {
+        $statistik = $this->dienst($this->quelldaten())->synchronisieren(null, ['resume_cursor' => 'nicht-mehr-in-der-Quelle']);
+        self::assertSame(1, $statistik['neu']);
+        self::assertArrayHasKey('20261279', $this->tabelle);
+    }
+
+    private function mapper(?callable $vorAnlegen = null): StadtratsbeschlussMapper
     {
         $mapper = $this->createStub(StadtratsbeschlussMapper::class);
         $mapper->method('findByExternId')->willReturnCallback(
             fn(string $externId): ?Stadtratsbeschluss => $this->tabelle[$externId] ?? null
         );
         $mapper->method('insert')->willReturnCallback(
-            function (Stadtratsbeschluss $b): Stadtratsbeschluss {
+            function (Stadtratsbeschluss $b) use ($vorAnlegen): Stadtratsbeschluss {
+                if ($vorAnlegen !== null) $vorAnlegen($b);
                 $b->setId($this->naechsteId++);
                 $this->tabelle[(string) $b->getExternId()] = $b;
                 $this->eingefuegt[] = (int) $b->getId();
@@ -54,6 +113,36 @@ class StadtratsbeschlussServiceTest extends TestCase
             }
         );
         return $mapper;
+    }
+
+    public function testFortsetzungWiederholtSchreibfehlerVorSpaeterenErfolgen(): void
+    {
+        $daten = $this->quelldaten();
+        foreach (['20261280', '20261281', '20261282'] as $id) $daten[] = array_replace($daten[0], ['externId' => $id]);
+        $fehlerOffen = true;
+        $mapper = $this->mapper(static function (Stadtratsbeschluss $b) use (&$fehlerOffen): void {
+            if ($b->getExternId() === '20261280' && $fehlerOffen) {
+                $fehlerOffen = false;
+                throw new \RuntimeException('Vorübergehender Schreibfehler');
+            }
+        });
+        $cursor = '';
+        $abbruch = new \RuntimeException('Abbruch nach dem späteren Erfolg');
+        try {
+            $this->dienst($daten, $mapper)->synchronisieren(function (array $event) use (&$cursor, $abbruch): void {
+                $cursor = $event['cursor'] !== '' ? $event['cursor'] : $cursor;
+                if (isset($this->tabelle['20261281'])) throw $abbruch;
+            });
+            self::fail('Der vorbereitete Abbruch wurde nicht ausgeführt');
+        } catch (\RuntimeException $e) {
+            self::assertSame($abbruch, $e);
+        }
+        self::assertSame('20261279', $cursor, 'Der Cursor liegt hinter einem fehlgeschlagenen Schreibvorgang');
+        $statistik = $this->dienst($daten, $mapper)->synchronisieren(null, ['resume_cursor' => $cursor]);
+        self::assertArrayHasKey('20261280', $this->tabelle, 'Der fehlgeschlagene Beschluss wurde beim Fortsetzen ausgelassen');
+        self::assertCount(4, $this->tabelle);
+        self::assertSame(2, $statistik['neu']);
+        self::assertSame(1, $statistik['aktualisiert']);
     }
 
     /**

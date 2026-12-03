@@ -1,5 +1,6 @@
 <template>
   <div class="pw-beschluss-widget" @keydown.stop>
+    <label v-if="inputLabel" :for="listId">{{ inputLabel }}</label>
     <input
       :id="listId"
       type="text"
@@ -27,12 +28,11 @@ export default {
     options: { type: Array, default: () => [] },
     disabled: { type: Boolean, default: false },
     placeholder: { type: String, default: 'Beschluss eingeben oder aus Liste wählen…' },
-    // Klasse des Eingabefeldes. Standard ist der Beschluss; bei einem zweiten
-    // Einsatz desselben Widgets (z.B. Status am eigenen Geschäft) eine andere
-    // setzen, damit die beiden Felder unterscheidbar bleiben.
+    // Eine eigene Klasse unterscheidet weitere Verwendungen, etwa das Statusfeld.
     inputClass: { type: String, default: 'pw-beschluss-input' },
     // Beschriftung für die Sprachausgabe; leer lässt das Attribut weg.
     ariaLabel: { type: String, default: '' },
+    inputLabel: { type: String, default: '' },
   },
   emits: ['update:modelValue', 'blur'],
   data() {
@@ -64,11 +64,7 @@ export default {
       const text = event.target.value
       this.localText = text
       if (this.timer) clearTimeout(this.timer)
-      // Auch der leere Zwischenzustand wird verzögert (nicht sofort als null
-      // gespeichert): Beim Umwählen über die Datalist ist das Feld kurz leer,
-      // bevor der neue Wert einrastet — ein sofortiges null-Emit würde einen
-      // Zwischenstand «→ —» speichern und einen zweiten Zeitleisten-Eintrag
-      // erzeugen. Blur/Change (echter Abschluss) speichern weiterhin sofort.
+      // Die Verzögerung vermeidet beim Umwählen einen eigenen Verlaufseintrag für das kurz leere Feld.
       this.timer = setTimeout(() => {
         this.timer = null
         this.emitValue(text)
@@ -80,7 +76,7 @@ export default {
       this.$emit('blur')
     },
     handleChange(event) {
-      // Change fires when user picks from datalist — emit immediately.
+      // Die Auswahl aus der Datalist bestätigt den Wert sofort.
       if (this.timer) { clearTimeout(this.timer); this.timer = null }
       this.emitValue(event.target.value)
     },

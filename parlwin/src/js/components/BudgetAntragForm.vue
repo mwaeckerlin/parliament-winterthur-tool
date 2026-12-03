@@ -26,15 +26,13 @@
       <NcTextField :model-value="chfMagnitude" type="number" label="Betrag CHF" @update:model-value="betragGeaendert" />
       <NcTextField :model-value="prozentMagnitude" type="number" label="Betrag %" @update:model-value="prozentGeaendert" />
     </div>
-    <!-- F137: Ein Antrag, der statt eines Betrags einen neuen Wert setzt — das
-         Bewilligungsorgan eines Verpflichtungskredits. Bleibt das Feld leer,
-         gilt der Betrag darüber. -->
+    <!-- F137: Ein neuer Wert ändert etwa das Bewilligungsorgan eines
+         Verpflichtungskredits. Ein leeres Feld belässt den Betrag darüber. -->
     <div v-if="mitNeuemWert" class="pw-antrag-form-zeile">
       <NcTextField :model-value="form.neuerWert || ''" :label="neuerWertLabel" @update:model-value="form.neuerWert = $event" />
     </div>
     <div class="pw-antrag-form-zeile">
-      <!-- «Unsere Haltung» (einreichen/unterstützen) wird nach dem Anlegen direkt an
-           der Antragszeile per Toggle gesetzt, nicht mehr hier im Formular. -->
+      <!-- «Unsere Haltung» wird nach dem Anlegen an der Antragszeile gesetzt. -->
       <PwMultiSelect
         :model-value="unterstuetzerOptionen"
         :options="fraktionOptionen"
@@ -42,9 +40,8 @@
         @update:model-value="unterstuetzerGewaehlt"
       />
     </div>
-    <!-- Zielvorgaben ändern (F109, WoV): je Messgrösse ein neuer Soll-Wert. Leer
-         lassen = keine Änderung. Ein Antrag kann Budget UND/ODER Zielvorgaben ändern;
-         nur Zielvorgaben (ohne Budget) ist zulässig. -->
+    <!-- F109: Ein leerer Sollwert lässt die Messgrösse unverändert. Ein Antrag
+         kann den Betrag, die Zielvorgaben oder beides ändern. -->
     <details v-if="zielvorgaben.length" class="pw-antrag-ziele">
       <summary>Zielvorgaben ändern ({{ gesetzteZiele }})</summary>
       <div v-for="(zv, i) in zielvorgaben" :key="i" class="pw-antrag-ziel-zeile">
@@ -74,9 +71,8 @@
         <NcTextField :model-value="aufteilungWert('produkt', String(p.nummer))" type="number" label="Betrag CHF" @update:model-value="aufteilungGesetzt('produkt', String(p.nummer), $event)" />
       </div>
     </details>
-    <!-- Die Begründung ist der Text, den der Rat liest: mehrzeilig und
-         formatierbar, mit derselben Komponente wie Notizen und der Inhalt eines
-         Vorstosses (Auftrag von Marc am 24.10.2026). -->
+    <!-- Die Begründung verwendet denselben formatierten Textbereich wie
+         Notizen und der Inhalt eines Vorstosses. -->
     <div class="pw-antrag-begruendung-feld">
       <label class="pw-antrag-begruendung-label">Begründung</label>
       <PwWysiwyg
@@ -170,7 +166,7 @@ export default {
     unterstuetzerGewaehlt(liste) {
       this.form.unterstuetzer = Array.isArray(liste) ? liste : []
     },
-    // Eingabe im CHF-Feld → Prozent nachrechnen (F95).
+    // F95: Die Eingabe in CHF bestimmt den Prozentwert.
     betragGeaendert(wert) {
       this.form.betrag = wert
       if (this.basis > 0 && wert !== '' && wert !== null) {
@@ -179,7 +175,7 @@ export default {
         this.form.prozent = ''
       }
     },
-    // Eingabe im Prozent-Feld → CHF nachrechnen (F95).
+    // F95: Die Eingabe in Prozent bestimmt den Betrag in CHF.
     prozentGeaendert(wert) {
       this.form.prozent = wert
       if (this.basis > 0 && wert !== '' && wert !== null) {
@@ -189,7 +185,7 @@ export default {
       }
     },
     // F128: der Hinweis an einer Kostenzeile, wie weit sie beeinflussbar ist.
-    // Die beeinflussbare Zeile trägt keinen Hinweis — sie ist der Normalfall.
+    // Für «beeinflussbar» erscheint kein zusätzlicher Hinweis.
     stufenText(kz) {
       const stufe = kz && kz.steuerbarkeit
       if (stufe === 'gebunden') { return 'gebunden' }
@@ -217,7 +213,7 @@ export default {
       }
       this.form.zielAenderungen = liste
     },
-    // Aktueller Aufteilungs-Betrag (Magnitude) einer Ebene/Position (F109).
+    // F109: Die Eingabe zeigt den Betrag ohne Vorzeichen.
     aufteilungWert(ebene, ref) {
       const e = (this.form.aufteilung || []).find(x => x.ebene === ebene && x.ref === ref)
       return e && e.betrag != null ? String(Math.abs(e.betrag)) : ''
@@ -240,9 +236,8 @@ export default {
 <style scoped lang="scss">
 .pw-antrag-form { display: flex; flex-direction: column; gap: 0.4rem; margin-block-start: 0.4rem; }
 .pw-antrag-form-zeile { display: flex; gap: 0.5rem; align-items: flex-end; flex-wrap: wrap; }
-/* Ein Feld darf schmaler werden als sein Inhalt: Sonst hält die Mindestbreite
-   des Eingabefelds die Zeile auseinander, die Zeile die Karte, und die Karte
-   steht über ihre Spalte hinaus (Befund von Marc am 24.10.2026). */
+/* Die Felder dürfen unter ihre Inhaltsbreite schrumpfen, damit das Formular
+   innerhalb seiner Karte bleibt. */
 .pw-antrag-form-zeile > * { flex: 1 1 10rem; min-inline-size: 0; }
 /* Die Bezeichnung einer Zielvorgabe trägt Ziel, Unterabschnitt und Messgrösse
    und wird lang; sie bricht um, statt die Zeile breit zu machen. */
@@ -251,16 +246,14 @@ export default {
    darüber, wie jedes andere Feld des Formulars. */
 .pw-antrag-begruendung-feld { display: flex; flex-direction: column; gap: var(--pw-space-2xs); }
 .pw-antrag-begruendung-label { font-size: var(--pw-font-sm); color: var(--pw-muted); }
-/* F128: Der Hinweis begleitet die Bezeichnung und steht leiser als sie. */
+/* F128: Der Hinweis steht kleiner und in der Farbe für ergänzende Angaben. */
 .pw-aufteil-stufe {
   margin-inline-start: var(--pw-space-xs);
   font-size: var(--pw-font-sm);
   color: var(--pw-muted);
 }
-/* Auf dem Telefon steht jedes Feld auf einer eigenen Zeile und bekommt die
-   ganze Breite: zu zweit nebeneinander blieben vom Namen des Antragstellers
-   «D⋯ Review» (Bild vom 24.10.2026, phone-large). In Spaltenrichtung wäre die
-   Basis von `flex` eine Höhe, darum steht sie hier auf `auto`. */
+/* Auf dem Telefon nutzt jedes Feld eine eigene Zeile. In Spaltenrichtung
+   bestimmt flex-basis die Höhe und bleibt deshalb auf auto. */
 @media (max-width: 32rem) {
   .pw-antrag-form-zeile { flex-direction: column; align-items: stretch; }
   .pw-antrag-form-zeile > * { flex-basis: auto; }

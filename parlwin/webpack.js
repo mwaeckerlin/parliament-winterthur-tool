@@ -8,6 +8,7 @@ module.exports = {
     'parlwin-main': path.join(__dirname, 'src', 'js', 'main.js'),
     'calendar-prefill': path.join(__dirname, 'src', 'js', 'calendar-prefill.js'),
     'admin': path.join(__dirname, 'src', 'js', 'admin.js'),
+    'druck': path.join(__dirname, 'src', 'js', 'druck.js'),
   },
   module: {
     ...(webpackConfig.module || {}),
