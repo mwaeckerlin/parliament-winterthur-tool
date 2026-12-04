@@ -1,5 +1,12 @@
 # Änderungsverlauf
 
+- 2026-12-04 **1.10.4**
+    - Sicherheit: `npm audit fix` hebt `dompurify` (Umgehung von `SAFE_FOR_TEMPLATES`, GHSA-qm7q-q8h9-jg8q und GHSA-hrxw-jjj6-2g2j) sowie die Entwicklungswerkzeuge `cross-spawn`, `http-proxy-middleware`, `terser` und `ws` auf behobene Versionen. Offen bleiben Meldungen mittlerer und niedriger Stufe in `elliptic` und `minimatch`; beide stehen nur in Entwicklungsabhängigkeiten (`@nextcloud/webpack-vue-config`, `@nextcloud/eslint-config`), und die Behebung verlangt dort einen Hauptversionssprung.
+    - Korrektur: Der Bootstrap des Containers setzt `SIGCHLD` nicht mehr auf `SIG_IGN`. Ein ignoriertes Signal liess `proc_close()` jedes synchronen Kindes `-1` liefern, auch wenn das Kind mit 0 oder 17 endete. Ein Handler holt jetzt nur den eigenen Watcher ab.
+    - Korrektur: Die Image-Prüfung wertet ein fehlendes Programm auch dann als nicht vorhanden, wenn der Init-Prozess (tini) es meldet und nicht die Laufzeit.
+    - Korrektur: Die PHP-Tests kennen die Schnittstellen `IAppData`, `ISimpleFolder` und `ISimpleFile`; der Test des Sync-Jobs übergibt `EreignisService` alle vier Argumente; der Test des Gesamtlaufs zählt die Suiten `php-unit`, `php-pdf` und `php-live`.
+    - Korrektur: Die Zuordnungstests der PHP-Container berechnen den Eigentümer unabhängig vom `E2E_OWNER` des äusseren Laufs.
+
 - 2026-12-03 **1.10.3**
     - Sicherheit: Der Realtime-Server nutzt `ws` 8.23.1; die Version 8.22.1 hatte eine Lücke (Speichererschöpfung durch unbegrenzte automatische Pong-Antworten, GHSA-37g9-w4hg-h9qr).
     - Testläufe: Der Compose-Stack des E2E-Laufs, das Projekt des PHP-Testimages und das der Gruppe «composer-audit» gehören dem Checkout: Das Projekt trägt den Hash des Pfads, jeder Dienst, jedes Volume und jedes Netz das Label `parlwin.e2e-owner`, ein Befehl am Stack läuft unter einer Sperre in `build/`, und `npm run stop:e2e` wie der Abbau am Ende des Laufs entfernen den Stack nur, wenn alle seine Container, Volumes und Netze dieses Label tragen. Ein Abbau, der fehlschlägt, färbt den Lauf rot. Die Images `parlwin-php-test` und `parlwin-composer-audit` tragen statt `:lokal` den Hash des Checkouts als Tag.

@@ -29,6 +29,7 @@ function fixture({ state = { ExitCode: 0, OOMKilled: false, Error: '' }, delay =
   }
   const run = args => spawnSync(process.execPath, [helper, ...args], { cwd: project, env, encoding: 'utf8', timeout: 15_000 })
   run.ablage = path.join(project, 'tests/.regression')
+  run.ausgabe = path.join(dir, 'output')
   return run
 }
 
@@ -56,6 +57,20 @@ describe('Tatsächlicher gemeinsamer Container-Endstand', () => {
     expect(r.error).toBeUndefined()
     expect(r.status, r.stderr).toBe(0)
     expect(r.stdout).toContain('"ExitCode":17')
+  })
+
+  it('wertet das fehlende Programm als nicht vorhanden, ob die Laufzeit oder der Init-Prozess es meldet', () => {
+    const run = fixture({ state: { ExitCode: 127, OOMKilled: false, Error: '' } })
+    fs.mkdirSync(run.ausgabe, { recursive: true })
+    const mitInit = path.join(run.ausgabe, 'init.log')
+    fs.writeFileSync(mitInit, '##CONTAINER_STATE {"ExitCode":127,"OOMKilled":false,"Error":""}\n[FATAL tini (8)] exec /bin/sh failed: No such file or directory\n')
+    expect(run(['--image-result', '127', '/bin/sh', mitInit]).status).toBe(127)
+    const anderesProgramm = path.join(run.ausgabe, 'anders.log')
+    fs.writeFileSync(anderesProgramm, '##CONTAINER_STATE {"ExitCode":127,"OOMKilled":false,"Error":""}\n[FATAL tini (8)] exec /bin/bash failed: No such file or directory\n')
+    expect(run(['--image-result', '127', '/bin/sh', anderesProgramm]).status).toBe(1)
+    const ohneInit = path.join(run.ausgabe, 'ohne.log')
+    fs.writeFileSync(ohneInit, '##CONTAINER_STATE {"ExitCode":127,"OOMKilled":false,"Error":""}\n')
+    expect(run(['--image-result', '127', '/bin/sh', ohneInit]).status).toBe(1)
   })
 
   it('beendet einen eigenen blockierten Docker-Client innerhalb der konfigurierten Frist', () => {

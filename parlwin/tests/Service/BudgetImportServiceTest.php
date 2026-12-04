@@ -620,7 +620,7 @@ class BudgetImportServiceTest extends TestCase {
             }
         });
         $time = new class implements ITimeFactory { public function getTime(): int { return 100; } };
-        $ereignisse = new \OCA\ParliamentWinterthur\Service\EreignisService($mapper, $time, $this->createStub(\OCP\IUserSession::class));
+        $ereignisse = new \OCA\ParliamentWinterthur\Service\EreignisService($mapper, $time, $this->createStub(\OCP\IUserSession::class), $this->createStub(\OCP\IConfig::class));
         $job = $this->budgetJob($dienst, $budget, $ereignisse, $config);
         $run = new \ReflectionMethod($job, 'run');
         $run->invoke($job, null);

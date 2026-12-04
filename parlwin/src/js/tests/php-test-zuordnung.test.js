@@ -77,7 +77,7 @@ if (a[0] === 'run' || a[0] === 'start') process.exit(Number(process.env.FIXTURE_
   const argumente = [path.join(root, 'tests', 'php-suite.sh'), name, junit, '--', '--filter', filter]
   const optionen = {
     cwd: root,
-    env: { ...process.env, PATH: path.join(root, 'bin') + path.delimiter + process.env.PATH,
+    env: { ...process.env, E2E_OWNER: '', COMPOSE_PROJECT_NAME: '', PATH: path.join(root, 'bin') + path.delimiter + process.env.PATH,
       PACTA_LOCK_HOLDER_MACHINE: owner, MACHINE_LOCK_DOCKER_OWNER: queueOwner, PARLWIN_REGRESSION_INTERN: '1',
       NODE_OPTIONS: ((process.env.NODE_OPTIONS || '') + ' --require=' + preload).trim(), FIXTURE_QUEUE: queue,
       PARLWIN_REGRESSION_ABLAGE: path.join(root, 'tests', '.regression'),

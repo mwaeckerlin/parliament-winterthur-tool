@@ -77,7 +77,7 @@ class TestlaufImBauTest extends TestCase
         $text = $this->datei('tests/run-all.sh');
         self::assertSame(
             3,
-            preg_match_all('/bash "\$PHP_SUITE"/', $text),
+            preg_match_all('/bash "\$PHP_SUITE" php-(unit|pdf|live) /', $text),
             'Alle drei PHP-Suiten (unit, pdf, live) müssen im Image laufen',
         );
         self::assertStringNotContainsString(

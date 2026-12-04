@@ -579,6 +579,32 @@ if (!interface_exists('OCP\IL10N')) {
     eval ('namespace OCP; interface IL10N { public function t(string $text, array $params = []): string; }');
 }
 
+if (!interface_exists('OCP\Files\SimpleFS\ISimpleFile')) {
+    // phpcs:ignore
+    eval ('namespace OCP\Files\SimpleFS; interface ISimpleFile {
+        public function getName(): string;
+        public function getContent();
+        public function putContent($data): void;
+    }');
+}
+
+if (!interface_exists('OCP\Files\SimpleFS\ISimpleFolder')) {
+    // phpcs:ignore
+    eval ('namespace OCP\Files\SimpleFS; interface ISimpleFolder {
+        public function fileExists(string $name): bool;
+        public function getFile(string $name): ISimpleFile;
+        public function newFile(string $name, $content = null): ISimpleFile;
+    }');
+}
+
+if (!interface_exists('OCP\Files\IAppData')) {
+    // phpcs:ignore
+    eval ('namespace OCP\Files; interface IAppData {
+        public function getFolder(string $name): \OCP\Files\SimpleFS\ISimpleFolder;
+        public function newFolder(string $name): \OCP\Files\SimpleFS\ISimpleFolder;
+    }');
+}
+
 // ── Template-Umgebung ────────────────────────────────────────────────────────
 // Nextcloud stellt Templates globale Ausgabe-Funktionen und den DI-Container
 // bereit. Mit diesen Stubs lassen sich die ausgelieferten Templates direkt

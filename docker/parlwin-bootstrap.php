@@ -152,18 +152,25 @@ $watcher = proc_open(
   ],
   $pipes
 );
+$watcherPid = 0;
 if (!is_resource($watcher)) {
   pwbLog('failed to spawn parlwin-watcher.php');
 } else {
+  $status = proc_get_status($watcher);
+  $watcherPid = (int) ($status['pid'] ?? 0);
   // Handle freigeben — Watcher laeuft selbststaendig weiter.
   unset($watcher);
 }
 
-// SIGCHLD ignorieren: Kernel reapt beendete Kinder automatisch, der Watcher
-// wird nach exit(0) nicht zum Zombie.  SIG_IGN bleibt ueber spaeteres
-// proc_open hinweg erhalten.
-if (function_exists('pcntl_signal') && defined('SIGCHLD')) {
-  pcntl_signal(SIGCHLD, SIG_IGN);
+// Nur der Watcher wird bei seinem Ende abgeholt, damit er nach exit(0) nicht
+// zum Zombie wird.  SIGCHLD bleibt nicht auf SIG_IGN: Ein ignoriertes Signal
+// liesse proc_close() jedes spaeteren synchronen Kindes -1 liefern, und
+// office-bootstrap.php wertet diese Exitcodes aus.
+if ($watcherPid > 0 && function_exists('pcntl_signal') && function_exists('pcntl_async_signals') && defined('SIGCHLD')) {
+  pcntl_async_signals(true);
+  pcntl_signal(SIGCHLD, static function () use ($watcherPid): void {
+    pcntl_waitpid($watcherPid, $watcherStatus, WNOHANG);
+  });
 }
 
 // Basis-Entrypoint inline ausfuehren.  Funktionsnamen in office-bootstrap.php

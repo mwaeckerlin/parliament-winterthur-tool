@@ -19,7 +19,7 @@ Das Parlament Winterthur Tool verbindet öffentliche Parlamentsdaten mit der Vor
 
 Die öffentlichen Quellen sind https://parlament.winterthur.ch/ und https://stadt.winterthur.ch/stadtratsbeschluesse. Der Administrator stellt den Zeitplan, die Fraktion und ihre Nextcloud-Gruppe ein. Die Nextcloud-App-Freigabe bestimmt, wer auf die fraktionsinternen Daten zugreifen kann. Für einen auf die Fraktion beschränkten Zugang muss die App entsprechend freigegeben sein.
     ]]></description>
-    <version>1.10.3</version>
+    <version>1.10.4</version>
     <licence>mit</licence>
     <author mail="marc@waeckerlin.org" homepage="https://github.com/mwaeckerlin">Marc Wäckerlin</author>
     <namespace>ParliamentWinterthur</namespace>

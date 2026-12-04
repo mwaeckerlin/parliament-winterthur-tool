@@ -131,6 +131,9 @@ if (mode === '--service-from-json') {
   const escaped = executable.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   const missing = new RegExp('stat ' + escaped + ': no such file or directory')
   if ([126, 127, 128].includes(code) && state.OOMKilled === false && missing.test(state.Error)) process.exit(127)
+  // Mit Init-Prozess (docker-init, tini) meldet nicht die Laufzeit, sondern der Init-Prozess das fehlende Programm.
+  const initFehlt = new RegExp('\\[FATAL tini \\(\\d+\\)\\] exec ' + escaped + ' failed: No such file or directory')
+  if (code === 127 && state.ExitCode === 127 && state.OOMKilled === false && state.Error === '' && initFehlt.test(text)) process.exit(127)
   process.stderr.write(`Container-Fehler: Exit ${code}; tatsächlicher Exit ${state.ExitCode}; OOMKilled=${state.OOMKilled}; ${state.Error}\n${text}`)
   process.exit(1)
 } else if (mode === '--verify') {
