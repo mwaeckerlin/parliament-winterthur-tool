@@ -1,5 +1,9 @@
 # Änderungsverlauf
 
+- 2026-12-04 **1.10.5**
+    - Korrektur: Die Beispiel-Compose-Datei bindet die drei Images auf die Version dieses Projekts (`compose-images.test.js`); sie blieb bei der Version 1.10.4 auf 1.10.3 stehen.
+    - Korrektur: Der Test des Sync-Jobs für den Nachlauf stellt die Aufbewahrung des Protokolls ein, sonst ruft `EreignisService` die Bereinigung nicht auf und der Fehlerfall «protokoll» tritt nicht ein.
+
 - 2026-12-04 **1.10.4**
     - Sicherheit: `npm audit fix` hebt `dompurify` (Umgehung von `SAFE_FOR_TEMPLATES`, GHSA-qm7q-q8h9-jg8q und GHSA-hrxw-jjj6-2g2j) sowie die Entwicklungswerkzeuge `cross-spawn`, `http-proxy-middleware`, `terser` und `ws` auf behobene Versionen. Offen bleiben Meldungen mittlerer und niedriger Stufe in `elliptic` und `minimatch`; beide stehen nur in Entwicklungsabhängigkeiten (`@nextcloud/webpack-vue-config`, `@nextcloud/eslint-config`), und die Behebung verlangt dort einen Hauptversionssprung.
     - Korrektur: Der Bootstrap des Containers setzt `SIGCHLD` nicht mehr auf `SIG_IGN`. Ein ignoriertes Signal liess `proc_close()` jedes synchronen Kindes `-1` liefern, auch wenn das Kind mit 0 oder 17 endete. Ein Handler holt jetzt nur den eigenen Watcher ab.
