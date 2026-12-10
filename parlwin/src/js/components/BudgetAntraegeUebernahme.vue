@@ -79,7 +79,7 @@ export default {
           : csvLesen(await datei.text())
         this.geprueft = zeilenPruefen(zeilen, this.positionOptionen)
         if (this.geprueft.length === 0) { this.meldung = 'Die Datei enthält keine Zeilen.' }
-      } catch (e) {
+      } catch {
         this.geprueft = []
         this.meldung = 'Die Datei konnte nicht gelesen werden.'
       }

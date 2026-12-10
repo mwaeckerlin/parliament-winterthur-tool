@@ -78,7 +78,7 @@ export default {
           params: { schluessel: this.schluessel },
         })
         if (istAktuell()) this.notizen = Array.isArray(data) ? data : []
-      } catch (e) {
+      } catch {
         if (istAktuell()) this.notizen = []
       }
     },

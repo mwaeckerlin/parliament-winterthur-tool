@@ -271,7 +271,7 @@ export default {
      */
     darfEditorSchliessen(alle = false) {
       if (!(alle ? this.hatUngespeicherteAenderungen() : this._editorUngespeichert())) return true
-      // eslint-disable-next-line no-alert
+       
       return window.confirm('Die Notiz ist noch nicht gespeichert. Änderungen verwerfen?')
     },
     /**
@@ -311,7 +311,7 @@ export default {
           generateUrl(`/apps/parlwin/${auftrag.editor.basisUrl}/notizen/${a.id}/revisionen`) + this._katParam
         )
         if (this._istNotizZiel(auftrag.ziel) && this.notizEditorStand === auftrag.editor) this.aktiveNotizRevisionen = Array.isArray(data) ? data : []
-      } catch (e) {
+      } catch {
         if (this._istNotizZiel(auftrag.ziel) && this.notizEditorStand === auftrag.editor) this.aktiveNotizRevisionen = []
       }
     },
@@ -331,7 +331,7 @@ export default {
           this.arbeitsNotizen = kopie
           this._melde()
         }
-      } catch (e) {
+      } catch {
         showError('Die Notiz konnte nicht gelöscht werden')
       }
     },
@@ -403,7 +403,7 @@ export default {
         this._meldeGeschaeft(editor.basisUrl)
         showSuccess('Notiz gespeichert')
         return true
-      } catch (e) {
+      } catch {
         showError(neu ? 'Die Notiz konnte nicht gespeichert werden' : 'Die Notiz konnte nicht geändert werden')
         return false
       }

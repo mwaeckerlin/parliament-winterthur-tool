@@ -74,7 +74,7 @@ export default {
       if (this.inklusiveErledigt) params.show_erledigt = 1
       const { data } = await axios.get(generateUrl('/apps/parlwin/geschaefte'), { params })
       this.geschaefte = Array.isArray(data) ? data : []
-    } catch (e) {
+    } catch {
       this.geschaefte = []
       this.fehler = 'Die Geschäfte liessen sich nicht laden.'
     } finally {

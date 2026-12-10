@@ -636,7 +636,7 @@ export default {
         if (neueId && zustaendigkeiten.zustaendigkeiten.length) {
           try {
             await axios.put(generateUrl(`/apps/parlwin/geschaefte/${neueId}`), zustaendigkeiten)
-          } catch (e) { /* Ein Fehler der zusätzlichen Zuständigkeit verwirft das angelegte Geschäft nicht. */ }
+          } catch { /* Ein Fehler der zusätzlichen Zuständigkeit verwirft das angelegte Geschäft nicht. */ }
         }
         showSuccess('Gespeichert')
         if (this.istSchreibKontextAktuell(kontext)) this.$emit('erstellt', neueId)
@@ -778,7 +778,7 @@ export default {
         const { data } = await axios.get(generateUrl(`/apps/parlwin/vorstoesse/geschaeft/${id}`))
         if (!aktuell()) return
         this.verknuepfteVorstoesse = Array.isArray(data) ? data : []
-      } catch (e) {
+      } catch {
         if (!aktuell()) return
         this.verknuepfteVorstoesse = []
       }
@@ -792,7 +792,7 @@ export default {
         const { data } = await axios.get(generateUrl(`/apps/parlwin/geschaefte/${id}/verknuepfte-eigene`))
         if (!aktuell()) return
         this.verknuepfteEigene = Array.isArray(data) ? data : []
-      } catch (e) {
+      } catch {
         if (!aktuell()) return
         this.verknuepfteEigene = []
       }
@@ -951,7 +951,7 @@ export default {
         if (this.istSchreibKontextAktuell(kontext) && this._zustaendigkeitenAuftrag === auftrag) await this._ladeAktionenNur()
         showSuccess('Zuständigkeiten gespeichert')
         this.melden('gespeichert', kontext.id)
-      } catch (e) {
+      } catch {
         showError('Die Zuständigkeiten konnten nicht gespeichert werden')
       } finally {
         auftrag.offen = false
@@ -1077,7 +1077,7 @@ export default {
         }
         showSuccess('Beschluss gespeichert')
         this.melden('gespeichert', auftrag.id)
-      } catch (e) {
+      } catch {
         showError('Der Beschluss konnte nicht gespeichert werden')
       }
     },
@@ -1114,7 +1114,7 @@ export default {
           }
           showSuccess('Beschluss zurückgenommen')
           this.melden('gespeichert', kontext.id)
-        } catch (e) {
+        } catch {
           showError('Der Beschluss konnte nicht zurückgenommen werden')
         }
       }
@@ -1179,7 +1179,7 @@ export default {
           }
           auftrag.abgeschlossen = true
           this.melden('gespeichert', auftrag.id)
-        } catch (e) {
+        } catch {
           auftrag.abgeschlossen = true
           auftrag.fehlgeschlagen = true
           if (aktuell()) {
@@ -1218,7 +1218,7 @@ export default {
           showSuccess('Votum archiviert')
           if (aktuell()) await this.ladeDetail()
           this.melden('gespeichert', kontext.id)
-        } catch (e) {
+        } catch {
           showError('Das Votum konnte nicht archiviert werden')
         }
       }

@@ -455,7 +455,7 @@ export default {
       try {
         await axios.delete(generateUrl('/apps/parlwin/fragen/' + frage.id))
         await this.ladeFragestunden()
-      } catch (fehler) {
+      } catch {
         showError('Die Frage lässt sich nicht löschen.')
       }
     },

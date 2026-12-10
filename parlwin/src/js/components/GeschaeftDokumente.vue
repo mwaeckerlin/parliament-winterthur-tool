@@ -256,8 +256,8 @@ export default {
       this.laeuft = true
       // Den Tab direkt beim Klick öffnen, bevor die asynchrone Anfrage startet.
       // Seine Zieladresse wird nach Erhalt der Datei-ID gesetzt.
-      let neuerTab = null
-      try { neuerTab = window.open('about:blank', '_blank') } catch (e) { neuerTab = null }
+      let neuerTab
+      try { neuerTab = window.open('about:blank', '_blank') } catch { neuerTab = null }
       try {
         const { data } = await axios.post(
           generateUrl(`${this.basis}/dokumente`),
@@ -276,7 +276,7 @@ export default {
         await this.laden_()
       } catch (e) {
         if (neuerTab) {
-          try { neuerTab.close() } catch (_e) { /* Der fehlgeschlagene Tab darf offen bleiben. */ }
+          try { neuerTab.close() } catch { /* Der fehlgeschlagene Tab darf offen bleiben. */ }
         }
         console.error('parlwin: Dokument erstellen fehlgeschlagen', e)
         this.meldung = 'Das Dokument konnte nicht erstellt werden: ' + (e?.response?.data?.fehler || e.message)
@@ -287,7 +287,7 @@ export default {
     // Die Nextcloud-Dateiauswahl startet im vorgegebenen Ordner. Die gewählte
     // Datei wird unabhängig von ihrem Namen mit dem Objekt verknüpft.
     async verknuepfenKlick() {
-      let pfad = ''
+      let pfad
       try {
         const picker = getFilePickerBuilder('Bestehende Datei verknüpfen')
           .setMultiSelect(false)
@@ -295,7 +295,7 @@ export default {
           .startAt(this.startPfad || '/')
           .build()
         pfad = await picker.pick()
-      } catch (e) {
+      } catch {
         return // im Filepicker abgebrochen
       }
       if (!pfad) return

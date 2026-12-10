@@ -184,7 +184,7 @@ export default {
     },
     linkSetzen() {
       const aktuell = this.editor.getAttributes('link').href || ''
-      // eslint-disable-next-line no-alert
+       
       const url = window.prompt('Linkadresse eingeben. Ein leeres Feld entfernt den Link.', aktuell)
       if (url === null) return
       if (url === '') {

@@ -1127,8 +1127,8 @@ export default {
       for (const i of (this.ansicht ? this.ansicht.investitionen : [])) { invNach[String(i.id)] = i }
       const gruppen = new Map()
       for (const a of this.alleAntraege) {
-        let dept = 'Weiteres'
-        let pos = a.zielRef
+        let dept
+        let pos
         if (a.bereich === 'steuerfuss') {
           dept = 'Steuerfuss'; pos = 'Steuerfuss'
         } else if (a.bereich === 'investition') {
@@ -1478,7 +1478,7 @@ export default {
       try {
         const { data } = await axios.get(generateUrl('/apps/parlwin/sitzungstypen/nc/users'), { params: { limit: 100 } })
         this.benutzer = Array.isArray(data) ? data : []
-      } catch (e) {
+      } catch {
         this.benutzer = []
       }
     },
@@ -1577,7 +1577,7 @@ export default {
     },
     darfNotizenVerlassen(notizen = Object.values(this.$refs).flat()) {
       if (!notizen.flat().some(n => n?.hatUngespeicherteAenderungen?.())) return true
-      // eslint-disable-next-line no-alert
+       
       return window.confirm('Die Notiz ist noch nicht gespeichert. Änderungen verwerfen?')
     },
     kommissionGewechselt(opt) {

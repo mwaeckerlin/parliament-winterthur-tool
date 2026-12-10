@@ -414,7 +414,7 @@ export default {
         )
         if (nummer !== this.dokumentSucheNummer) return
         this.dokumentTreffer = Array.isArray(antwort.data) ? antwort.data.map(Number) : []
-      } catch (e) {
+      } catch {
         if (nummer !== this.dokumentSucheNummer) return
         // Bei einem Fehler bleiben die lokalen durchsuchbaren Geschäftsdaten verfügbar.
         this.dokumentTreffer = []
@@ -596,7 +596,7 @@ export default {
         if (data?.modusAktiv && this.filterBeschluss.length === 0) {
           this.filterBeschluss = [BESCHLUSS_OFFEN, BESCHLUSS_NEU]
         }
-      } catch (fehler) {
+      } catch {
         // Fallback: ohne Kontext lädt die Liste normal.
       }
       this.ladeGeschaefte()

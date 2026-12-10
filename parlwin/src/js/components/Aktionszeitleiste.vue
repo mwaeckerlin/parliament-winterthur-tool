@@ -167,7 +167,7 @@ export default {
         const id = /^geschaefte\/(\d+)$/.exec(basisUrl)?.[1]
         if (id) this.maske?.melden('gespeichert', Number(id))
         showSuccess('Notiz wiederhergestellt')
-      } catch (e) {
+      } catch {
         showError('Die Notiz konnte nicht wiederhergestellt werden')
       }
     },

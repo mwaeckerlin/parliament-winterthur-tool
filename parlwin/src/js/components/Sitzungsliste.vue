@@ -1111,7 +1111,7 @@ export default {
           geschaeftIds: ids(data?.geschaeftIds),
         }
         this.serverSucheFehler = false
-      } catch (e) {
+      } catch {
         // Ohne Antwort sucht die Liste in dem weiter, was sie selbst hat, und sagt es.
         if (nummer !== this.serverSucheNummer) return
         this.serverTreffer = { sitzungIds: [], traktandumIds: [], geschaeftIds: [] }
@@ -1305,7 +1305,7 @@ export default {
       try {
         const { data } = await axios.get(generateUrl('/apps/parlwin/sitzungstypen/nc/groups'))
         this.ncGruppen = Array.isArray(data) ? data : []
-      } catch (e) {
+      } catch {
         this.ncGruppen = []
       } finally {
         this.ncGruppenLaden = false
@@ -1316,7 +1316,7 @@ export default {
       try {
         const { data } = await axios.get(generateUrl('/apps/parlwin/sitzungstypen/nc/users'), { params: { limit: 100 } })
         this.ncUser = Array.isArray(data) ? data : []
-      } catch (e) {
+      } catch {
         this.ncUser = []
       } finally {
         this.ncUserLaden = false
@@ -1385,7 +1385,7 @@ export default {
       try {
         const { data } = await axios.get(generateUrl(`/apps/parlwin/sitzungen/${id}/geschaefte`))
         this.verknuepfteGeschaeftIds = { ...this.verknuepfteGeschaeftIds, [id]: (data && data.geschaeftIds) || [] }
-      } catch (e) {
+      } catch {
         this.verknuepfteGeschaeftIds = { ...this.verknuepfteGeschaeftIds, [id]: [] }
       }
     },
@@ -1467,7 +1467,7 @@ export default {
       try {
         const { data } = await axios.get(generateUrl('/apps/parlwin/vorstoesse'))
         this.vorstoesseAlle = Array.isArray(data) ? data : []
-      } catch (e) {
+      } catch {
         this.vorstoesseAlle = []
       }
     },
@@ -1475,7 +1475,7 @@ export default {
       try {
         const { data } = await axios.get(generateUrl(`/apps/parlwin/sitzungen/${id}/vorstoesse`))
         this.verknuepfteVorstossIds = { ...this.verknuepfteVorstossIds, [id]: (data && data.vorstossIds) || [] }
-      } catch (e) {
+      } catch {
         this.verknuepfteVorstossIds = { ...this.verknuepfteVorstossIds, [id]: [] }
       }
     },
@@ -1524,7 +1524,7 @@ export default {
         this.verknuepfteSitzungen = { ...this.verknuepfteSitzungen, [id]: andere }
         // Notizen verknüpfter Sitzungen für die schreibgeschützte Anzeige nachladen.
         for (const vs of andere) { this.ladeSitzungNotizen(vs.id) }
-      } catch (e) {
+      } catch {
         this.verknuepfteSitzungen = { ...this.verknuepfteSitzungen, [id]: [] }
       }
     },
@@ -1693,7 +1693,7 @@ export default {
           { params: { kategorie: 'sitzungsnotiz' } }
         )
         this.sitzungsnotizen = { ...this.sitzungsnotizen, [gid]: Array.isArray(data) ? data : [] }
-      } catch (e) {
+      } catch {
         this.sitzungsnotizen = { ...this.sitzungsnotizen, [gid]: [] }
       }
     },
@@ -1704,7 +1704,7 @@ export default {
       try {
         const { data } = await axios.get(generateUrl(`/apps/parlwin/sitzungen/${sitzungId}/traktanden/${tid}/notizen`))
         this.traktandumNotizenNs = { ...this.traktandumNotizenNs, [tid]: Array.isArray(data) ? data : [] }
-      } catch (e) {
+      } catch {
         this.traktandumNotizenNs = { ...this.traktandumNotizenNs, [tid]: [] }
       }
     },
@@ -1761,7 +1761,7 @@ export default {
       try {
         const { data } = await axios.get(generateUrl(`/apps/parlwin/sitzungen/${sid}/notizen`))
         this.sitzungNotizenNs = { ...this.sitzungNotizenNs, [sid]: Array.isArray(data) ? data : [] }
-      } catch (e) {
+      } catch {
         this.sitzungNotizenNs = { ...this.sitzungNotizenNs, [sid]: [] }
       }
     },

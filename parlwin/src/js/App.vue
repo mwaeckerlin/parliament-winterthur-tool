@@ -244,7 +244,7 @@ export default {
         } else {
           await document.documentElement.requestFullscreen()
         }
-      } catch (e) {
+      } catch {
         // Eine abgelehnte Vollbildanforderung ändert den vom Browser gemeldeten Zustand nicht.
       }
     },

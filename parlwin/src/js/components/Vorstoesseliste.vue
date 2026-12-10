@@ -505,7 +505,7 @@ export default {
         const { data } = await axios.get(generateUrl('/apps/parlwin/vorstoesse/dokumentsuche'), { params: { begriff: gesucht } })
         if (nummer !== this.dokumentSucheNummer) return
         this.dokumentTreffer = Array.isArray(data) ? data.map(Number) : []
-      } catch (e) {
+      } catch {
         // Ohne Antwort sucht die Liste in dem weiter, was sie selbst zeigt.
         if (nummer === this.dokumentSucheNummer) this.dokumentTreffer = []
       }
@@ -708,7 +708,7 @@ export default {
     async schliessen() {
       // Warnung, wenn im Notiz-Editor ungespeicherte Änderungen offen sind.
       if (this.$refs.notizenListe?.hatUngespeicherteAenderungen?.()) {
-        // eslint-disable-next-line no-alert
+         
         if (!window.confirm('Die Notiz ist noch nicht gespeichert. Trotzdem schliessen?')) return
       }
       // Ein Feld, das beim Verlassen gerade speichert, wird abgewartet: sonst

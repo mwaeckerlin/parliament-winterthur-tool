@@ -54,7 +54,7 @@ export default {
   methods: {
     // Ein offener Notizen-Editor mit ungespeichertem Text schliesst erst nach Rückfrage.
     schliessen() {
-      // eslint-disable-next-line no-alert
+       
       if (this.$refs.detail?.hatUngespeicherteNotizen?.() && !window.confirm('Die Notiz ist noch nicht gespeichert. Trotzdem schliessen?')) return
       this.$emit('schliessen')
     },
