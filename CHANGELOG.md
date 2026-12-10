@@ -1,5 +1,8 @@
 # Änderungsverlauf
 
+- 2026-12-09 **1.10.6**
+    - Korrektur: Das Prüfdatum der Obergrenzen in `parlwin/composer.json` (2026-12-08) war abgelaufen, und `abhaengigkeiten-sicherheit.test.js` schlug deshalb im Bau fehl. Die Obergrenzen stehen jetzt auf den neuesten Fassungen, die zwei Wochen alt sind: `league/commonmark` unter 2.10.10, `phpunit/phpunit` unter 13.5.0, `php-cs-fixer/shim` ab 3.95.33 ausgeschlossen. `composer.lock` ist neu aufgelöst und mit `composer audit` geprüft. Nächstes Nachprüfen am 2026-12-11.
+
 - 2026-12-04 **1.10.5**
     - Korrektur: Die Beispiel-Compose-Datei bindet die drei Images auf die Version dieses Projekts (`compose-images.test.js`); sie blieb bei der Version 1.10.4 auf 1.10.3 stehen.
     - Korrektur: Der Test des Sync-Jobs für den Nachlauf stellt die Aufbewahrung des Protokolls ein, sonst ruft `EreignisService` die Bereinigung nicht auf und der Fehlerfall «protokoll» tritt nicht ein.
