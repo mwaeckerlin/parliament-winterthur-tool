@@ -1,5 +1,10 @@
 # Änderungsverlauf
 
+- 2026-12-10 **1.10.7**
+    - Sicherheit: `npm audit --omit=dev` meldete GHSA-3924-r96c-gp9w für `minimatch` 11.0.9 im Teilbaum von `webdav`, und die Prüfgruppe `audit` schlug in jedem Bau fehl. Der Override verlangt jetzt `^11.0.10`, die kleinste behobene Fassung. Sie ist jünger als zwei Wochen; CONTRIBUTING nennt die Ausnahme für ausgelieferte Abhängigkeiten.
+    - Sicherheit: Die 22 Hinweise in den Entwicklungswerkzeugen (6 niedrig, 16 mittel) haben keine Abhilfe ohne inkompatiblen Wechsel: `elliptic` hat keine behobene Fassung, `minimatch` und `glob` verlangen `eslint` 10 mit `@nextcloud/eslint-config` 9.0.1. Erreichbarkeit: Alle liegen nur in `node_modules` für Lint und Webpack-Bau; kein eigener Quelltext importiert `crypto`, das gebaute `parlwin-main.js` enthält keinen Code von `elliptic`, und das ausgelieferte Image enthält kein `node_modules`. Die Einzelheiten stehen in CONTRIBUTING unter «Sicherheit».
+    - Korrektur: `SettingsControllerTest` prüft beim Speichern der Aufbewahrung des Protokolls, dass `RealtimePublisherService::publish('settings.updated')` einmal und `IConfig::setAppValue` mindestens einmal aufgerufen werden. PHPUnit 13.4.8 meldete für die Mocks ohne Erwartung eine Notiz, und die Prüfgruppe `php-unit` (`--fail-on-notice`) schlug fehl.
+
 - 2026-12-09 **1.10.6**
     - Korrektur: Das Prüfdatum der Obergrenzen in `parlwin/composer.json` (2026-12-08) war abgelaufen, und `abhaengigkeiten-sicherheit.test.js` schlug deshalb im Bau fehl. Die Obergrenzen stehen jetzt auf den neuesten Fassungen, die zwei Wochen alt sind: `league/commonmark` unter 2.10.10, `phpunit/phpunit` unter 13.5.0, `php-cs-fixer/shim` ab 3.95.33 ausgeschlossen. `composer.lock` ist neu aufgelöst und mit `composer audit` geprüft. Nächstes Nachprüfen am 2026-12-11.
 

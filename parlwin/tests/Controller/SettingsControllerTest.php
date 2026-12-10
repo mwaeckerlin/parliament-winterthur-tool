@@ -613,9 +613,10 @@ class SettingsControllerTest extends TestCase {
 
     public function testSetSpeichertDieAufbewahrungDesProtokollsUndLeerBedeutetUnbefristet(): void {
         foreach (['90' => '90', '' => ''] as $eingabe => $gespeichert) {
-            [$controller, $config] = $this->buildController(['protokoll_aufbewahrung_tage' => (string) $eingabe], ['MPW'], []);
+            [$controller, $config, $publisher] = $this->buildController(['protokoll_aufbewahrung_tage' => (string) $eingabe], ['MPW'], []);
             $writes = [];
-            $config->method('setAppValue')->willReturnCallback(static function (string $_app, string $key, string $value) use (&$writes): void {
+            $publisher->expects(self::once())->method('publish')->with('settings.updated');
+            $config->expects(self::atLeastOnce())->method('setAppValue')->willReturnCallback(static function (string $_app, string $key, string $value) use (&$writes): void {
                 $writes[$key] = $value;
             });
             $response = $controller->set();
