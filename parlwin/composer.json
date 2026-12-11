@@ -5,8 +5,8 @@
     "ext-dom": "*",
     "ext-json": "*",
     "ext-libxml": "*",
-    "league/commonmark": "^2.7 <2.10.10",
-    "smalot/pdfparser": "^2.0 <2.14.0"
+    "league/commonmark": "^2.7 <2.10.11",
+    "smalot/pdfparser": "^2.15.0"
   },
   "require-dev": {
     "phpunit/phpunit": "^13.0 <13.5.0",
@@ -17,7 +17,7 @@
     "php-cs-fixer/shim": ">=3.95.33"
   },
   "extra": {
-    "comment-obergrenzen": "Die Obergrenzen unter «require», «require-dev» und «conflict» halten jede Fassung fern, die beim Festlegen jünger als zwei Wochen war, also nach dem 2026-11-26 erschien. Gemessen am 2026-12-10 auf packagist.org: league/commonmark 2.10.9 (2026-11-25) ist die neueste ältere Fassung, 2.10.10 erschien am 2026-11-26 um 14:08 UTC, ab 2026-12-10 14:08 UTC alt genug (2.10.11 am 2026-12-01); smalot/pdfparser 2.13.1 (2026-10-13), 2.14.0 erschien am 2026-11-27, ab 2026-12-11; phpunit/phpunit 13.4.8 (2026-11-19), 13.5.0 erschien am 2026-12-04, ab 2026-12-18; nikic/php-parser 5.9.0 (2026-09-13), 5.10.0 erschien am 2026-11-28, ab 2026-12-12; php-cs-fixer/shim 3.95.32 (2026-11-17), 3.95.33 erschien am 2026-12-03 um 17:54 UTC, ab 2026-12-17. Jede Obergrenze steht auf der neuesten Fassung, die beim Festlegen alt genug war. Entfernt wird eine Obergrenze, sobald die Fassungen, die sie ausschliesst, mindestens zwei Wochen alt sind; danach erzeugt `npm run composer:update -- --lock` die composer.lock neu und prüft sie mit composer audit. Nachprüfen am 2026-12-11."
+    "comment-obergrenzen": "Die Obergrenzen unter «require», «require-dev» und «conflict» halten jede Fassung fern, die beim Festlegen jünger als zwei Wochen war, also nach dem 2026-11-26 um 23:01 UTC erschien. Gemessen am 2026-12-10 um 23:01 UTC auf packagist.org: league/commonmark 2.10.10 (2026-11-26 14:08 UTC) ist die neueste ältere Fassung, 2.10.11 erschien am 2026-12-01 um 12:13 UTC, ab 2026-12-15 12:13 UTC alt genug; phpunit/phpunit 13.4.8 (2026-11-19), 13.5.0 erschien am 2026-12-04 um 04:21 UTC, ab 2026-12-18 04:21 UTC (13.5.1 am 2026-12-04 um 09:37 UTC, 13.5.2 am 2026-12-08); nikic/php-parser 5.9.0 (2026-09-13), 5.10.0 erschien am 2026-11-28 um 17:47 UTC, ab 2026-12-12 17:47 UTC; php-cs-fixer/shim 3.95.32 (2026-11-17), 3.95.33 erschien am 2026-12-03 um 17:54 UTC, ab 2026-12-17 17:54 UTC. Jede Obergrenze steht auf der neuesten Fassung, die beim Festlegen alt genug war. smalot/pdfparser verlangt mindestens 2.15.0 (2026-12-07 11:19 UTC) und hat keine Obergrenze: Jede ältere Fassung trägt einen Hinweis mit hohem Schweregrad (GHSA-4w9h-57gf-h3px bis 2.13.1, GHSA-2fjp-6r8q-fg35 bis 2.14.0), Composer lädt sie deshalb nicht, und 2.15.0 ist die einzige behobene Fassung. Sie ist beim Festlegen jünger als zwei Wochen und erst ab 2026-12-21 11:19 UTC zwei Wochen alt; sie gilt trotzdem, weil ohne sie keine installierbare Fassung bleibt und der Bau scheitert. Entfernt wird eine Obergrenze, sobald die Fassungen, die sie ausschliesst, mindestens zwei Wochen alt sind; danach erzeugt `npm run composer:update -- --lock` die composer.lock neu und prüft sie mit composer audit. Am 2026-12-18 ist in jedem der vier begrenzten Pakete mindestens die nächste ausgeschlossene Fassung zwei Wochen alt; eine Nachprüfung an diesem Tag versetzt alle Grenzen in einem Schritt, statt für jede eine eigene Fassung des Werkzeugs auszuliefern. Nachprüfen am 2026-12-18."
   },
   "autoload": {
     "psr-4": {

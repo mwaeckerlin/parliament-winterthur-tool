@@ -2,6 +2,10 @@
 
 Die Einträge beschreiben Ursache, Korrektur und zugehörige Tests. Offene Fehler stehen in [TODO.md](TODO.md).
 
+## Version 1.10.9
+
+- **Die erzwungene Fassung von `brace-expansion` brach die Klammerauflösung von `minimatch`.** Der Eintrag `brace-expansion` `^2.1.7` in den `overrides` von `package.json` galt im ganzen Baum. Seit `minimatch` auf die Linie 11 gehoben ist, verlangt es `brace-expansion` `^5.0.12`, erhielt aber 2.1.7 ohne die Funktion `expand`; jedes Muster mit geschweiften Klammern endete mit einem `TypeError`. Der Eintrag ist entfernt, `minimatch` erhält 5.1.4. Test: der Fall «jede Fassung in package-lock.json liegt im Bereich, den ihr Abhängiger verlangt» in `abhaengigkeiten-sicherheit.test.js`.
+
 ## Version 1.10.3
 
 - **Eine verlorene Antwort konnte doppelte Änderungen auslösen (F105).** `istRetrybar` in `parlwin/src/js/axios-retry.js` wiederholte Anfragen ohne Antwort auch bei `POST`, `PUT` und `DELETE`, bis zu viermal. Der Server konnte den ersten Auftrag bereits ausgeführt haben. Der Interceptor wiederholt Schreibaufträge jetzt nicht automatisch und kennzeichnet eine fehlende Antwort als unbekanntes Ergebnis. Vom Aufrufer abgebrochene Anfragen erhalten diese Kennzeichnung nicht. Tests: `axios-retry.test.js` und der E2E-Fall «Verlorene Antwort: Der Server speichert eine Änderung genau einmal, und die Eingabe bleibt stehen».

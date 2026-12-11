@@ -1,8 +1,10 @@
 import { describe, it, expect } from 'vitest'
 import { existsSync, readFileSync } from 'node:fs'
+import semver from 'semver'
 
 // vitest läuft im Wurzelverzeichnis des Projekts.
 const paket = JSON.parse(readFileSync('package.json', 'utf8'))
+const npmLock = JSON.parse(readFileSync('package-lock.json', 'utf8'))
 const composer = JSON.parse(readFileSync('parlwin/composer.json', 'utf8'))
 
 function pruefdatenIn(text) {
@@ -17,6 +19,40 @@ function tagVon(datum) {
 function erzwungeneVersionen(eintraege, vorne = '') {
   return Object.entries(eintraege ?? {}).flatMap(([name, wert]) =>
     typeof wert === 'object' ? erzwungeneVersionen(wert, `${vorne}${name} › `) : [`${vorne}${name}`])
+}
+
+// Je verschachtelten Eintrag in «overrides» ein Schlüssel wie «editorconfig › minimatch».
+function umgeleiteteTeilbaeume(eintraege) {
+  return new Set(Object.entries(eintraege ?? {})
+    .filter(([, wert]) => typeof wert === 'object')
+    .flatMap(([eltern, kinder]) => Object.keys(kinder).map((kind) => `${eltern} › ${kind}`)))
+}
+
+// Sucht das Paket so, wie Node es von `ort` aus findet: im eigenen node_modules, dann in jedem darüber.
+function aufgeloest(ort, name) {
+  for (let basis = ort; ;) {
+    const eintrag = npmLock.packages[`${basis === '' ? '' : `${basis}/`}node_modules/${name}`]
+    if (eintrag || basis === '') return eintrag
+    const stelle = basis.lastIndexOf('/node_modules/')
+    basis = stelle >= 0 ? basis.slice(0, stelle) : ''
+  }
+}
+
+function abhaengigeAusserhalbIhresBereichs() {
+  const umgeleitet = umgeleiteteTeilbaeume(paket.overrides)
+  const ausserhalb = []
+  for (const [ort, eintrag] of Object.entries(npmLock.packages)) {
+    const name = ort === '' ? paket.name : eintrag.name ?? ort.slice(ort.lastIndexOf('node_modules/') + 'node_modules/'.length)
+    const verlangt = { ...eintrag.dependencies, ...eintrag.optionalDependencies, ...eintrag.peerDependencies }
+    for (const [abhaengigkeit, bereich] of Object.entries(verlangt)) {
+      if (!semver.validRange(bereich) || umgeleitet.has(`${name} › ${abhaengigkeit}`)) continue
+      const fassung = aufgeloest(ort, abhaengigkeit)?.version
+      if (fassung !== undefined && !semver.satisfies(fassung, bereich, { includePrerelease: true })) {
+        ausserhalb.push(`${name} verlangt ${abhaengigkeit} ${bereich} und erhält ${fassung}`)
+      }
+    }
+  }
+  return ausserhalb
 }
 
 function obergrenzen() {
@@ -133,6 +169,14 @@ describe('SECURITY-WORKAROUND in package.json: Prüfdatum', () => {
         + 'noch nötig ist, und das Ergebnis mit einem neuen Prüfdatum in «comment-overrides» und in CONTRIBUTING.md '
         + 'unter «Sicherheit» eintragen.').toBe(true)
     }
+  })
+})
+
+describe('SECURITY-WORKAROUND in package.json: Bereiche der Abhängigen', () => {
+  it('jede Fassung in package-lock.json liegt im Bereich, den ihr Abhängiger verlangt, ausser in einem Teilbaum, den «overrides» ausdrücklich umleitet', () => {
+    expect(abhaengigeAusserhalbIhresBereichs(),
+      'ein Eintrag in «overrides» zwingt ein Paket auf eine Fassung ausserhalb des Bereichs, den sein Abhängiger verlangt; '
+      + 'den Eintrag entfernen oder auf den Teilbaum beschränken und `npm run lock:aktualisieren` laufen lassen').toEqual([])
   })
 })
 

@@ -1,6 +1,6 @@
 {
   "name": "@mwaeckerlin/parliament-winterthur-tool",
-  "version": "1.10.8",
+  "version": "1.10.9",
   "private": true,
   "license": "MIT",
   "description": "Nextcloud-Plugin für die Fraktionsarbeit im Winterthurer Parlament",
@@ -75,17 +75,15 @@
     "predeploy": "npm run sync:examples",
     "sync:examples": "python3 scripts/sync-example-images.py"
   },
-  "comment-overrides": "SECURITY-WORKAROUND 2026-11-02, ergänzt 2026-11-04: Die erzwungenen Versionen schliessen die Lücken, die npm audit in Unterpaketen meldet, deren eigene Abhängigkeit die alte Fassung festhält. Jeder Eintrag nennt die kleinste behobene Fassung aus dem Hinweis von npm audit; die am 2026-11-04 ergänzten nennen genau die neueste behobene Fassung, die mindestens zwei Wochen alt war. Nach jeder Änderung hier erzeugt `npm run lock:aktualisieren` die package-lock.json neu. Eine Lücke in einem Paket, das dieses Projekt selbst verlangt, wird dort gehoben und nicht hier erzwungen. Der verschachtelte Eintrag unter «webdav» gilt nur in dessen Teilbaum, weil die Werkzeuge der Entwicklung eine ältere Fassung von minimatch brauchen. Entfernt wird ein Eintrag, sobald die Abhängigkeit, die ihn festhält, von sich aus mindestens diese Fassung verlangt; `npm audit` zeigt das an. Am 2026-12-03 meldete `npm audit --omit=dev` minimatch 7.4.0 bis 11.0.7 im Teilbaum von «webdav»; behoben ab 11.0.8. Der Eintrag stand deshalb auf 11.0.9 (2026-11-16), der neuesten behobenen Fassung, die mindestens zwei Wochen alt war. Am 2026-12-10 meldete `npm audit --omit=dev` dort GHSA-3924-r96c-gp9w (minimatch 11.0.6 bis 11.0.9), und die Prüfgruppe `audit` des Bauvorgangs schlug fehl. Der Eintrag verlangt jetzt mindestens 11.0.10 (2026-11-30), die kleinste behobene Fassung; sie ist beim Festlegen jünger als zwei Wochen, weil ein offener Hinweis in der ausgelieferten Abhängigkeit die Prüfung des Bauvorgangs rot hält. Am 2026-12-10 meldete `npm audit` für `js-beautify` 1.15.4 (verlangt von `@vue/test-utils`) die Abhängigkeiten `glob` 10 und `editorconfig` mit `minimatch` 9, und die neueste Fassung von `js-beautify` hält sie fest. Der Eintrag unter «js-beautify» verlangt dort `glob` ab 14.0.6 (2026-11-12, die neueste behobene Fassung, die mindestens zwei Wochen alt war), der Eintrag «editorconfig» `minimatch` ab 11.0.10; beide Pakete dienen nur dem Kommandozeilenaufruf von `js-beautify`, den das Projekt nicht verwendet. Nachprüfen am 2026-12-14. Der Hinweis steht in CONTRIBUTING.md unter «Sicherheit».",
+  "comment-overrides": "SECURITY-WORKAROUND 2026-11-02, nachgeprüft am 2026-12-11: Die erzwungenen Versionen schliessen die Lücken, die npm audit in Unterpaketen meldet, deren eigene Abhängigkeit die alte Fassung festhält. Ein Eintrag mit «^» nennt die kleinste behobene Fassung aus dem Hinweis von npm audit, ein Eintrag mit fester Fassung die neueste behobene Fassung, die beim Festlegen mindestens zwei Wochen alt war. Nach jeder Änderung hier erzeugt `npm run lock:aktualisieren` die package-lock.json neu. Eine Lücke in einem Paket, das dieses Projekt selbst verlangt, wird dort gehoben und nicht hier erzwungen. Ein Eintrag, der ein Paket auf eine andere Linie hebt, als sein Abhängiger verlangt, steht verschachtelt unter diesem Abhängigen und gilt nur in dessen Teilbaum; `abhaengigkeiten-sicherheit.test.js` prüft das an der package-lock.json. So verlangen die Einträge unter «webdav» und «editorconfig» `minimatch` ab 11.0.10 (2026-11-30), der kleinsten Fassung ohne GHSA-3924-r96c-gp9w, statt der Linie 9, und der Eintrag unter «js-beautify» `glob` ab 14.0.6 (2026-11-12) statt der Linie 10. `js-beautify` 1.15.4, die neueste Fassung der Linie 1, die `@vue/test-utils` verlangt, hält `glob` 10 und `editorconfig` 1 mit `minimatch` 9 fest; beide Pakete dienen nur dem Kommandozeilenaufruf von `js-beautify`, den das Projekt nicht verwendet. Entfernt wird ein Eintrag, sobald die Abhängigkeit, die ihn festhält, von sich aus mindestens diese Fassung verlangt oder nicht mehr im Baum steht; `npm explain <Paket>` zeigt die verlangten Bereiche. Gemessen am 2026-12-11: Jeder verbleibende Eintrag ist nötig, weil mindestens ein Abhängiger einen Bereich verlangt, der auch Fassungen unter der erzwungenen zulässt. Nachprüfen am 2027-01-10. Der Hinweis steht in CONTRIBUTING.md unter «Sicherheit».",
   "overrides": {
     "@babel/core": "7.29.7",
     "axios": "^1.20.0",
     "baseline-browser-mapping": "2.11.30",
-    "brace-expansion": "^2.1.7",
     "browserslist": "4.29.4",
     "fast-uri": "3.1.9",
     "fast-xml-parser": "5.12.1",
     "follow-redirects": "^1.16.1",
-    "form-data": "^4.0.6",
     "immutable": "5.1.9",
     "editorconfig": {
       "minimatch": "^11.0.10"
@@ -93,11 +91,8 @@
     "js-beautify": {
       "glob": "^14.0.6"
     },
-    "js-yaml@4": "4.3.2",
-    "nanoid": "^3.3.18",
     "pbkdf2": "3.1.7",
     "postcss": "^8.5.22",
-    "postcss-selector-parser@6": "6.1.5",
     "postcss-selector-parser@7": "7.1.7",
     "prosemirror-view": "^1.42.3",
     "source-map-js": "^1.2.2",
@@ -141,6 +136,7 @@
     "jsdom": "^29.1.1",
     "sass": "^1.77.4",
     "sass-loader": "^17.0.0",
+    "semver": "^6.3.1",
     "terser-webpack-plugin": "^5.3.10",
     "vitest": "^4.1.12",
     "vue-loader": "^17.4.2",
